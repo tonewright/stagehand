@@ -133,6 +133,7 @@ pub struct Catalog {
     stamp: Stamp,
     expires: Date,
     rows: Vec<Release>,
+    kept: Vec<u8>,
 }
 
 fn version(text: &str) -> Result<[u32; 3], Error> {
@@ -152,6 +153,26 @@ fn version(text: &str) -> Result<[u32; 3], Error> {
 }
 
 impl Catalog {
+    /// Signature line and exact signed bytes, compatible with overtone-release's kept.toml.
+    /// Save this atomically under the updater lock before requesting a product set.
+    pub fn kept(&self) -> &[u8] {
+        &self.kept
+    }
+
+    /// Recover the authenticated floor even when the last index has expired.
+    /// This does not authorize selecting from an expired catalog.
+    pub fn kept_stamp(kept: &[u8]) -> Result<Stamp, Error> {
+        let keys = KEYS.map(|key| hex::decode(key).expect("public key"));
+        let (bytes, sig) = split_kept(kept)?;
+        Self::read(bytes, sig, &[], &keys, Date::MIN).map(|catalog| catalog.stamp)
+    }
+
+    /// Offline restart. Recheck the signature, freshness and all external floor observations.
+    pub fn reopen(kept: &[u8], floors: &[Stamp]) -> Result<Self, Error> {
+        let (bytes, sig) = split_kept(kept)?;
+        Self::verify(bytes, sig, floors)
+    }
+
     /// Authenticate and check freshness before advancing the local floor. Persist the
     /// stamp and signed bytes under the updater lock before trying to select a release.
     pub fn verify(bytes: &[u8], signature_hex: &str, floors: &[Stamp]) -> Result<Self, Error> {
@@ -221,10 +242,14 @@ impl Catalog {
         rows.sort_by_cached_key(|r| {
             std::cmp::Reverse(version(&r.version).expect("validated version"))
         });
+        let mut kept = hex::encode(sig).into_bytes();
+        kept.push(b'\n');
+        kept.extend_from_slice(bytes);
         Ok(Self {
             stamp,
             expires,
             rows,
+            kept,
         })
     }
 
@@ -300,5 +325,27 @@ impl Catalog {
     }
 }
 
+fn split_kept(kept: &[u8]) -> Result<(&[u8], &str), Error> {
+    let end = kept
+        .iter()
+        .take(513)
+        .position(|b| *b == b'\n')
+        .ok_or(Error::Format)?;
+    let signature = std::str::from_utf8(&kept[..end]).map_err(|_| Error::Signature)?;
+    Ok((&kept[end + 1..], signature))
+}
+
 #[cfg(test)]
 mod tests;
+
+/// For isolated consumer tests only. Never changes the pins used by verify or reopen.
+#[cfg(feature = "test-support")]
+pub fn fixture(bytes: &[u8], sig: &str, floors: &[Stamp], key: &[u8]) -> Result<Catalog, Error> {
+    Catalog::read(
+        bytes,
+        sig,
+        floors,
+        &[key.to_vec()],
+        OffsetDateTime::now_utc().date(),
+    )
+}

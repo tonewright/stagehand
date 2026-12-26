@@ -135,3 +135,44 @@ fn refusal_advances_floor_and_neither_store_can_go_back() {
         Error::Replay
     );
 }
+
+#[test]
+fn cached_text_round_trips_verbatim_and_cannot_reset_an_expired_floor() {
+    let text = document(&row("mcp", 1, ""))
+        .replace("9999-12-31", "2026-12-26")
+        .replace('\n', "\r\n");
+    let (sig, keys) = sign(&text);
+    let index = Catalog::read(
+        text.as_bytes(),
+        &sig.to_uppercase(),
+        &[],
+        &keys,
+        date!(2026 - 12 - 26),
+    )
+    .unwrap();
+    let (bytes, signature) = split_kept(index.kept()).unwrap();
+    assert_eq!(bytes, text.as_bytes());
+    assert_eq!(signature, sig);
+    assert_eq!(
+        Catalog::read(bytes, signature, &[], &keys, Date::MIN)
+            .unwrap()
+            .stamp(),
+        index.stamp()
+    );
+    assert_eq!(
+        Catalog::read(bytes, signature, &[], &keys, date!(2026 - 12 - 27)).unwrap_err(),
+        Error::Expired
+    );
+    assert_eq!(
+        Catalog::kept_stamp(index.kept()).unwrap_err(),
+        Error::Signature
+    );
+    assert_eq!(Catalog::reopen(b"torn", &[]).unwrap_err(), Error::Format);
+    let mut broken = index.kept().to_vec();
+    broken.pop();
+    let (bytes, signature) = split_kept(&broken).unwrap();
+    assert_eq!(
+        Catalog::read(bytes, signature, &[], &keys, Date::MIN).unwrap_err(),
+        Error::Signature
+    );
+}
