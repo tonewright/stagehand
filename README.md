@@ -18,6 +18,8 @@ See the [architecture review and Prelude coordination](docs/ARCHITECTURE.md) for
 
 The [deployment lifecycle suite](docs/LIFECYCLE.md) checks install, upgrade, rollback, repair, recovery and retirement with disposable Backline Example releases.
 
+The [Windows copy test](docs/COPY-TEST.md) covers existing Overtone files, separate WuWa and ZZZ placement, signed migration, handback and removal. The private inputs are excluded from the repository.
+
 The [Proton fixtures](docs/PROTON.md) exercise a WuWa-shaped starter and delayed client, plus approval, cancellation, lost replies and companion visibility across release changes in Backline Example. The normal build uses guarded registration reads and bound launches.
 
 The CLI reads one JSON request from stdin (up to 64 KiB), emits one versioned result or error on stdout and exits nonzero on failure. For example, from a scratch folder containing an inert layout, pipe this request to the built helper.

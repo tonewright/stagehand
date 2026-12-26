@@ -2,20 +2,18 @@
 
 Compared Overtone at checkout 9aa5c0061 (WuWa table 15 and ZZZ table 11), Backline a89dfbc and its Prelude e6a5991. The Windows comparison used a temporary driver linked against existing local Overtone fast build libraries, with synthetic payloads and private scratch folders. Those build artifacts were not independently rebuilt or attested. No legacy code or binaries are required by the Stagehand test suite.
 
-## Observations
+## Original synthetic observations
 
 - Called legacy Install::at, located and listed with one and two sibling installs. A valid recorded root came first, duplicate sources collapsed, a stale parent failed the exact check, a single child resolved and two children required a choice. Stagehand also records every matching source and reports access errors. Legacy automatic near can take the first child or search ancestors. Stagehand deliberately refuses ambiguous parents and does not walk up. It blocks discovery on unknown or running activity instead of assuming a held executable exists.
 - WuWa starts Wuthering Waves.exe and deploys beside Client/Binaries/Win64/Client-Win64-Shipping.exe. Legacy install wrote dxcompiler.dll, overtone.settings.json, d3d12.dll, dxgi.dll and version.dll. ReShade moved to dxgi.reshade.dll and returned to dxgi.dll on removal. OptiScaler moved from d3d12.dll to winmm.dll and stayed there.
 - ZZZ starts ZenlessZoneZero.exe in the root. Legacy install wrote dxcompiler.dll, overtone.settings.json and the runtime as d3d12.dll. No dxgi.dll or version.dll.
 - Both saved the earlier compiler under overtone-chain/kept/game. Replacing the deployed compiler with a simulated game patch before legacy removal left the patch in place and removed the saved older compiler. A synthetic compiler cannot prove restoration against the actual pinned DXC digest.
-- The independent fixtures in tests/parity.rs recreate these occupants. Backline inspection sees the files as unowned, reports the WuWa chain and refuses an exclusively held compiler. Stagehand rechecks the ID, catalog paths, library identity, environment, users, inspection and Backline plan revision. A patch invalidates review. Only Backline's Example target exercises actual Backline staging, stale apply, deployment and removal. No signed game runtime was available. No game installation, activation, real launcher scan or in-game behavior has been tested.
+- The independent fixtures in tests/parity.rs recreate these occupants. Backline inspection sees the files as unowned, reports the WuWa chain and refuses an exclusively held compiler. A patch invalidates review. See the [subsequent signed copy test](COPY-TEST.md) for staging, migration and restoration on the game layouts.
 
 ## Coordination before adoption
 
-- Registered previews now check native paths or Prelude prefix mappings for both placements.
-  Backline exposes a view and requirements. Stagehand checks those, canonical executables,
-  guest account folders, library and prefix identities under a read guard. A typed target query
-  is still needed for authoritative comparison before production writes.
+- Backline now reopens the original target under a read guard. Stagehand compares
+  the typed registration, guest view, selected ID and full binding list before planning.
 - Caller-supplied ownership and product references are advisory. A new registration, DLL or caller label
   cannot establish ownership. The private Example pilot below tests cooperative ownership.
   Production transfer requires a journal and a common directory lock in every writer, including developer deploy, setup,
@@ -49,9 +47,9 @@ There is no automatic inventory repair, final unregister, power-loss guarantee,
 protection against a malicious store writer or transfer from another installer.
 This isolated store cannot establish ownership of a production directory.
 
-## Later compatibility check against existing Overtone files
+## Compatibility checks against existing Overtone files
 
-This is a future acceptance test. The synthetic lifecycle and handoff tests
+The [copy test](COPY-TEST.md) used detached inputs. The synthetic lifecycle and handoff tests
 do not read an installed game. Before using an existing installation, finish
 the local owner and recovery integration, qualify the exact build set on
 fixtures and arrange a read-only capture with the current deployment owner.
@@ -72,6 +70,7 @@ activity, changing files, incomplete ownership evidence or unrecognized links.
    removal. Require a reviewed plan for each change. Compare hashes against
    the expected owners and saved originals after every transition. Retain
    modified and unrecognized bytes. A missing signature or incomplete chain
-   ends the test at inspection.
+   blocks adoption. Exercise the original owner's removal on a separate copy
+   before considering a clean signed installation.
 4. Report any differences and independently verify the source inventory is
    unchanged. A passing copy test does not authorize applying to the source.
