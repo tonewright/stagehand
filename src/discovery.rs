@@ -47,6 +47,69 @@ pub struct Candidate {
     pub client: PathBuf,
     pub directory_id: [u64; 2],
     pub sources: Vec<Source>,
+    /// Only verified manifests are launch candidates. A named folder can have none.
+    pub steam: Vec<SteamRoute>,
+    pub steam_folder_hint: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SteamRoute {
+    pub identity: SteamIdentity,
+    #[serde(skip)]
+    candidate: prelude::Candidate,
+}
+
+/// Rediscovery key, never an authorization to launch or register a prefix.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SteamIdentity {
+    pub app_id: std::num::NonZeroU32,
+    pub library: PathBuf,
+    pub library_id: [u64; 2],
+    pub root: PathBuf,
+    pub directory_id: [u64; 2],
+    pub default_prefix: PathBuf,
+    pub prefix_id: Option<[u64; 2]>,
+}
+
+impl SteamRoute {
+    fn new(candidate: &prelude::Candidate, directory_id: [u64; 2]) -> io::Result<Self> {
+        let default_prefix = candidate.prefix_path();
+        let prefix_id = match default_prefix.symlink_metadata() {
+            Ok(_) => Some(identity(&default_prefix)?),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+            Err(e) => return Err(e),
+        };
+        Ok(Self {
+            identity: SteamIdentity {
+                app_id: candidate.app_id(),
+                library: candidate.library().into(),
+                library_id: identity(candidate.library())?,
+                root: candidate.install().root().into(),
+                directory_id,
+                default_prefix,
+                prefix_id,
+            },
+            candidate: candidate.clone(),
+        })
+    }
+
+    pub fn candidate(&self) -> &prelude::Candidate {
+        &self.candidate
+    }
+}
+
+impl Survey {
+    /// Resolve a saved key against a fresh survey from trusted sources. Never scan
+    /// a library path supplied by the serialized key itself.
+    pub fn steam_route(&self, key: &SteamIdentity) -> backline::Result<&prelude::Candidate> {
+        self.candidates
+            .iter()
+            .flat_map(|c| &c.steam)
+            .find(|route| &route.identity == key)
+            .map(SteamRoute::candidate)
+            .ok_or(backline::Error::Stale)
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -72,6 +135,16 @@ impl Survey {
     }
 
     fn add(&mut self, source: Source, path: &Path, result: io::Result<prelude::Install>) {
+        self.record(source, path, result, None);
+    }
+
+    fn record(
+        &mut self,
+        source: Source,
+        path: &Path,
+        result: io::Result<prelude::Install>,
+        manifest: Option<&prelude::Candidate>,
+    ) {
         let candidate = result.and_then(|install| {
             let client = install.executable(Entry::Client);
             let directory_id = identity(client.parent().ok_or(io::ErrorKind::InvalidInput)?)?;
@@ -81,6 +154,12 @@ impl Survey {
                 client,
                 directory_id,
                 sources: vec![source],
+                steam: manifest
+                    .map(|m| SteamRoute::new(m, directory_id))
+                    .transpose()?
+                    .into_iter()
+                    .collect(),
+                steam_folder_hint: source == Source::Steam && manifest.is_none(),
             })
         });
         match candidate {
@@ -89,8 +168,13 @@ impl Survey {
                 .iter_mut()
                 .find(|old| old.directory_id == c.directory_id)
             {
-                Some(old) if !old.sources.contains(&source) => old.sources.push(source),
-                Some(_) => (),
+                Some(old) => {
+                    if !old.sources.contains(&source) {
+                        old.sources.push(source);
+                    }
+                    old.steam_folder_hint |= c.steam_folder_hint;
+                    old.steam.extend(c.steam);
+                }
                 None => self.candidates.push(c),
             },
             Err(e) => self.problem(source, path, &e),
@@ -146,7 +230,7 @@ pub fn discover(game: Game, sources: &Sources, processes: &Snapshot) -> backline
         }
         for found in survey.games() {
             let root = found.install().root();
-            out.add(Steam, root, description.at(root));
+            out.record(Steam, root, Ok(found.install().clone()), Some(found));
         }
         // The current picker also accepts a known folder without an appmanifest.
         for library in &sources.steam {

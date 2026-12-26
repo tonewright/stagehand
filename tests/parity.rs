@@ -106,6 +106,63 @@ fn steam_manifests_and_known_name_fallback() {
     let survey = discover(Game::Wuwa, &sources, &idle()).unwrap();
     assert_eq!(survey.candidates.len(), 2);
     assert!(survey.candidates.iter().all(|c| c.sources == [Steam]));
+    let hint = survey
+        .candidates
+        .iter()
+        .find(|c| c.steam_folder_hint)
+        .unwrap();
+    assert!(hint.steam.is_empty());
+}
+
+#[test]
+fn steam_keeps_distinct_routes_and_revalidates_saved_identity() {
+    let d = scratch();
+    let apps = d.path().join("steamapps");
+    let root = apps.join("common/Wuthering Waves");
+    layout(Game::Wuwa, &root);
+    for id in [42, 43] {
+        fs::write(
+            apps.join(format!("appmanifest_{id}.acf")),
+            format!(r#""AppState" {{ "appid" "{id}" "installdir" "Wuthering Waves" }}"#),
+        )
+        .unwrap();
+    }
+    let sources = Sources {
+        recorded: Some(root),
+        steam: vec![d.path().into()],
+        ..Default::default()
+    };
+    let scan = || discover(Game::Wuwa, &sources, &idle()).unwrap();
+    let result = scan();
+    assert_eq!(result.candidates.len(), 1);
+    let one = &result.candidates[0];
+    assert_eq!(one.sources, [Recorded, Steam]);
+    assert!(one.steam_folder_hint);
+    assert_eq!(one.steam.len(), 2);
+    assert_ne!(
+        one.steam[0].identity.default_prefix,
+        one.steam[1].identity.default_prefix
+    );
+    let saved = serde_json::to_value(&one.steam[0]).unwrap();
+    let first = serde_json::from_value(saved["identity"].clone()).unwrap();
+    assert_eq!(scan().steam_route(&first).unwrap().app_id().get(), 42);
+    assert_eq!(first.prefix_id, None);
+    fs::create_dir_all(&first.default_prefix).unwrap();
+    assert!(matches!(scan().steam_route(&first), Err(Error::Stale)));
+    let fresh = scan().candidates[0].steam[0].identity.clone();
+    assert!(fresh.prefix_id.is_some());
+    fs::rename(
+        &first.default_prefix,
+        first.default_prefix.with_file_name("previous"),
+    )
+    .unwrap();
+    fs::create_dir(&first.default_prefix).unwrap();
+    assert!(matches!(scan().steam_route(&fresh), Err(Error::Stale)));
+    fs::remove_file(apps.join("appmanifest_43.acf")).unwrap();
+    assert!(matches!(
+        scan().steam_route(&one.steam[1].identity),
+        Err(Error::Stale)
+    ));
 }
 
 #[cfg(windows)]
