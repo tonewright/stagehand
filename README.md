@@ -31,3 +31,11 @@ See [fixture findings and integration limits](docs/PARITY.md). The design follow
 The [stagehand-index](crates/index/src/lib.rs) crate verifies format 1 signed TOML with the two public Overtone keys. Pass the original bytes, detached hex signature and all accepted sequence/digest pairs to `Catalog::verify`. Preserve the verified signed bytes and floor even when selection fails. `Catalog::select` takes the ordered products, machine and contracts staying in place. It searches newest first in that priority order and returns a whole pairwise-compatible combination. It skips withdrawn rows and requires exactly one machine installer for MCP and Timbre. Runtime selection is provisional until Backline verifies the exact game payload. URLs are metadata only.
 
 This crate is a candidate for use below both libraries. Backline still has its own verifier. It does not expose the accepted digest and sequence together. There is no live cross-store reconciliation, payload metadata generator, signed command-capability schema or expired-index Play authorization yet. Reject host-dependent setup until the protocol offers and requirements are available.
+
+To preview selection, put the original index.toml and detached hex index.toml.sig in a fixture directory and send the following request. Supply both stores' trusted sequence and digest observations in floors when present.
+
+```json
+{"command":"select","version":1,"directory":"fixtures/releases","priority":["runtime","timbre","mcp"],"machine":"windows-x86_64","pinned":{},"floors":[]}
+```
+
+The result contains the authenticated stamp and either the selected rows or null when the set is incompatible. The command performs no downloads or writes. It cannot advance a durable floor or authorize installation.

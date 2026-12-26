@@ -4,6 +4,7 @@ use stagehand::{
     backline::{self, Deployment, Game, Snapshot},
     discovery::{self, Sources},
     game::{self, Operation, Selection},
+    release::{Catalog, Contracts, Error as IndexError, Product, Stamp},
 };
 use std::{
     io::{self, Read},
@@ -14,6 +15,14 @@ use std::{
 #[derive(Deserialize)]
 #[serde(tag = "command", rename_all = "snake_case", deny_unknown_fields)]
 enum Request {
+    Select {
+        version: u32,
+        directory: PathBuf,
+        priority: Vec<Product>,
+        machine: String,
+        pinned: Contracts,
+        floors: Vec<Stamp>,
+    },
     Discover {
         version: u32,
         game: Game,
@@ -28,6 +37,31 @@ enum Request {
     },
 }
 
+fn bounded(path: PathBuf, limit: u64) -> backline::Result<Vec<u8>> {
+    if !path.symlink_metadata()?.is_file() {
+        return Err(backline::Error::Record);
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)?
+        .take(limit + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > limit {
+        return Err(backline::Error::Record);
+    }
+    Ok(bytes)
+}
+
+fn rejected(error: IndexError) -> backline::Error {
+    backline::Error::Release(match error {
+        IndexError::Expired => "expired index",
+        IndexError::Replay => "older or conflicting index",
+        IndexError::Format => "invalid release format",
+        IndexError::Signature => "invalid index signature",
+        IndexError::Artifact => "invalid artifact",
+        IndexError::Incompatible => "no compatible set",
+    })
+}
+
 fn run() -> backline::Result<Value> {
     use backline::Error;
     let mut bytes = Vec::new();
@@ -36,6 +70,30 @@ fn run() -> backline::Result<Value> {
         return Err(Error::Record);
     }
     match serde_json::from_slice(&bytes).map_err(|_| Error::Record)? {
+        Request::Select {
+            version: 1,
+            directory,
+            priority,
+            machine,
+            pinned,
+            floors,
+        } => {
+            let bytes = bounded(directory.join("index.toml"), 16 * 1024 * 1024)?;
+            let signature = bounded(directory.join("index.toml.sig"), 512)?;
+            let catalog = Catalog::verify(
+                &bytes,
+                std::str::from_utf8(&signature).map_err(|_| Error::Record)?,
+                &floors,
+            )
+            .map_err(rejected)?;
+            // Return the authenticated floor even when no product set is eligible.
+            let set = match catalog.select(&priority, &machine, &pinned) {
+                Ok(set) => Some(set),
+                Err(IndexError::Incompatible) => None,
+                Err(e) => return Err(rejected(e)),
+            };
+            Ok(json!({"stamp":catalog.stamp(),"machine":machine,"releases":set}))
+        }
         Request::Discover {
             version: 1,
             game,
