@@ -1,4 +1,4 @@
-//! Shared setup policy. Game operations are previews only.
+//! Shared setup policy. The WuWa transition pilot requires a cooperating owner.
 use cap_fs_ext::MetadataExt;
 use serde::Serialize;
 use std::{io, path::Path};
@@ -25,3 +25,4 @@ fn revision(data: &impl Serialize) -> backline::Result<String> {
 pub use stagehand_index as release;
 pub mod mcp;
 pub mod pilot;
+pub mod wuwa;

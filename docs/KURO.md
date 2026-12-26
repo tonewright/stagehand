@@ -2,6 +2,10 @@
 
 ## Working baseline
 
+The [ONE-WAY-IN fixture](ONE-WAY-IN.md) now exercises the three-file
+standalone transition, exact rollback and removal under a delegated owner.
+It retains game-local placement and leaves Kuro in charge of launching.
+
 See [why WuWa ships these files](WUWA-FILES.md) for the original failure,
 the later standalone experiments, accepted tradeoffs and open regressions.
 This investigation makes no change to the selected layout.

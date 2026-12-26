@@ -18,6 +18,8 @@ See the [architecture review and Prelude coordination](docs/ARCHITECTURE.md) for
 
 The [WuWa and Kuro investigation](docs/KURO.md) checks whether the existing startup files can coexist with a managed external runtime and records the open questions for Overtone, Prelude and Backline.
 
+The [ONE-WAY-IN pilot](docs/ONE-WAY-IN.md) coordinates WuWa migration, rollback and removal through a delegated deployment owner. Its only adapter is a disposable Windows fixture. There is no live switch or game writer in the CLI.
+
 The [deployment lifecycle suite](docs/LIFECYCLE.md) checks install, upgrade, rollback, repair, recovery and retirement with disposable Backline Example releases.
 
 The [Windows copy test](docs/COPY-TEST.md) covers existing Overtone files, separate WuWa and ZZZ placement, signed migration, handback and removal. The private inputs are excluded from the repository.

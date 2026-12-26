@@ -1,10 +1,12 @@
 //! Standalone opt-in contract check linked with Overtone's own build.
 //! See docs/KURO.md. No game paths, deployed binaries or real filesystem IO.
 use overtone_io::Io;
+#[cfg(test)]
+use overtone_launch::runtime;
 use overtone_launch::{
     Install, deploy,
     native::{self, Modules},
-    payload, runtime,
+    payload,
 };
 use std::{path::Path, time::SystemTime};
 
@@ -59,6 +61,39 @@ fn place(io: &Io, game: &Install, mode: Modules) -> bool {
     };
     assert_eq!(io.files().read(&library.join("archive")).unwrap(), b"keep");
     report.ready()
+}
+
+// Optional subprocess for tests/one_way.rs. The two workspaces use different
+// Rust toolchains. Accept only a history of decisions, never paths or payloads.
+#[cfg(not(test))]
+fn main() {
+    let (io, game) = fixture();
+    populate(&io, "/release", &INPUTS.map(|(name, _)| name));
+    let bin = game.binaries();
+    // The test compiler predates installation. Its inert bytes can't match DXC's pin.
+    populate(&io, bin.to_str().unwrap(), &[COMPILER]);
+    assert!(place(&io, &game, Modules::Proxy));
+    for action in std::env::args().skip(1) {
+        match action.as_str() {
+            "migrate" => assert!(place(&io, &game, Modules::D3d12)),
+            "rollback" => assert!(place(&io, &game, Modules::Proxy)),
+            "remove" => {
+                deploy::remove(&game, &io).unwrap();
+            }
+            _ => panic!("unknown fixture action"),
+        }
+    }
+    assert_eq!(
+        io.files().read(Path::new("/library/archive")).unwrap(),
+        b"keep"
+    );
+    for entry in io.files().list(&bin).unwrap() {
+        if entry.name == game.game().client.file_name().unwrap() {
+            continue;
+        }
+        let text = io.read_text(&bin.join(&entry.name)).unwrap();
+        println!("{}\t{text}", entry.name.to_str().unwrap());
+    }
 }
 
 #[test]
