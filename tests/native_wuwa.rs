@@ -166,7 +166,7 @@ impl Lab {
         );
         order
     }
-    fn preserved(&self) {
+    fn check_preserved_files(&self) {
         let target = &self.current.target;
         assert_eq!(
             fs::read(target.library.join("archive.zip")).unwrap(),
@@ -184,6 +184,10 @@ impl Lab {
             fs::read(self.bin.join("Client-Win64-Shipping.exe")).unwrap(),
             b"client"
         );
+    }
+
+    fn preserved(&self) {
+        self.check_preserved_files();
         self.store
             .target(&self.current.id)
             .unwrap()

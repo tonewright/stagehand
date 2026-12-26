@@ -69,7 +69,9 @@ pub(super) fn interrupt(dir: &Path) -> ! {
     panic!("expected interrupted claim");
 }
 
-pub(super) fn cycle(lab: &Lab, pkg: &Package, detached: bool) {
+pub(super) fn cycle(lab: &Lab, pkg: &Package, case: &str) {
+    let adoption = case == "adapter_signed";
+    let interrupt = case == "adapter";
     fs::write(writer().path, b"inert").unwrap();
     let selected = pending(lab);
     let open = || Executor::open(&selected, &builds()).unwrap();
@@ -77,6 +79,18 @@ pub(super) fn cycle(lab: &Lab, pkg: &Package, detached: bool) {
     assert!(Executor::open(&selected, &builds()).is_err());
     assert!(fs::write(writer().path, b"replaced").is_err());
     let proposal = session.release(pkg).unwrap();
+    if adoption {
+        let review = &serde_json::to_value(&proposal).unwrap()["change"]["overtone"];
+        assert_eq!(review["plan"]["request"]["action"], "adopt");
+        assert_eq!(review["plan"]["config_lines"], false);
+        assert!(
+            review["plan"]["steps"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|s| s["action"] == "leave")
+        );
+    }
     assert!(session.approve(proposal, "another review").is_err());
     let proposal = session.release(pkg).unwrap();
     let id = approve(&mut session, proposal);
@@ -117,7 +131,7 @@ pub(super) fn cycle(lab: &Lab, pkg: &Package, detached: bool) {
             .is_err()
     );
     let mut session = open();
-    if detached {
+    if !interrupt {
         assert_eq!(
             session.apply(&fresh, Some(pkg), |_| panic!()).unwrap(),
             State::Completed
@@ -138,7 +152,7 @@ pub(super) fn cycle(lab: &Lab, pkg: &Package, detached: bool) {
         assert_eq!(session.resolve(&fresh, true).unwrap(), State::Completed);
     }
     assert!(session.apply(&fresh, Some(pkg), |_| panic!()).is_err());
-    if !detached {
+    if interrupt {
         let proposal = session.claim(pkg).unwrap();
         let id = approve(&mut session, proposal);
         drop(session);
@@ -168,12 +182,26 @@ pub(super) fn cycle(lab: &Lab, pkg: &Package, detached: bool) {
         assert_eq!(session.resolve(&id, true).unwrap(), State::Undone);
     }
     let proposal = session.claim(pkg).unwrap();
+    if adoption {
+        assert_eq!(
+            serde_json::to_value(&proposal).unwrap()["change"]["claim"]["intent"]["action"],
+            "migrate"
+        );
+    }
     let id = approve(&mut session, proposal);
     assert_eq!(
         session.apply(&id, Some(pkg), |_| true).unwrap(),
         State::Completed
     );
     drop(session);
+    if adoption {
+        for (slot, asset) in FILES {
+            assert_eq!(
+                fs::read(lab.bin.join(slot)).unwrap(),
+                fs::read(signed().join(asset)).unwrap()
+            );
+        }
+    }
     for operation in [MIGRATE, Operation::RollbackLayout, remove()] {
         let mut native = Executor::open(&lab.current, &builds()).unwrap();
         if !matches!(operation, Operation::Retire { .. }) {
@@ -193,7 +221,17 @@ pub(super) fn cycle(lab: &Lab, pkg: &Package, detached: bool) {
                 fs::read(&slot).unwrap(),
                 fs::read(signed().join("overtone-start.dll")).unwrap()
             ),
-            _ => assert!(!slot.exists()),
+            _ => {
+                assert!(!slot.exists());
+                if adoption {
+                    for kept in [COMPILER, SCHEMA] {
+                        assert_eq!(
+                            fs::read(lab.bin.join(kept)).unwrap(),
+                            fs::read(signed().join(kept)).unwrap()
+                        );
+                    }
+                }
+            }
         }
     }
     let mut session = open();

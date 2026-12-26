@@ -186,6 +186,7 @@ fixture executable only. The signed input was catalog sequence 68.
 ```powershell
 cargo test --locked --test native_wuwa transfer::ownership_roundtrip -- --ignored
 cargo test --locked --test native_wuwa transfer::detached_copy -- --ignored
+cargo test --locked --test native_wuwa transfer::adopt_signed_proxy_without_displaced_compiler -- --ignored
 ```
 
 The first test covers exact adoption, a synthetic private build with
@@ -197,7 +198,7 @@ in [COPY-TEST.md](COPY-TEST.md). It copies just those files into a new
 scratch root. Three activation DLLs differed from signed `26.1224.0`.
 The fixture explicitly kept the compiler with unproven origin.
 
-All four cases verify the signed five-file Proxy, the three-file
+The four direct protocol cases verify the signed five-file Proxy, the three-file
 Standalone runtime, both launch reservations and cancellations, a
 same-version update, repair of a missing runtime, exact Proxy rollback,
 removal and return to the original inventory. The profile, user config lines,
@@ -216,11 +217,21 @@ specific local test helper identified here. A different helper needs
 independent review before changing the fixture pin. It exercises restart,
 cancel, stale inventory, corrupt state, interrupted release, forced exit
 during claim, ownership return and separate approvals for layout changes.
-The storage and build qualification tests passed independently. The first
-Windows run of the extended round trips stopped at the activity guard
-before fixture registration. The earlier lifecycle evidence covers the
-underlying owners. Confirm the extended cases with both WuWa images
-closed before using the adapter for any pilot.
+
+The third command builds an exact signed Proxy from the import, with no
+displaced compiler, a synthetic Overtone config entry and a separate user
+setting. It verifies an adopt plan that leaves every file in place, a
+separately approved Backline migration and unchanged Proxy bytes. It
+then switches to Standalone, rolls back, removes the runtime and checks
+that the compiler and schema remain. Returning the saved deployment
+restores the full inventory and preserves the config and profile.
+
+Close both WuWa images before running these tests. The activity guard
+applies across installations. Once Overtone reports `returned` and
+writable, Backline refuses even `unregister` with `owned_elsewhere`.
+The fixture checks that refusal and disposes of the isolated user
+directory at the end. Never unregister a returned installation as
+automatic cleanup.
 
 ## Before the manual Kuro test
 

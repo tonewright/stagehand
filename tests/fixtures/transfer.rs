@@ -217,6 +217,12 @@ fn detached_copy() {
 }
 
 #[test]
+#[ignore = "requires local overtone-handoff.exe and signed Proxy import"]
+fn adopt_signed_proxy_without_displaced_compiler() {
+    run_case("adapter_signed");
+}
+
+#[test]
 #[ignore = "requires local overtone-handoff.exe and detached signed import"]
 fn ownership_roundtrip() {
     let Ok(case) = std::env::var(CHILD) else {
@@ -278,11 +284,16 @@ fn ownership_roundtrip() {
     let private = matches!(case.as_str(), "private" | "adapter");
     let detached = matches!(case.as_str(), "detached" | "adapter_copy");
     let delegated = case == "delegated";
+    let signed_proxy = case == "adapter_signed";
     let origin = lab.bin.join("overtone-chain/kept/game/dxcompiler.dll");
-    fs::create_dir_all(origin.parent().unwrap()).unwrap();
     let config = lab.current.target.root.join("Client/Config/UserEngine.ini");
     fs::create_dir_all(config.parent().unwrap()).unwrap();
-    fs::write(&config, b"[ConsoleVariables]\r\nr.Shadow=1\r\n").unwrap();
+    let ini = if signed_proxy {
+        "[ConsoleVariables]\r\nr.Shadow=1\r\n; Overtone: faces under ray tracing\r\nr.MorphTarget.Mode=1\r\n"
+    } else {
+        "[ConsoleVariables]\r\nr.Shadow=1\r\n"
+    };
+    fs::write(&config, ini).unwrap();
     let settings = target.settings(stagehand::backline::Edit::Paths).unwrap();
     target.configure(settings.edit, &settings.revision).unwrap();
     let preferences = fs::read(&profile).unwrap();
@@ -312,7 +323,10 @@ fn ownership_roundtrip() {
         }
     } else {
         legacy(&lab, private);
-        fs::write(&origin, b"game compiler").unwrap();
+        if !signed_proxy {
+            fs::create_dir_all(origin.parent().unwrap()).unwrap();
+            fs::write(&origin, b"game compiler").unwrap();
+        }
     }
     let current = pending(&lab);
     let helper = Program {
@@ -335,13 +349,21 @@ fn ownership_roundtrip() {
     assert_eq!(before.status.phase, Phase::Untouched);
     let original = serde_json::to_value(&before.files).unwrap();
     if case.starts_with("adapter") {
-        adapter::cycle(&lab, &package, detached);
-        assert_eq!(
-            serde_json::to_value(tx.inspect().unwrap().files).unwrap(),
-            original
-        );
+        if signed_proxy {
+            assert!(before.config_lines);
+            assert_eq!(before.compiler, "unproven");
+        }
+        adapter::cycle(&lab, &package, &case);
+        let returned = tx.inspect().unwrap();
+        assert_eq!(returned.status.phase, Phase::Returned);
+        assert!(returned.status.writable);
+        assert_eq!(serde_json::to_value(returned.files).unwrap(), original);
         assert_eq!(fs::read(&profile).unwrap(), preferences);
-        lab.preserved();
+        assert_eq!(fs::read_to_string(&config).unwrap(), ini);
+        // The returned folder belongs to Overtone. Even unregister is
+        // refused. The disposable user owns cleanup of the entire store.
+        assert!(matches!(target.unregister(), Err(Error::OwnedElsewhere)));
+        lab.check_preserved_files();
         return;
     }
     let mut review = tx.release(&package, vec![]).unwrap();
