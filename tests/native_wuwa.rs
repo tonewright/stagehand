@@ -5,6 +5,9 @@
 #[path = "fixtures/prefix.rs"]
 mod prefix;
 #[cfg(windows)]
+#[path = "fixtures/transfer.rs"]
+mod transfer;
+#[cfg(windows)]
 use stagehand::backline::Environment;
 use stagehand::{
     backline::{
@@ -97,7 +100,7 @@ impl Lab {
             manual: vec![root.clone()],
             ..Default::default()
         };
-        let store = Deployment::open(base.join("state")).unwrap();
+        let store = Deployment::open(base.join("backline")).unwrap();
         let survey = discover_guarded(&store, Game::Wuwa, &sources).unwrap();
         assert_eq!(survey.candidates.len(), 1);
         assert_eq!(survey.candidates[0].root, root.canonicalize().unwrap());
@@ -268,7 +271,7 @@ fn signed_cycle() {
             base.join("Kuro/Wuthering Waves Game")
         );
         let saved = serde_json::from_slice(&fs::read("approval.json").unwrap()).unwrap();
-        let store = Deployment::open(base.join("state")).unwrap();
+        let store = Deployment::open(base.join("backline")).unwrap();
         native::apply(&store, &current, &saved, |progress| {
             if progress.completed == 1 && stop == "interrupted" {
                 process::exit(42);

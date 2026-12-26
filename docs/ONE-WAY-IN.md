@@ -6,6 +6,10 @@ The [delegated pilot](../src/wuwa.rs) covers a cooperating external owner
 separately. Never try the other writer on failure. All testing here uses
 disposable targets. The game review CLI remains read-only.
 
+For an existing Overtone deployment, start with the [reviewed ownership
+transfer](HANDOFF.md). An exact signed Proxy can be adopted in place.
+A private build or an Overtone delegation requires a restoration review.
+
 | Action | Required input | Expected result |
 | --- | --- | --- |
 | Migrate | Exact five-file WuWa proxy layout, verified release with both variants | Three files. The full standalone runtime takes the D3D12 slot. The compiler and schema stay unchanged. The owner retains the exact proxy image for rollback. |
@@ -144,13 +148,12 @@ establish power-loss durability or actual DXC restoration by Overtone.
 
 ## Coordination for the next integration
 
-These are requests against the reviewed sources. No upstream change or
-agreement is implied.
+The [Windows transfer tests](HANDOFF.md) cover the following interfaces.
 
 | Owner | Interface exercised | Remaining work |
 | --- | --- | --- |
-| Overtone, checkout `12ae671bf` | `install`, `install_as`, `remove` through local fast-build libraries with inert files. Exact build provenance was not attested. | Persist a reviewed WuWa mode across ordinary deployment, repair, Play and uninstall. Supply durable inventory, original storage, ownership exclusion and recovery if retaining the delegated model. |
-| Backline `127bb34` | Native signed layouts and restoration, guarded registration and separate delegation. | Agree on an exclusive handback with Overtone. For a delegated registration the owner must restore its baseline and stop writing before separately approved reclamation. |
+| Overtone `22a3abe75` | Reviewed v1 release, recovery, status and return. The older delegated pilot still runs separately. | Package the helper and identify qualified writer builds. |
+| Backline `127bb34` | Native signed layouts and restoration, guarded registration and separate delegation. | Enforce the custody record, serialize registration with Overtone and support safe retirement of a replaced folder's record. |
 | Prelude `40008b6` | Kuro parent discovery, directory identity and activity through Backline. | Keep an independently started Kuro session observable. No change to dispatch is needed for this comparison. Process visibility cannot confirm runtime initialization. |
 
 For a future launcher-owned start, keep WuWa preflight and use Backline's

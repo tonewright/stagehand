@@ -1,0 +1,502 @@
+//! Windows v1 program adapter confined to the synthetic lab's user folders.
+use super::*;
+use serde_json::Value;
+use stagehand::wuwa::handoff::{
+    self, Back, Helper, Phase, Proxy as Package, Request, Transfer, Writer, Writers,
+};
+use std::{
+    cell::Cell,
+    io::{self, Read, Write},
+    process::Stdio,
+};
+
+struct Program<'a> {
+    base: &'a Path,
+    lose_reply: Cell<bool>,
+}
+
+impl Helper for Program<'_> {
+    fn exchange(&self, input: &[u8]) -> io::Result<(i32, Vec<u8>)> {
+        let base = self.base;
+        let asked: Value = serde_json::from_slice(input)?;
+        assert_eq!(
+            Path::new(asked["request"]["root"].as_str().unwrap()).canonicalize()?,
+            base.canonicalize()?.join("Kuro/Wuthering Waves Game")
+        );
+        let mut child = Command::new(scratch().join("overtone-handoff.exe"))
+            .current_dir(base)
+            .env_remove("OVERTONE_HOME")
+            .env("LOCALAPPDATA", base)
+            .env("APPDATA", base.join("Roaming"))
+            .env("USERPROFILE", base)
+            .env("HOME", base)
+            .env("XDG_CONFIG_HOME", base.join("Roaming"))
+            .env("XDG_DATA_HOME", base)
+            .env("XDG_STATE_HOME", base)
+            .env("TMP", base)
+            .env("TEMP", base)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()?;
+        child.stdin.take().unwrap().write_all(input)?;
+        let mut bytes = vec![];
+        child
+            .stdout
+            .take()
+            .unwrap()
+            .take((1 << 20) + 1)
+            .read_to_end(&mut bytes)?;
+        let exit = child
+            .wait()?
+            .code()
+            .ok_or_else(|| io::Error::other("handoff stopped"))?;
+        if asked["request"]["op"] == "apply" && self.lose_reply.replace(false) {
+            assert_eq!(serde_json::from_slice::<Value>(&bytes)?["status"], "ok");
+            return Err(io::Error::other("dropped answer"));
+        }
+        Ok((exit, bytes))
+    }
+}
+
+fn inventory() -> Writers {
+    Writers {
+        overtone: Writer::Installed {
+            observed: "ab".repeat(32),
+            qualified: "ab".repeat(32),
+        },
+        timbre: Writer::Absent,
+    }
+}
+
+fn pending(lab: &Lab) -> Selection {
+    Selection {
+        owner: Owner::PendingTransfer,
+        ..lab.current.clone()
+    }
+}
+
+#[test]
+fn legacy_unknown_and_shared_writers_stop_before_contact() {
+    struct Never;
+    impl Helper for Never {
+        fn exchange(&self, _: &[u8]) -> io::Result<(i32, Vec<u8>)> {
+            panic!("no contact allowed")
+        }
+    }
+    let lab = Lab::new();
+    let mut current = pending(&lab);
+    for writers in [
+        Writers {
+            overtone: Writer::Legacy,
+            timbre: Writer::Absent,
+        },
+        Writers {
+            overtone: Writer::Unknown,
+            timbre: Writer::Absent,
+        },
+        Writers {
+            timbre: Writer::Legacy,
+            ..inventory()
+        },
+        Writers {
+            timbre: Writer::Unknown,
+            ..inventory()
+        },
+        Writers {
+            overtone: Writer::Installed {
+                observed: "invalid".into(),
+                qualified: "invalid".into(),
+            },
+            ..inventory()
+        },
+        Writers {
+            timbre: Writer::Installed {
+                observed: "aa".repeat(32),
+                qualified: "ab".repeat(32),
+            },
+            ..inventory()
+        },
+    ] {
+        let tx = Transfer {
+            store: &lab.store,
+            selection: &current,
+            writers: &writers,
+            helper: &Never,
+        };
+        assert!(matches!(tx.inspect(), Err(handoff::Error::Writers)));
+    }
+    current
+        .users
+        .get_mut(&current.id)
+        .unwrap()
+        .insert("second".into());
+    let tx = Transfer {
+        store: &lab.store,
+        selection: &current,
+        writers: &inventory(),
+        helper: &Never,
+    };
+    assert!(matches!(tx.inspect(), Err(handoff::Error::Stale)));
+}
+
+fn persist<T: serde::Serialize + serde::de::DeserializeOwned>(lab: &Lab, value: &T) -> T {
+    let path = lab.dir.path().join("approved.json");
+    fs::write(&path, serde_json::to_vec(value).unwrap()).unwrap();
+    serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
+}
+
+const FILES: [(&str, &str); 5] = [
+    (COMPILER, COMPILER),
+    (SCHEMA, SCHEMA),
+    ("d3d12.dll", "overtone-d3d12.dll"),
+    ("dxgi.dll", "overtone-dxgi.dll"),
+    ("version.dll", "overtone-start.dll"),
+];
+
+fn legacy(lab: &Lab, private: bool) {
+    for (slot, source) in FILES {
+        let mut bytes = fs::read(signed().join(source)).unwrap();
+        if private && slot != SCHEMA && slot != COMPILER {
+            *bytes.last_mut().unwrap() ^= 1;
+        }
+        fs::write(lab.bin.join(slot), bytes).unwrap();
+    }
+}
+
+fn return_saved(tx: &Transfer<'_>) {
+    let review = tx.take_back(Back::Saved).unwrap();
+    assert!(
+        review.plan.ready && review.plan.recoverable,
+        "{:?}",
+        review.plan
+    );
+    let response = tx
+        .apply(&review, &review.revision().unwrap(), None)
+        .unwrap();
+    assert_eq!(response.status.phase, Phase::Returned);
+    assert!(response.status.writable);
+}
+
+fn reserve(lab: &Lab, tx: &Transfer<'_>) {
+    let target = lab.store.target(&lab.current.id).unwrap();
+    assert!(tx.prepare_current(VERSION, &["-dx11".into()]).is_err());
+    let reservation = tx
+        .prepare_current(VERSION, &["-dx12".into(), "-krqlv=sd".into()])
+        .unwrap();
+    assert!(reservation.report.changed.is_empty());
+    target.cancel(&reservation.token).unwrap();
+}
+
+const CHILD: &str = "STAGEHAND_TRANSFER_CASE";
+fn run_case(case: &str) {
+    // A separate process keeps Backline's profile API away from real profiles.
+    let home = tempfile::Builder::new()
+        .prefix("handoff-home-")
+        .tempdir_in(scratch())
+        .unwrap();
+    let status = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "transfer::ownership_roundtrip",
+            "--ignored",
+            "--nocapture",
+        ])
+        .current_dir(home.path())
+        .env(CHILD, case)
+        .env("OVERTONE_HOME", home.path())
+        .env("APPDATA", home.path().join("Roaming"))
+        .env("LOCALAPPDATA", home.path())
+        .status()
+        .unwrap();
+    assert!(status.success(), "{case}");
+}
+
+#[test]
+#[ignore = "also requires the detached five-file WuWa snapshot"]
+fn detached_copy() {
+    run_case("detached");
+}
+
+#[test]
+#[ignore = "requires local overtone-handoff.exe and detached signed import"]
+fn ownership_roundtrip() {
+    let Ok(case) = std::env::var(CHILD) else {
+        for case in ["private", "signed", "delegated"] {
+            run_case(case);
+        }
+        return;
+    };
+    let home = std::env::current_dir().unwrap().canonicalize().unwrap();
+    assert_eq!(home.parent().unwrap(), scratch().canonicalize().unwrap());
+    if case == "interrupt" {
+        assert!(
+            home.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("native-wuwa-")
+        );
+        let (current, review, approved): (Selection, handoff::Review, String) =
+            serde_json::from_slice(&fs::read("interrupt.json").unwrap()).unwrap();
+        let tx = Transfer {
+            store: &Deployment::open(home.join("backline")).unwrap(),
+            selection: &current,
+            writers: &inventory(),
+            helper: &Program {
+                base: &home,
+                lose_reply: Cell::new(false),
+            },
+        };
+        let proxy = Package::stage(tx.store, VERSION, &signed()).unwrap();
+        tx.apply_claim(&review, &proxy, &approved, |step| {
+            if step.completed == 1 {
+                process::exit(42);
+            }
+            true
+        })
+        .unwrap();
+        panic!("no interruption");
+    }
+    assert!(
+        home.file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with("handoff-home-")
+    );
+    assert_eq!(
+        Path::new(&std::env::var_os("OVERTONE_HOME").unwrap())
+            .canonicalize()
+            .unwrap(),
+        home
+    );
+    let profile = home.join("Roaming/Overtone/settings.ini");
+    fs::create_dir_all(profile.parent().unwrap()).unwrap();
+    fs::write(&profile, "[Game.wuwa]\r\nKeep=fixture\r\n").unwrap();
+    let lab = Lab::new();
+    let target = lab.store.target(&lab.current.id).unwrap();
+    let private = case == "private";
+    let detached = case == "detached";
+    let delegated = case == "delegated";
+    let origin = lab.bin.join("overtone-chain/kept/game/dxcompiler.dll");
+    fs::create_dir_all(origin.parent().unwrap()).unwrap();
+    let config = lab.current.target.root.join("Client/Config/UserEngine.ini");
+    fs::create_dir_all(config.parent().unwrap()).unwrap();
+    fs::write(&config, b"[ConsoleVariables]\r\nr.Shadow=1\r\n").unwrap();
+    let settings = target.settings(stagehand::backline::Edit::Paths).unwrap();
+    target.configure(settings.edit, &settings.revision).unwrap();
+    let preferences = fs::read(&profile).unwrap();
+    if delegated {
+        fs::write(lab.bin.join(COMPILER), b"game compiler").unwrap();
+        target
+            .plan(Intent::Delegate {
+                owner: PROVIDER.into(),
+            })
+            .unwrap()
+            .apply(&target)
+            .unwrap();
+    }
+    if detached {
+        let snapshot = scratch().join("copy-review/baseline/wuwa");
+        assert_eq!(
+            snapshot.canonicalize().unwrap(),
+            scratch()
+                .canonicalize()
+                .unwrap()
+                .join("copy-review/baseline/wuwa")
+        );
+        for (name, _) in FILES {
+            let file = snapshot.join(name);
+            assert!(file.symlink_metadata().unwrap().is_file());
+            fs::copy(file, lab.bin.join(name)).unwrap();
+        }
+    } else {
+        legacy(&lab, private);
+        fs::write(&origin, b"game compiler").unwrap();
+    }
+    let current = pending(&lab);
+    let helper = Program {
+        base: lab.dir.path(),
+        lose_reply: Cell::new(false),
+    };
+    let tx = Transfer {
+        store: &lab.store,
+        selection: &current,
+        writers: &inventory(),
+        helper: &helper,
+    };
+    let package = Package::stage(&lab.store, VERSION, &signed()).unwrap();
+    let before = tx.inspect().unwrap();
+    assert_eq!(before.status.phase, Phase::Untouched);
+    let original = serde_json::to_value(&before.files).unwrap();
+    let mut review = tx.release(&package, vec![]).unwrap();
+    if detached {
+        assert!(
+            review
+                .plan
+                .notes
+                .iter()
+                .any(|note| note.code == "compiler_origin_unproven")
+        );
+        review = tx.release(&package, vec![COMPILER.into()]).unwrap();
+        assert!(
+            review
+                .plan
+                .steps
+                .iter()
+                .any(|step| step.name == COMPILER && step.action == "leave")
+        );
+    }
+    assert!(
+        review.plan.ready && review.plan.recoverable,
+        "{case} {:?}",
+        review.plan
+    );
+    assert_eq!(
+        matches!(review.plan.request, Request::Restore { .. }),
+        private || delegated || detached
+    );
+    assert_eq!(
+        review.adoption_blocks.len(),
+        if private || detached { 3 } else { 0 }
+    );
+    assert!(tx.claim(&review, &package).is_err());
+    let approval = review.revision().unwrap();
+    let review = persist(&lab, &review);
+    assert!(tx.apply(&review, "wrong", Some(&package)).is_err());
+    if private {
+        let slot = lab.bin.join("version.dll");
+        let bytes = fs::read(&slot).unwrap();
+        fs::write(&slot, b"another writer").unwrap();
+        assert!(tx.apply(&review, &approval, Some(&package)).is_err());
+        assert_eq!(fs::read(&slot).unwrap(), b"another writer");
+        fs::write(slot, bytes).unwrap();
+    }
+    if private {
+        use std::os::windows::fs::OpenOptionsExt;
+        // Deny deletion of one managed file while permitting the reviewed reads.
+        let held = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(lab.bin.join("dxgi.dll"))
+            .unwrap();
+        assert!(tx.apply(&review, &approval, Some(&package)).is_err());
+        drop(held);
+        assert_eq!(tx.inspect().unwrap().status.phase, Phase::Releasing);
+        assert!(tx.claim(&review, &package).is_err());
+        tx.recover(&review, &approval).unwrap();
+    } else {
+        helper.lose_reply.set(true);
+        assert!(matches!(
+            tx.apply(&review, &approval, Some(&package)),
+            Err(handoff::Error::Transport(_))
+        ));
+    }
+    let answer = tx.apply(&review, &approval, Some(&package)).unwrap();
+    assert!(answer.already);
+    assert_eq!(answer.status.phase, Phase::Released);
+    if delegated {
+        let reclaim = tx.claim(&review, &package).unwrap();
+        assert!(matches!(reclaim.intent, Intent::Reclaim { .. }));
+        assert_eq!(
+            tx.apply_claim(&review, &package, &reclaim.revision().unwrap(), |_| true)
+                .unwrap(),
+            Phase::Released
+        );
+    }
+    let mut review = review;
+    if private {
+        let failed = tx.claim(&review, &package).unwrap();
+        let cancelled = tx.apply_claim(&review, &package, &failed.revision().unwrap(), |p| {
+            p.completed == 0
+        });
+        assert!(matches!(
+            cancelled,
+            Err(handoff::Error::Deployment(Error::Cancelled))
+        ));
+        assert_eq!(tx.inspect().unwrap().status.phase, Phase::Released);
+        let unchanged = tx.take_back(Back::AsItIs).unwrap();
+        assert!(unchanged.plan.ready && unchanged.plan.steps.iter().all(|s| s.before == s.after));
+        return_saved(&tx);
+        assert_eq!(
+            serde_json::to_value(tx.inspect().unwrap().files).unwrap(),
+            original
+        );
+        review = tx.release(&package, vec![]).unwrap();
+        tx.apply(&review, &review.revision().unwrap(), Some(&package))
+            .unwrap();
+    }
+    let claim = tx.claim(&review, &package).unwrap();
+    assert_eq!(
+        matches!(claim.intent, Intent::Migrate { .. }),
+        !private && !delegated && !detached
+    );
+    let approved = claim.revision().unwrap();
+    let claim = persist(&lab, &claim);
+    if private {
+        fs::write(
+            lab.dir.path().join("interrupt.json"),
+            serde_json::to_vec(&(&current, &review, &approved)).unwrap(),
+        )
+        .unwrap();
+        let status = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "transfer::ownership_roundtrip",
+                "--ignored",
+                "--nocapture",
+            ])
+            .current_dir(lab.dir.path())
+            .env(CHILD, "interrupt")
+            .status()
+            .unwrap();
+        assert_eq!(status.code(), Some(42));
+        assert!(tx.take_back(Back::Saved).is_err());
+        assert!(tx.reconcile(&claim, &approved).is_err());
+        assert!(tx.recover_claim(&claim, "wrong").is_err());
+        tx.recover_claim(&claim, &approved).unwrap();
+        assert_eq!(tx.inspect().unwrap().status.phase, Phase::Released);
+    }
+    assert!(
+        tx.apply_claim(&review, &package, "wrong", |_| panic!())
+            .is_err()
+    );
+    assert_eq!(
+        tx.apply_claim(&review, &package, &approved, |_| true)
+            .unwrap(),
+        Phase::Taken
+    );
+    assert_eq!(tx.reconcile(&claim, &approved).unwrap(), Phase::Taken);
+    assert!(tx.take_back(Back::Saved).is_err());
+    reserve(&lab, &tx);
+    lab.stage(&MIGRATE);
+    lab.apply(&lab.approve(MIGRATE));
+    reserve(&lab, &tx);
+    assert!(!lab.bin.join("dxgi.dll").exists() && !lab.bin.join("version.dll").exists());
+    lab.apply(&lab.approve(Operation::RollbackLayout));
+    lab.apply(&lab.approve(remove()));
+    if detached {
+        assert_eq!(
+            fs::read(lab.bin.join(COMPILER)).unwrap(),
+            fs::read(signed().join(COMPILER)).unwrap()
+        );
+    } else {
+        assert_eq!(fs::read(lab.bin.join(COMPILER)).unwrap(), b"game compiler");
+    }
+    return_saved(&tx);
+    assert_eq!(
+        serde_json::to_value(tx.inspect().unwrap().files).unwrap(),
+        original
+    );
+    assert_eq!(fs::read(&profile).unwrap(), preferences);
+    assert_eq!(
+        fs::read(config).unwrap(),
+        b"[ConsoleVariables]\r\nr.Shadow=1\r\n"
+    );
+    assert_eq!(
+        fs::read(lab.current.target.library.join("archive.zip")).unwrap(),
+        b"archive"
+    );
+    assert_eq!(
+        fs::read(lab.current.target.library.join("profile")).unwrap(),
+        b"profile"
+    );
+}

@@ -1,5 +1,8 @@
 //! Use [native] for Backline-owned layouts. The separate delegated pilot below
-//! requires the existing owner's exclusive transaction. Neither transfers ownership.
+//! requires the existing owner's exclusive transaction. Windows handoff uses
+//! Overtone's reviewed protocol before Backline can take ownership.
+#[cfg(windows)]
+pub mod handoff;
 pub mod native;
 use crate::{
     backline::{
