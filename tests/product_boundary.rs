@@ -3,6 +3,10 @@ use serde_json::Value;
 use stagehand::mcp::{Bin, Error};
 use std::{fs, path::Path, process::Command};
 
+// A child forked by the contention test can inherit another test's lock
+// until exec. Keep that window separate from immediate close/reopen checks.
+static FORK: std::sync::RwLock<()> = std::sync::RwLock::new(());
+
 fn scratch() -> tempfile::TempDir {
     let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("target");
     fs::create_dir_all(&base).unwrap();
@@ -11,6 +15,7 @@ fn scratch() -> tempfile::TempDir {
 
 #[test]
 fn second_updater_cannot_enter_through_an_alias() {
+    let _exclusive = FORK.write().unwrap();
     const CHILD: &str = "STAGEHAND_TEST_BIN";
     if std::env::var_os(CHILD).is_some() {
         assert!(matches!(Bin::open(Path::new("./bin/.")), Err(Error::Busy)));
@@ -33,6 +38,7 @@ fn second_updater_cannot_enter_through_an_alias() {
 
 #[test]
 fn untrusted_index_and_newer_record_do_not_change_any_product_state() {
+    let _shared = FORK.read().unwrap();
     let tmp = scratch();
     let dir = tmp.path().join("bin");
     let bin = Bin::create(&dir).unwrap();
@@ -55,6 +61,7 @@ fn untrusted_index_and_newer_record_do_not_change_any_product_state() {
 
 #[test]
 fn copied_or_linked_state_never_transfers_ownership() {
+    let _shared = FORK.read().unwrap();
     let tmp = scratch();
     let a = tmp.path().join("first");
     let b = tmp.path().join("second");
