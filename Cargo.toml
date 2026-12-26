@@ -23,3 +23,6 @@ stagehand-index = { path = "crates/index" }
 
 [lints.rust]
 unsafe_code = "forbid"
+
+[dev-dependencies]
+stagehand-index = { path = "crates/index", features = ["test-support"] }

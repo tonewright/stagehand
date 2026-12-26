@@ -23,3 +23,4 @@ fn revision(data: &impl Serialize) -> backline::Result<String> {
     ))
 }
 pub use stagehand_index as release;
+pub mod mcp;

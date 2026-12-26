@@ -39,3 +39,7 @@ To preview selection, put the original index.toml and detached hex index.toml.si
 ```
 
 The result contains the authenticated stamp and either the selected rows or null when the set is incompatible. The command performs no downloads or writes. It cannot advance a durable floor or authorize installation.
+
+## Product pilot
+
+The [MCP transaction library](src/mcp.rs) exercises a fresh private bin, signed cache, setup, upgrade, rollback, recovery and retirement. It keeps backups and refuses shared removal. See [product boundaries and next steps](docs/PRODUCTS.md) before using the disposable fixtures. Full product setup and uninstall remain unimplemented.
