@@ -175,6 +175,103 @@ fn verify_selection(base: &Path, selection: &Selection, version: &str) -> Activa
 }
 
 #[test]
+fn kuro_local_files_invalidate_external_upgrade_and_prevent_activation() {
+    let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    // Use Example's inert releases and the same on-disk graphics check as WuWa.
+    let (dir, selection) = fixture(Placement::ManagedExternal);
+    let base = dir.path();
+    let store = open(base);
+    for version in [A, B] {
+        store.stage(GAME, version, base).unwrap();
+    }
+    change(base, &selection, ensure(A), &[Blocker::RegistrationOnly]);
+    let first = verify_selection(base, &selection, A);
+    let install = store.target(&selection.id).unwrap();
+    let profile = LaunchProfile::default();
+    let operation = Operation::Ensure { release: B.into() };
+    let review = game::plan(&store, &selection, operation.clone()).unwrap();
+    assert!(review.blockers.is_empty());
+    let approved = install.plan(ensure(B)).unwrap();
+    assert_eq!(approved.revision, review.deployment.unwrap().revision);
+
+    // Even a previously prepared activation must recheck the client directory.
+    let mut hold = Some(install.prepare_activation(A, &profile).unwrap());
+    let mut local = vec![];
+    for name in ["version.dll", "d3d12.dll", "dxgi.dll"] {
+        local.push(name);
+        fs::write(selection.target.root.join(name), "inert").unwrap();
+        if let Some(reservation) = hold.take() {
+            assert!(matches!(
+                install.begin_activation(&reservation.token, &profile),
+                Err(Error::Blocked)
+            ));
+            install.cancel(&reservation.token).unwrap();
+        }
+        let blocked = game::plan(&store, &selection, operation.clone()).unwrap();
+        assert_eq!(blocked.blockers, [Blocker::Conflict]);
+        let steps = blocked.deployment.unwrap().steps;
+        assert_eq!(
+            steps.iter().filter(|s| s.action == Action::Block).count(),
+            local.len()
+        );
+        for file in &local {
+            assert!(steps.iter().any(|s| s.name == *file
+                && s.action == Action::Block
+                && s.reason == Some("graphics_occupant")));
+            assert_eq!(
+                fs::read(selection.target.root.join(file)).unwrap(),
+                b"inert"
+            );
+        }
+        assert!(matches!(
+            game::recheck(&store, &selection, operation.clone(), &review.revision),
+            Err(Error::Stale)
+        ));
+        assert!(matches!(approved.apply(&install), Err(Error::Stale)));
+        assert!(matches!(
+            install.prepare_activation(A, &profile),
+            Err(Error::Blocked)
+        ));
+        let status = game::inspect(&store, &selection).unwrap().status;
+        assert_eq!(status.generation, review.status.generation);
+        assert_eq!(status.release.as_deref(), Some(A));
+        assert_eq!(fs::read(first.directory.join(SLOT)).unwrap(), A.as_bytes());
+        preserved(base, 3 + local.len());
+    }
+    // Only the fixture owner withdraws the markers. No implicit placement switch.
+    for file in local {
+        fs::remove_file(selection.target.root.join(file)).unwrap();
+    }
+    assert_eq!(
+        verify_selection(base, &selection, A).directory,
+        first.directory
+    );
+    change(base, &selection, ensure(B), &[]);
+    verify_selection(base, &selection, B);
+}
+
+#[test]
+fn kuro_local_files_cannot_be_declared_as_independent_tools_for_wuwa() {
+    for resource in [Resource::Version, Resource::D3d12, Resource::Dxgi] {
+        let profile = LaunchProfile {
+            tools: vec![GraphicsTool {
+                id: "fixture".into(),
+                api: Some(GraphicsApi::D3d12),
+                claims: vec![resource],
+            }],
+            ..Default::default()
+        };
+        assert_eq!(
+            profile.conflicts(Game::Wuwa).unwrap(),
+            [Conflict::Exclusive {
+                resource,
+                owners: vec!["runtime".into(), "fixture".into()],
+            }]
+        );
+    }
+}
+
+#[test]
 fn upgrade_rollback_repair_then_retire_preserves_the_original_and_the_damaged_copy() {
     let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     let (dir, mut selection) = fixture(Placement::ManagedExternal);

@@ -16,6 +16,8 @@ cargo clippy --workspace --locked --all-targets -- -D warnings
 
 See the [architecture review and Prelude coordination](docs/ARCHITECTURE.md) for launch identity, external placement, graphics compatibility and the proposed fixture sequence.
 
+The [WuWa and Kuro investigation](docs/KURO.md) checks whether the existing startup files can coexist with a managed external runtime and records the open questions for Overtone, Prelude and Backline.
+
 The [deployment lifecycle suite](docs/LIFECYCLE.md) checks install, upgrade, rollback, repair, recovery and retirement with disposable Backline Example releases.
 
 The [Windows copy test](docs/COPY-TEST.md) covers existing Overtone files, separate WuWa and ZZZ placement, signed migration, handback and removal. The private inputs are excluded from the repository.

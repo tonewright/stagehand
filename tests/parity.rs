@@ -167,6 +167,74 @@ fn steam_keeps_distinct_routes_and_revalidates_saved_identity() {
 
 #[cfg(windows)]
 #[test]
+fn kuro_record_identifies_an_install_but_cannot_dispatch_or_confirm_a_runtime() {
+    use prelude::{Activity as Observed, Handoff, Launch, LaunchError, Route};
+    let d = scratch();
+    let parent = d.path().join("Kuro fixture");
+    let root = parent.join("Wuthering Waves Game");
+    let bin = layout(Game::Wuwa, &root);
+    let record = d.path().join("record.json");
+    let data = serde_json::json!({"path":parent}).to_string();
+    fs::write(&record, &data).unwrap();
+    let sources = Sources {
+        kuro: vec![record.clone()],
+        ..Default::default()
+    };
+    // Unregistered inert layouts, synthetic process observations only.
+    let scan = || discover(Game::Wuwa, &sources, &idle()).unwrap();
+    let survey = scan();
+    assert!(survey.problems.is_empty());
+    let [candidate] = survey.candidates.as_slice() else {
+        panic!("expected one root")
+    };
+    assert_eq!(candidate.sources, [Kuro]);
+    assert_eq!(candidate.root, root.canonicalize().unwrap());
+    assert_eq!(
+        candidate.client.parent().unwrap(),
+        bin.canonicalize().unwrap()
+    );
+    let game = Game::Wuwa.description().unwrap();
+    let target = prelude::Target::windows(game.at(&candidate.root).unwrap());
+    assert!(matches!(
+        Launch::new(target, Route::External).prepare(),
+        Err(LaunchError::Unsupported(_))
+    ));
+
+    // Discovery alone cannot distinguish a complete deployment from one marker.
+    for name in [
+        "version.dll",
+        "d3d12.dll",
+        "dxgi.dll",
+        "dxcompiler.dll",
+        "overtone.settings.json",
+    ] {
+        fs::write(bin.join(name), "inert").unwrap();
+        let fresh = scan();
+        assert_eq!(fresh.candidates.len(), 1);
+        assert_eq!(fresh.candidates[0].directory_id, candidate.directory_id);
+    }
+
+    let mut watch = Handoff::new();
+    for (image, expected, seen) in [
+        (Some("Wuthering Waves.exe"), Observed::Running, false),
+        (None, Observed::Unknown, false),
+        (Some("Client-Win64-Shipping.exe"), Observed::Running, true),
+        (None, Observed::Idle, true),
+    ] {
+        let snapshot = Snapshot::from_names(image);
+        assert_eq!(watch.observe(&game, &snapshot), expected);
+        assert_eq!(watch.seen_client(), seen);
+    }
+    // The launcher could change a parent record's meaning during a repair.
+    layout(Game::Wuwa, &parent.join("Second install"));
+    let ambiguous = scan();
+    assert!(ambiguous.candidates.is_empty());
+    assert_eq!(ambiguous.problems[0].source, Kuro);
+    assert_eq!(fs::read_to_string(record).unwrap(), data);
+}
+
+#[cfg(windows)]
+#[test]
 fn explicit_launcher_records_and_denied_access() {
     use std::os::windows::fs::OpenOptionsExt;
     let d = scratch();
