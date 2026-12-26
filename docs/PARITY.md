@@ -12,12 +12,13 @@ Compared Overtone at checkout 9aa5c0061 (WuWa table 15 and ZZZ table 11), Backli
 
 ## Coordination before adoption
 
-- Only Windows game-local selection is reviewed. Backline exposes a view and requirements, not
-  the original target. Check those, canonical executables, library identity, placement and environment
-  under a read guard. Request a typed target query for direct comparison and Proton support.
+- Registered previews now check native paths or Prelude prefix mappings for both placements.
+  Backline exposes a view and requirements. Stagehand checks those, canonical executables,
+  guest account folders, library and prefix identities under a read guard. A typed target query
+  is still needed for authoritative comparison before production writes.
 - Caller-supplied ownership and product references are advisory. A new registration, DLL or caller label
-  cannot establish ownership. No Stagehand game writer exists. Add a durable reference registry and
-  transfer journal only with a common directory lock in every writer, including developer deploy, setup,
+  cannot establish ownership. The private Example pilot below tests cooperative ownership.
+  Production transfer requires a journal and a common directory lock in every writer, including developer deploy, setup,
   helper and CLI. Leave legacy and protected directories with their owner. Never elevate or fall back.
 - Share the reviewed game catalog, including publisher IDs and launcher hints. Check named search
   coverage and benchmark discovery before changing the picker. Use the same user store in production.
@@ -32,3 +33,18 @@ Compared Overtone at checkout 9aa5c0061 (WuWa table 15 and ZZZ table 11), Backli
   leftovers and exit codes. Detach a retiring product first, unregister only unused bindings, restore
   through the owner on authorized final removal and remove product files last. Keep nested libraries,
   archives, links' destinations, recovery state and shared dependencies. Updates never run uninstall.
+
+## Disposable owner pilot
+
+`pilot::Pilot` takes a trusted scratch parent with separate `game/Backline-Example.exe`
+and `library/`. Only creation of fresh `state/` can provision the built-in external
+demo-1 text bundle. Backline owns every target, receipt and deployment change.
+Stagehand holds an exclusive file lock for the lifetime of the coordinator, storing
+the directory identity, generation and product references by binding in an
+atomically replaced JSON file. Reopening retains references. Review checks the
+binding set against Backline and includes the generation to invalidate even
+remove-and-readd changes. Only a shared product reference can be detached.
+An interrupted attach that leaves mismatched binding sets blocks further review.
+There is no automatic inventory repair, final unregister, power-loss guarantee,
+protection against a malicious store writer or transfer from another installer.
+This isolated store cannot establish ownership of a production directory.

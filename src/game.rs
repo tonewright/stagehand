@@ -81,28 +81,59 @@ pub struct Preview {
 }
 
 fn check_target(expected: &Target, status: &Status) -> Result<()> {
-    if expected.environment != Environment::Windows || expected.placement != Placement::GameLocal {
+    if expected.placement == Placement::PrefixOnly {
         return Err(Error::LayoutUnverified);
     }
     let view = &status.view;
     if status.placement != expected.placement
-        || view.prefix_identity.is_some()
         || status.requirements != expected.game.requirements()
         || !expected.root.is_absolute()
         || !expected.library.is_absolute()
-        || expected.root.canonicalize()? != Path::new(&view.root).canonicalize()?
         || expected.library.canonicalize()? != view.library_host
         || identity(&expected.library)? != view.library_identity
     {
         return Err(Error::Stale);
     }
     let layout = expected.game.description()?.at(&expected.root)?;
-    for (entry, path) in [
-        (prelude::Entry::Starter, &view.starter),
-        (prelude::Entry::Client, &view.client),
-    ] {
-        if layout.executable(entry).canonicalize()? != Path::new(path).canonicalize()? {
-            return Err(Error::Stale);
+    let paths = [
+        (expected.root.canonicalize()?, &view.root),
+        (
+            layout.executable(prelude::Entry::Starter).canonicalize()?,
+            &view.starter,
+        ),
+        (
+            layout.executable(prelude::Entry::Client).canonicalize()?,
+            &view.client,
+        ),
+        (expected.library.canonicalize()?, &view.library),
+    ];
+    match &expected.environment {
+        Environment::Windows => {
+            if view.prefix_identity.is_some() || view.roaming.is_some() || view.local.is_some() {
+                return Err(Error::Stale);
+            }
+            for (host, visible) in paths {
+                if Path::new(visible).canonicalize()? != host {
+                    return Err(Error::Stale);
+                }
+            }
+        }
+        Environment::Proton { prefix, guest_user } => {
+            if !prefix.is_absolute() || Some(identity(prefix)?) != view.prefix_identity {
+                return Err(Error::Stale);
+            }
+            let prefix = prelude::Prefix::open(prefix)?;
+            if Some(prefix.roaming(guest_user)?) != view.roaming
+                || Some(prefix.local(guest_user)?) != view.local
+            {
+                return Err(Error::Stale);
+            }
+            for (host, visible) in paths {
+                let guest = prefix.guest(&host)?;
+                if guest.as_str() != visible || prefix.host(&guest)? != host {
+                    return Err(Error::Stale);
+                }
+            }
         }
     }
     Ok(())
