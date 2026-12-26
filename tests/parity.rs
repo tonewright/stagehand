@@ -1,0 +1,309 @@
+use stagehand::{
+    backline::{prelude::Entry, *},
+    discovery::{Source::*, Sources, discover},
+    game::*,
+};
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+};
+
+fn scratch() -> tempfile::TempDir {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("target");
+    fs::create_dir_all(&dir).unwrap();
+    tempfile::tempdir_in(dir).unwrap()
+}
+
+// Independent expectations from the two install tables, not generated from the catalog under test.
+fn layout(game: Game, root: &Path) -> PathBuf {
+    let (starter, client) = match game {
+        Game::Wuwa => (
+            "Wuthering Waves.exe",
+            "Client/Binaries/Win64/Client-Win64-Shipping.exe",
+        ),
+        Game::Zzz => ("ZenlessZoneZero.exe", "ZenlessZoneZero.exe"),
+        Game::Example => ("Backline-Example.exe", "Backline-Example.exe"),
+    };
+    let bin = root.join(client).parent().unwrap().to_owned();
+    fs::create_dir_all(&bin).unwrap();
+    fs::write(root.join(starter), "starter").unwrap();
+    fs::write(root.join(client), "client").unwrap();
+    let description = game.description().unwrap();
+    assert_eq!(description.path(Entry::Starter), Path::new(starter));
+    assert_eq!(description.path(Entry::Client), Path::new(client));
+    bin
+}
+
+fn idle() -> Snapshot {
+    Snapshot::from_names([] as [&str; 0])
+}
+
+#[test]
+fn recorded_first_no_reselection_or_ambiguous_parent() {
+    for game in [Game::Wuwa, Game::Zzz] {
+        let d = scratch();
+        let first = d.path().join("Zenless Wuthering A");
+        let second = d.path().join("Zenless Wuthering B");
+        layout(game, &first);
+        let mut sources = Sources {
+            recorded: Some(d.path().join("stale")),
+            manual: vec![d.path().into()],
+            ..Default::default()
+        };
+        let found = discover(game, &sources, &idle()).unwrap();
+        assert_eq!(found.problems[0].source, Recorded);
+        assert_eq!(found.candidates[0].root, first.canonicalize().unwrap());
+        layout(game, &second);
+        let ambiguous = discover(game, &sources, &idle()).unwrap();
+        assert!(ambiguous.candidates.is_empty());
+        assert_eq!(ambiguous.problems[1].source, Manual);
+        sources.recorded = Some(second.clone());
+        sources.named.push(d.path().into());
+        sources.manual = vec![first.clone(), second.join(".")];
+        let found = discover(game, &sources, &idle()).unwrap();
+        assert_eq!(found.candidates.len(), 2);
+        assert_eq!(found.candidates[0].root, second.canonicalize().unwrap());
+        assert_eq!(found.candidates[0].sources, [Recorded, Manual, Named]);
+        assert_eq!(found.candidates[1].sources, [Manual, Named]);
+        assert_eq!(fs::read_dir(d.path()).unwrap().count(), 2);
+        fs::remove_file(&found.candidates[0].client).unwrap();
+        assert_eq!(
+            discover(game, &sources, &idle()).unwrap().candidates.len(),
+            1
+        );
+    }
+}
+
+#[test]
+fn incomplete_or_active_survey_stops_before_layout_access() {
+    let sources = Sources::default();
+    for snapshot in [
+        Snapshot::failed(io::ErrorKind::PermissionDenied.into()),
+        Snapshot::from_names(["Client-Win64-Shipping.exe"]),
+    ] {
+        assert!(matches!(
+            discover(Game::Wuwa, &sources, &snapshot),
+            Err(Error::Held(_))
+        ));
+    }
+}
+
+#[test]
+fn steam_manifests_and_known_name_fallback() {
+    let d = scratch();
+    let apps = d.path().join("steamapps");
+    layout(Game::Wuwa, &apps.join("common/fixture"));
+    layout(Game::Wuwa, &apps.join("common/Wuthering Waves"));
+    fs::write(
+        apps.join("appmanifest_42.acf"),
+        r#""AppState" { "appid" "42" "installdir" "fixture" }"#,
+    )
+    .unwrap();
+    let sources = Sources {
+        steam: vec![d.path().into()],
+        ..Default::default()
+    };
+    let survey = discover(Game::Wuwa, &sources, &idle()).unwrap();
+    assert_eq!(survey.candidates.len(), 2);
+    assert!(survey.candidates.iter().all(|c| c.sources == [Steam]));
+}
+
+#[cfg(windows)]
+#[test]
+fn explicit_launcher_records_and_denied_access() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let d = scratch();
+    for game in [Game::Wuwa, Game::Zzz] {
+        let root = d.path().join(format!("{game:?}"));
+        layout(game, &root);
+        let file = d.path().join("record.json");
+        fs::write(
+            &file,
+            serde_json::json!({"path":root,"InstallLocation":root}).to_string(),
+        )
+        .unwrap();
+        let sources = Sources {
+            kuro: vec![file.clone()],
+            epic: vec![file.clone()],
+            hoyoplay: vec![root],
+            ..Default::default()
+        };
+        let survey = discover(game, &sources, &idle()).unwrap();
+        assert_eq!(
+            survey.candidates[0].sources,
+            [if game == Game::Wuwa { Kuro } else { Hoyoplay }, Epic]
+        );
+        let _deny = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(file)
+            .unwrap();
+        assert!(
+            discover(game, &sources, &idle())
+                .unwrap()
+                .problems
+                .iter()
+                .any(|e| e.source == Epic)
+        );
+    }
+}
+
+fn registered(dir: &Path, game: Game) -> (Deployment, Selection, PathBuf) {
+    let target = Target {
+        root: dir.join("one"),
+        library: dir.join("mods"),
+        game,
+        placement: Placement::GameLocal,
+        environment: Environment::Windows,
+    };
+    let bin = layout(game, &target.root);
+    fs::create_dir(&target.library).unwrap();
+    fs::write(target.library.join("profile"), "save").unwrap();
+    let store = Deployment::open(dir.join("state")).unwrap();
+    let id = store.register(target.clone()).unwrap().id().to_owned();
+    let users = [(id.clone(), ["timbre".into()].into())].into();
+    (
+        store,
+        Selection {
+            id,
+            target,
+            owner: Owner::Backline,
+            users,
+        },
+        bin,
+    )
+}
+
+fn retire() -> Operation {
+    Operation::Retire {
+        product: "timbre".into(),
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn legacy_occupants_are_not_adopted_and_patches_invalidate_review() {
+    use std::os::windows::fs::OpenOptionsExt;
+    for game in [Game::Wuwa, Game::Zzz] {
+        let d = scratch();
+        let (store, mut s, bin) = registered(d.path(), game);
+        let mut legacy = vec![
+            ("dxcompiler.dll", "a compiler"),
+            ("overtone.settings.json", "{}"),
+            (
+                "d3d12.dll",
+                if game == Game::Zzz {
+                    "OvertoneD3d12Runtime"
+                } else {
+                    "OvertoneD3d12Stub"
+                },
+            ),
+        ];
+        if game == Game::Wuwa {
+            legacy.extend([
+                ("dxgi.dll", "OvertoneNativeBackend"),
+                ("version.dll", "OvertoneStartStub"),
+                ("dxgi.reshade.dll", "ReShade ReShadeRegisterAddon"),
+                ("winmm.dll", "OptiScaler"),
+            ]);
+        }
+        for (file, bytes) in &legacy {
+            fs::write(bin.join(file), bytes).unwrap();
+        }
+        let backup = bin.join("overtone-chain/kept/game/dxcompiler.dll");
+        fs::create_dir_all(backup.parent().unwrap()).unwrap();
+        fs::write(&backup, "original game compiler").unwrap();
+        s.owner = Owner::Legacy;
+        let before = plan(&store, &s, retire()).unwrap();
+        assert!(before.blockers.contains(&Blocker::OwnerUnconfirmed));
+        assert!(before.blockers.contains(&Blocker::RegistrationOnly));
+        assert!(before.inspection.slots.iter().all(|slot| !slot.owned));
+        for (name, bytes) in &legacy {
+            assert!(
+                before
+                    .inspection
+                    .slots
+                    .iter()
+                    .any(|slot| slot.name == *name && slot.sha256.is_some())
+            );
+            assert_eq!(fs::read(bin.join(name)).unwrap(), bytes.as_bytes());
+        }
+        if game == Game::Wuwa {
+            assert!(before.inspection.conflicts.contains(&"dxgi.reshade.dll"))
+        }
+        recheck(&store, &s, retire(), &before.revision).unwrap();
+        let compiler = bin.join("dxcompiler.dll");
+        fs::write(&compiler, "game patch").unwrap();
+        assert!(matches!(
+            recheck(&store, &s, retire(), &before.revision),
+            Err(Error::Stale)
+        ));
+        assert_eq!(fs::read(&backup).unwrap(), b"original game compiler");
+        assert_eq!(fs::read(&compiler).unwrap(), b"game patch");
+        let _deny = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(compiler)
+            .unwrap();
+        assert!(inspect(&store, &s).is_err());
+    }
+}
+
+#[test]
+fn only_backline_deploys_the_demo_and_shared_users_prevent_removal() {
+    let d = scratch();
+    let (store, mut s, bin) = registered(d.path(), Game::Example);
+    let install = store.target(&s.id).unwrap();
+    store.stage(Game::Example, "demo-1", d.path()).unwrap();
+    let ensure = Intent::Ensure {
+        release: "demo-1".into(),
+    };
+    let slot = bin.join("backline-example.txt");
+    let stale = install.plan(ensure.clone()).unwrap();
+    fs::write(&slot, "foreign").unwrap();
+    assert!(matches!(stale.apply(&install), Err(Error::Stale)));
+    assert_eq!(fs::read(&slot).unwrap(), b"foreign");
+    fs::remove_file(&slot).unwrap();
+    install.plan(ensure).unwrap().apply(&install).unwrap();
+    let final_user = plan(&store, &s, retire()).unwrap();
+    assert!(final_user.blockers.is_empty());
+    assert_eq!(
+        final_user.deployment.unwrap().steps[0].action,
+        Action::Remove
+    );
+    s.users.get_mut(&s.id).unwrap().insert("overtone".into());
+    assert!(matches!(
+        recheck(&store, &s, retire(), &final_user.revision),
+        Err(Error::Stale)
+    ));
+    let shared = plan(&store, &s, retire()).unwrap();
+    assert!(matches!(shared.disposition, Disposition::DetachProduct));
+    assert!(shared.deployment.is_none());
+    for owner in [Owner::Unknown, Owner::PendingTransfer, Owner::Legacy] {
+        s.owner = owner;
+        assert!(matches!(
+            plan(&store, &s, retire()).unwrap().disposition,
+            Disposition::Blocked
+        ));
+    }
+    assert_eq!(fs::read(&slot).unwrap(), b"demo-1");
+    s.users.get_mut(&s.id).unwrap().remove("overtone");
+    s.owner = Owner::Backline;
+    recheck(&store, &s, retire(), &final_user.revision).unwrap();
+    install
+        .apply(
+            Intent::Remove,
+            &plan(&store, &s, retire())
+                .unwrap()
+                .deployment
+                .unwrap()
+                .revision,
+        )
+        .unwrap();
+    assert!(!slot.exists());
+    assert_eq!(fs::read(s.target.library.join("profile")).unwrap(), b"save");
+    s.target.library = bin;
+    assert!(matches!(inspect(&store, &s), Err(Error::Stale)));
+    install.unregister().unwrap();
+    assert!(inspect(&store, &s).is_err());
+}

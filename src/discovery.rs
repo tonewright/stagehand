@@ -1,0 +1,195 @@
+//! Explicit sources only. No user-store registration or system-wide search.
+use crate::{
+    backline::{
+        self, Game, Snapshot,
+        prelude::{self, Entry},
+    },
+    identity,
+};
+use serde::{Deserialize, Serialize};
+use std::{
+    io,
+    path::{Path, PathBuf},
+};
+
+#[derive(Default, Debug, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Sources {
+    pub recorded: Option<PathBuf>,
+    pub manual: Vec<PathBuf>,
+    #[cfg(windows)]
+    pub kuro: Vec<PathBuf>,
+    /// Paths supplied by the caller from Prelude's HoYoPlay reader for nap_global.
+    pub hoyoplay: Vec<PathBuf>,
+    #[cfg(windows)]
+    pub epic: Vec<PathBuf>,
+    pub steam: Vec<PathBuf>,
+    /// Search only immediate entries of these containers.
+    pub named: Vec<PathBuf>,
+}
+
+#[derive(Debug, Copy, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Source {
+    Recorded,
+    Manual,
+    Kuro,
+    Hoyoplay,
+    Epic,
+    Steam,
+    Named,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Candidate {
+    pub root: PathBuf,
+    pub starter: PathBuf,
+    pub client: PathBuf,
+    pub directory_id: [u64; 2],
+    pub sources: Vec<Source>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Problem {
+    pub source: Source,
+    pub path: PathBuf,
+    pub reason: String,
+}
+
+#[derive(Debug, Default, Serialize)]
+pub struct Survey {
+    pub candidates: Vec<Candidate>,
+    pub problems: Vec<Problem>,
+}
+
+impl Survey {
+    fn problem(&mut self, source: Source, path: &Path, e: &io::Error) {
+        self.problems.push(Problem {
+            source,
+            path: path.into(),
+            reason: e.to_string(),
+        });
+    }
+
+    fn add(&mut self, source: Source, path: &Path, result: io::Result<prelude::Install>) {
+        let candidate = result.and_then(|install| {
+            let client = install.executable(Entry::Client);
+            let directory_id = identity(client.parent().ok_or(io::ErrorKind::InvalidInput)?)?;
+            Ok(Candidate {
+                root: install.root().into(),
+                starter: install.executable(Entry::Starter),
+                client,
+                directory_id,
+                sources: vec![source],
+            })
+        });
+        match candidate {
+            Ok(c) => match self
+                .candidates
+                .iter_mut()
+                .find(|old| old.directory_id == c.directory_id)
+            {
+                Some(old) if !old.sources.contains(&source) => old.sources.push(source),
+                Some(_) => (),
+                None => self.candidates.push(c),
+            },
+            Err(e) => self.problem(source, path, &e),
+        }
+    }
+}
+
+/// For unregistered candidates. Hold the owner's read lease for registered paths.
+pub fn discover(game: Game, sources: &Sources, processes: &Snapshot) -> backline::Result<Survey> {
+    use Source::*;
+    let description = game.description()?;
+    match processes.activity(&description) {
+        prelude::Activity::Idle => (),
+        prelude::Activity::Running => {
+            return Err(backline::Error::Held(backline::Activity::Running));
+        }
+        _ => return Err(backline::Error::Held(backline::Activity::Unknown)),
+    }
+    let mut out = Survey::default();
+    if let Some(path) = &sources.recorded {
+        out.add(Recorded, path, description.at(path));
+    }
+    for path in &sources.manual {
+        out.add(Manual, path, description.locate(path));
+    }
+    #[cfg(windows)]
+    if game == Game::Wuwa {
+        for file in &sources.kuro {
+            out.add(
+                Kuro,
+                file,
+                prelude::records::kuro(file).and_then(|p| description.locate(p)),
+            );
+        }
+    }
+    if game == Game::Zzz {
+        for path in &sources.hoyoplay {
+            out.add(Hoyoplay, path, description.locate(path));
+        }
+    }
+    #[cfg(windows)]
+    for file in &sources.epic {
+        out.add(
+            Epic,
+            file,
+            prelude::records::epic(file).and_then(|p| description.locate(p)),
+        );
+    }
+    if game == Game::Wuwa {
+        let survey = prelude::Steam::roots(&sources.steam).discover(&description);
+        for p in survey.problems() {
+            out.problem(Steam, &p.path, &p.error);
+        }
+        for found in survey.games() {
+            let root = found.install().root();
+            out.add(Steam, root, description.at(root));
+        }
+        // The current picker also accepts a known folder without an appmanifest.
+        for library in &sources.steam {
+            let root = library.join("steamapps/common/Wuthering Waves");
+            match root.try_exists() {
+                Ok(true) => out.add(Steam, &root, description.locate(&root)),
+                Err(e) => out.problem(Steam, &root, &e),
+                _ => (),
+            }
+        }
+    }
+    let word = match game {
+        Game::Wuwa => "wuthering",
+        Game::Zzz => "zenless",
+        Game::Example => return Ok(out),
+    };
+    for dir in &sources.named {
+        let entries = match dir.read_dir() {
+            Ok(entries) => entries,
+            Err(e) => {
+                out.problem(Named, dir, &e);
+                continue;
+            }
+        };
+        let mut paths = Vec::new();
+        for entry in entries {
+            match entry {
+                Ok(e)
+                    if e.file_name()
+                        .to_string_lossy()
+                        .to_ascii_lowercase()
+                        .contains(word) =>
+                {
+                    paths.push(e.path())
+                }
+                Err(e) => out.problem(Named, dir, &e),
+                _ => (),
+            }
+        }
+        paths.sort();
+        for path in paths {
+            out.add(Named, &path, description.locate(&path));
+        }
+    }
+    Ok(out)
+}
