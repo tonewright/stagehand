@@ -321,7 +321,10 @@ impl Bin {
     }
 
     pub fn plan(&self, action: Action, context: &Context) -> Result<Plan> {
-        let state = self.idle()?;
+        self.review(&self.idle()?, action, context)
+    }
+
+    fn review(&self, state: &State, action: Action, context: &Context) -> Result<Plan> {
         let next = match action {
             Action::Remove => {
                 if !context.remaining.is_empty() {
@@ -330,7 +333,7 @@ impl Bin {
                 None
             }
             Action::InstallOrUpdate | Action::Rollback => {
-                let index = self.catalog(&state, context)?;
+                let index = self.catalog(state, context)?;
                 let row = if action == Action::Rollback {
                     let old = state.previous.as_ref().ok_or(Error::Conflict)?;
                     if state.active.is_none() {
@@ -366,24 +369,16 @@ impl Bin {
                 Some(build)
             }
         };
-        self.review(&state, action, context, next)
-    }
-
-    fn review(
-        &self,
-        state: &State,
-        action: Action,
-        context: &Context,
-        after: Option<Build>,
-    ) -> Result<Plan> {
+        let destination = self.root.join(ACTIVE);
         let revision = digest(
-            &serde_json::to_vec(&(action, state, context, &after)).map_err(|_| Error::Conflict)?,
+            &serde_json::to_vec(&(action, &destination, state, context, &next))
+                .map_err(|_| Error::Conflict)?,
         );
         Ok(Plan {
             action,
-            destination: self.root.join(ACTIVE),
+            destination,
             before: state.active.clone(),
-            after,
+            after: next,
             stamp: state.floor.clone(),
             revision,
         })
@@ -399,11 +394,11 @@ impl Bin {
         trusted: impl FnOnce(&Path) -> bool,
     ) -> Result<Outcome> {
         let _writer = self.writer.try_lock().map_err(|_| Error::Busy)?;
-        let plan = self.plan(action, context)?;
+        let state = self.idle()?;
+        let plan = self.review(&state, action, context)?;
         if plan.revision != approved {
             return Err(Error::Stale);
         }
-        let state = self.idle()?;
         let saved;
         let bytes = if action == Action::Rollback {
             let previous = state.previous.as_ref().ok_or(Error::Conflict)?;
@@ -412,13 +407,14 @@ impl Bin {
         } else {
             download
         };
-        self.replace(state, plan, bytes, trusted)
+        self.replace(state, plan, context, bytes, trusted)
     }
 
     fn replace(
         &self,
         mut state: State,
         plan: Plan,
+        context: &Context,
         bytes: &[u8],
         trusted: impl FnOnce(&Path) -> bool,
     ) -> Result<Outcome> {
@@ -436,8 +432,9 @@ impl Bin {
         } else {
             None
         };
-        let check = self.idle()?;
-        if check != state || check.active != plan.before {
+        // A platform prompt can outlive the signed catalog or the reviewed files.
+        // Recompute the full selection before publishing even the pending record.
+        if self.plan(plan.action, context)?.revision != plan.revision {
             return Err(Error::Stale);
         }
         let old = self.root.join(backup(state.generation));

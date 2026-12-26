@@ -244,3 +244,40 @@ fn reentrant_updates_are_rejected_during_platform_verification() {
     assert!(!bin.root.join(ACTIVE).exists());
     assert_eq!(bin.state().unwrap().floor.unwrap().sequence, 1);
 }
+
+#[test]
+fn approval_does_not_follow_a_renamed_product_folder() {
+    let (dir, bin, c) = fixture();
+    accept(&bin, 1, false).unwrap();
+    let plan = bin.plan(InstallOrUpdate, &c).unwrap();
+    drop(bin);
+    let renamed = dir.path().join("moved");
+    fs::rename(dir.path().join("bin"), &renamed).unwrap();
+    let bin = Bin::open(&renamed).unwrap();
+    assert!(matches!(
+        bin.apply(InstallOrUpdate, &c, &plan.revision, b"build 1", |_| true),
+        Err(Error::Stale)
+    ));
+    assert!(!renamed.join(ACTIVE).exists());
+}
+
+#[test]
+fn approval_needs_a_verifiable_catalog_after_platform_check() {
+    let (_d, bin, c) = fixture();
+    accept(&bin, 1, false).unwrap();
+    apply(&bin, &c, InstallOrUpdate, b"build 1").unwrap();
+    let stamp = accept(&bin, 2, false).unwrap();
+    let plan = bin.plan(InstallOrUpdate, &c).unwrap();
+    let before = fs::read(bin.root.join(RECORD)).unwrap();
+    let result = bin.apply(InstallOrUpdate, &c, &plan.revision, b"build 2", |_| {
+        fs::write(
+            bin.root.join(format!("index-{}.toml", stamp.digest)),
+            b"torn",
+        )
+        .unwrap();
+        true
+    });
+    assert!(result.is_err());
+    assert_eq!(fs::read(bin.root.join(ACTIVE)).unwrap(), b"build 1");
+    assert_eq!(fs::read(bin.root.join(RECORD)).unwrap(), before);
+}
