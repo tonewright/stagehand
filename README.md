@@ -8,8 +8,8 @@ Use Rust 1.95 and Cargo. The lockfile pins Backline and its Prelude dependency. 
 
 ```sh
 cargo build --locked
-cargo test --locked
-cargo clippy --locked --all-targets -- -D warnings
+cargo test --workspace --locked
+cargo clippy --workspace --locked --all-targets -- -D warnings
 ```
 
 ## Inspect and plan
@@ -25,3 +25,9 @@ Use `wuwa` or `zzz`. The library's `discovery::Sources` accepts a recorded root,
 For registered Windows game-local fixtures, `game::inspect`, `plan` and `recheck` take a caller-opened Backline store and a selection. The matching CLI command is `review` with version 1, an absolute existing fixture `store`, `selection` (Backline id, target, owner and users by binding ID), `operation` (action inspect, ensure with release, repair or retire with product) and optional previous `revision`. Backline may create lock files in its store. These calls never register, stage, write settings, start a process or change a game or library. Successful review can report blockers. There is no game apply command.
 
 See [fixture findings and integration limits](docs/PARITY.md). The design follows INSTALL-OWNER and TIMBRE-APART at Overtone revision `9aa5c0061`.
+
+## Signed releases
+
+The [stagehand-index](crates/index/src/lib.rs) crate verifies format 1 signed TOML with the two public Overtone keys. Pass the original bytes, detached hex signature and all accepted sequence/digest pairs to `Catalog::verify`. Preserve the verified signed bytes and floor even when selection fails. `Catalog::select` takes the ordered products, machine and contracts staying in place. It searches newest first in that priority order and returns a whole pairwise-compatible combination. It skips withdrawn rows and requires exactly one machine installer for MCP and Timbre. Runtime selection is provisional until Backline verifies the exact game payload. URLs are metadata only.
+
+This crate is a candidate for use below both libraries. Backline still has its own verifier. It does not expose the accepted digest and sequence together. There is no live cross-store reconciliation, payload metadata generator, signed command-capability schema or expired-index Play authorization yet. Reject host-dependent setup until the protocol offers and requirements are available.

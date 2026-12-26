@@ -22,3 +22,4 @@ fn revision(data: &impl Serialize) -> backline::Result<String> {
         &serde_json::to_vec(data).map_err(|_| backline::Error::Record)?,
     ))
 }
+pub use stagehand_index as release;

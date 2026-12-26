@@ -1,0 +1,137 @@
+use super::*;
+use ring::{
+    rand::SystemRandom,
+    signature::{Ed25519KeyPair, KeyPair},
+};
+use time::macros::date;
+
+fn row(product: &str, version: u32, contracts: &str) -> String {
+    format!(
+        r#"
+[[release]]
+product="{product}"
+version="26.1226.{version}"
+commit="fixture"
+published="2026-12-26"
+contracts={{ {contracts} }}
+[[release.file]]
+name="file"
+machine="windows-x86_64"
+url="https://example.invalid/file"
+size=4
+sha256="{}"
+"#,
+        hash(b"test")
+    )
+}
+
+fn document(rows: &str) -> String {
+    format!("format=1\nsequence=8\nexpires=\"9999-12-31\"\n{rows}")
+}
+
+fn sign(text: &str) -> (String, Vec<Vec<u8>>) {
+    let key = Ed25519KeyPair::generate_pkcs8(&SystemRandom::new()).unwrap();
+    let pair = Ed25519KeyPair::from_pkcs8(key.as_ref()).unwrap();
+    (
+        hex::encode(pair.sign(text.as_bytes())),
+        vec![pair.public_key().as_ref().to_vec()],
+    )
+}
+
+fn read(text: &str, floors: &[Stamp]) -> Result<Catalog, Error> {
+    let (sig, keys) = sign(text);
+    Catalog::read(text.as_bytes(), &sig, floors, &keys, date!(2026 - 12 - 26))
+}
+
+#[test]
+fn signed_input_expiry_and_artifacts() {
+    let text = document(&row("mcp", 1, ""));
+    let (sig, keys) = sign(&text);
+    assert_eq!(
+        Catalog::verify(text.as_bytes(), &sig, &[]).unwrap_err(),
+        Error::Signature
+    );
+    assert_eq!(
+        Catalog::read(b"changed", &sig, &[], &keys, date!(2026 - 12 - 26)).unwrap_err(),
+        Error::Signature
+    );
+    assert_eq!(
+        read(&text.replace("9999-12-31", "2026-12-25"), &[]).unwrap_err(),
+        Error::Expired
+    );
+    assert!(read(&text.replace("9999-12-31", "2026-12-26"), &[]).is_ok());
+    let index = read(&text, &[]).unwrap();
+    let file = index
+        .releases()
+        .next()
+        .unwrap()
+        .installer("windows-x86_64")
+        .unwrap();
+    file.check(b"test").unwrap();
+    assert!(file.check(b"edit").is_err());
+    assert!(file.check(b"x").is_err());
+}
+
+#[test]
+fn newest_compatible_whole_set_checks_every_pair() {
+    use Product::*;
+    let rows = [
+        row("runtime", 2, "profile=1"),
+        row("runtime", 10, "profile=2"),
+        row("runtime", 11, "profile=3"),
+        row("timbre", 9, "profile=2, paint=1"),
+        row("mcp", 5, "paint=2"),
+        row("mcp", 3, "paint=1"),
+    ]
+    .concat();
+    let index = read(&document(&rows), &[]).unwrap();
+    let priority = [Runtime, Mcp, Timbre];
+    let set = index
+        .select(&priority, "windows-x86_64", &Contracts::new())
+        .unwrap();
+    assert_eq!(
+        set.iter().map(|r| r.version.as_str()).collect::<Vec<_>>(),
+        ["26.1226.10", "26.1226.3", "26.1226.9"]
+    );
+    assert!(
+        index
+            .select(&priority, "windows-x86_64", &[("profile".into(), 1)].into())
+            .is_err()
+    );
+    assert!(
+        index
+            .select(&priority, "linux-x86_64", &Contracts::new())
+            .is_err()
+    );
+    assert!(read(&document(&rows.repeat(2)), &[]).is_err());
+}
+
+#[test]
+fn refusal_advances_floor_and_neither_store_can_go_back() {
+    let text = document(&row("runtime", 1, "")).replace("commit=", "withdrawn=true\ncommit=");
+    let refused = read(&text, &[]).unwrap();
+    assert!(
+        refused
+            .select(&[Product::Runtime], "windows-x86_64", &Contracts::new())
+            .is_err()
+    );
+    let high = refused.stamp().clone();
+    let older = text.replace("sequence=8", "sequence=7");
+    let low = read(&older, &[]).unwrap().stamp().clone();
+    for stores in [[low.clone(), high.clone()], [high.clone(), low.clone()]] {
+        assert_eq!(read(&older, &stores).unwrap_err(), Error::Replay);
+        assert!(read(&text, &stores).is_ok());
+        assert_eq!(
+            read(&text.replace("true", "false"), &stores).unwrap_err(),
+            Error::Replay
+        );
+    }
+    let conflict = Stamp {
+        sequence: 8,
+        digest: low.digest,
+    };
+    assert_eq!(
+        Stamp::reconcile([&high, &conflict]).unwrap_err(),
+        Error::Replay
+    );
+}

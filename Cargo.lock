@@ -395,7 +395,18 @@ dependencies = [
  "ring",
  "serde",
  "serde_json",
+ "stagehand-index",
  "tempfile",
+ "thiserror",
+]
+
+[[package]]
+name = "stagehand-index"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "ring",
+ "serde",
  "thiserror",
  "time",
  "toml",

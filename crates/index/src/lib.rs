@@ -1,0 +1,304 @@
+//! The signed format-1 release catalog. No product, storage or transport dependencies.
+use ring::{digest, signature};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+use time::{Date, OffsetDateTime, macros::format_description};
+
+// Public trust roots from overtone-release/release.toml at 9aa5c0061.
+const KEYS: [&str; 2] = [
+    "a86b5d6075466797f555a237d88d82d699301519b27f589ec3636e32728a7774",
+    "2f59419be6d6b483bd9c3bd2cb458d6a73048dad4fee39894b5772825a2e24f1",
+];
+
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum Error {
+    #[error("invalid index signature")]
+    Signature,
+    #[error("malformed or unsupported release index")]
+    Format,
+    #[error("expired release index")]
+    Expired,
+    #[error("older index or conflicting digests at the same sequence")]
+    Replay,
+    #[error("no compatible release set")]
+    Incompatible,
+    #[error("artifact size or digest mismatch")]
+    Artifact,
+}
+
+pub type Contracts = BTreeMap<String, u32>;
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "lowercase")]
+pub enum Product {
+    Runtime,
+    Mcp,
+    Timbre,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct Artifact {
+    pub name: String,
+    pub machine: Option<String>,
+    pub url: String,
+    pub size: u64,
+    pub sha256: String,
+}
+
+impl Artifact {
+    pub fn check(&self, bytes: &[u8]) -> Result<(), Error> {
+        if self.size != bytes.len() as u64 || !self.sha256.eq_ignore_ascii_case(&hash(bytes)) {
+            return Err(Error::Artifact);
+        }
+        Ok(())
+    }
+}
+
+fn hash(bytes: &[u8]) -> String {
+    hex::encode(digest::digest(&digest::SHA256, bytes))
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct Release {
+    pub product: Product,
+    pub version: String,
+    pub commit: String,
+    pub published: String,
+    #[serde(default)]
+    pub withdrawn: bool,
+    #[serde(default)]
+    pub contracts: Contracts,
+    #[serde(default, rename = "file")]
+    pub files: Vec<Artifact>,
+}
+
+impl Release {
+    pub fn agrees(&self, other: &Contracts) -> bool {
+        self.contracts
+            .iter()
+            .all(|(name, n)| other.get(name).is_none_or(|m| m == n))
+    }
+
+    /// The current installer rule applies to Timbre and MCP only.
+    pub fn installer(&self, machine: &str) -> Option<&Artifact> {
+        if self.product == Product::Runtime {
+            return None;
+        }
+        let mut files = self
+            .files
+            .iter()
+            .filter(|a| a.machine.as_deref() == Some(machine));
+        let one = files.next()?;
+        files.next().is_none().then_some(one)
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Stamp {
+    pub sequence: u64,
+    pub digest: String,
+}
+
+impl Stamp {
+    /// Compare trusted store observations, including a refusal that advanced a store.
+    pub fn reconcile<'a>(
+        stores: impl IntoIterator<Item = &'a Stamp>,
+    ) -> Result<Option<&'a Stamp>, Error> {
+        let mut seen = BTreeMap::new();
+        for stamp in stores {
+            if stamp.digest.len() != 64
+                || !stamp.digest.bytes().all(|b| b.is_ascii_hexdigit())
+                || seen
+                    .insert(stamp.sequence, stamp)
+                    .is_some_and(|s| s != stamp)
+            {
+                return Err(Error::Replay);
+            }
+        }
+        Ok(seen.last_key_value().map(|(_, s)| *s))
+    }
+}
+
+#[derive(Deserialize)]
+struct Document {
+    format: u32,
+    sequence: u64,
+    expires: String,
+    #[serde(default)]
+    release: Vec<Release>,
+}
+
+#[derive(Debug)]
+pub struct Catalog {
+    stamp: Stamp,
+    expires: Date,
+    rows: Vec<Release>,
+}
+
+fn version(text: &str) -> Result<[u32; 3], Error> {
+    let mut parts = text.split('.');
+    let mut numbers = [0; 3];
+    for n in &mut numbers {
+        *n = parts
+            .next()
+            .ok_or(Error::Format)?
+            .parse()
+            .map_err(|_| Error::Format)?;
+    }
+    if parts.next().is_some() {
+        return Err(Error::Format);
+    }
+    Ok(numbers)
+}
+
+impl Catalog {
+    /// Authenticate and check freshness before advancing the local floor. Persist the
+    /// stamp and signed bytes under the updater lock before trying to select a release.
+    pub fn verify(bytes: &[u8], signature_hex: &str, floors: &[Stamp]) -> Result<Self, Error> {
+        let keys = KEYS.map(|key| hex::decode(key).expect("public key"));
+        Self::read(
+            bytes,
+            signature_hex,
+            floors,
+            &keys,
+            OffsetDateTime::now_utc().date(),
+        )
+    }
+
+    fn read(
+        bytes: &[u8],
+        sig: &str,
+        floors: &[Stamp],
+        keys: &[Vec<u8>],
+        today: Date,
+    ) -> Result<Self, Error> {
+        if bytes.len() > 16 * 1024 * 1024 || sig.len() > 512 {
+            return Err(Error::Format);
+        }
+        let sig = hex::decode(sig.trim()).map_err(|_| Error::Signature)?;
+        if !keys.iter().any(|key| {
+            signature::UnparsedPublicKey::new(&signature::ED25519, key)
+                .verify(bytes, &sig)
+                .is_ok()
+        }) {
+            return Err(Error::Signature);
+        }
+        let doc: Document = toml::from_slice(bytes).map_err(|_| Error::Format)?;
+        if doc.format != 1 {
+            return Err(Error::Format);
+        }
+        let expires = Date::parse(&doc.expires, format_description!("[year]-[month]-[day]"))
+            .map_err(|_| Error::Format)?;
+        if expires < today {
+            return Err(Error::Expired);
+        }
+        let stamp = Stamp {
+            sequence: doc.sequence,
+            digest: hash(bytes),
+        };
+        if Stamp::reconcile(floors.iter().chain([&stamp]))? != Some(&stamp) {
+            return Err(Error::Replay);
+        }
+        let mut unique = BTreeSet::new();
+        let mut rows = doc.release;
+        for row in &rows {
+            if !unique.insert((row.product, version(&row.version)?)) {
+                return Err(Error::Format);
+            }
+            let mut names = BTreeSet::new();
+            for f in &row.files {
+                if f.name.is_empty()
+                    || f.name.contains(['/', '\\', ':'])
+                    || f.size == 0
+                    || !names.insert(f.name.to_ascii_lowercase())
+                    || f.sha256.len() != 64
+                    || !f.sha256.bytes().all(|b| b.is_ascii_hexdigit())
+                {
+                    return Err(Error::Format);
+                }
+            }
+        }
+        rows.sort_by_cached_key(|r| {
+            std::cmp::Reverse(version(&r.version).expect("validated version"))
+        });
+        Ok(Self {
+            stamp,
+            expires,
+            rows,
+        })
+    }
+
+    pub fn stamp(&self) -> &Stamp {
+        &self.stamp
+    }
+
+    pub fn current(&self) -> Result<(), Error> {
+        if self.expires < OffsetDateTime::now_utc().date() {
+            return Err(Error::Expired);
+        }
+        Ok(())
+    }
+
+    pub fn releases(&self) -> impl Iterator<Item = &Release> {
+        self.rows.iter().filter(|row| !row.withdrawn)
+    }
+
+    /// Ordered by caller priority, newest numeric version first. The pinned contracts
+    /// describe products staying in place. Runtime payload completeness is a separate
+    /// check owned by the deployment provider.
+    pub fn select(
+        &self,
+        priority: &[Product],
+        machine: &str,
+        pinned: &Contracts,
+    ) -> Result<Vec<&Release>, Error> {
+        self.current()?;
+        if priority.is_empty()
+            || machine.is_empty()
+            || priority.iter().collect::<BTreeSet<_>>().len() != priority.len()
+        {
+            return Err(Error::Incompatible);
+        }
+        let mut chosen = Vec::new();
+        if self.choose(priority, machine, pinned, &mut chosen) {
+            Ok(chosen)
+        } else {
+            Err(Error::Incompatible)
+        }
+    }
+
+    fn choose<'a>(
+        &'a self,
+        priority: &[Product],
+        machine: &str,
+        pinned: &Contracts,
+        chosen: &mut Vec<&'a Release>,
+    ) -> bool {
+        let Some((product, rest)) = priority.split_first() else {
+            return true;
+        };
+        for r in self.releases().filter(|r| r.product == *product) {
+            let available = match product {
+                Product::Runtime => r
+                    .files
+                    .iter()
+                    .any(|f| f.machine.as_deref().is_none_or(|m| m == machine)),
+                _ => r.installer(machine).is_some(),
+            };
+            if available
+                && r.agrees(pinned)
+                && chosen.iter().all(|other| r.agrees(&other.contracts))
+            {
+                chosen.push(r);
+                if self.choose(rest, machine, pinned, chosen) {
+                    return true;
+                }
+                chosen.pop();
+            }
+        }
+        false
+    }
+}
+
+#[cfg(test)]
+mod tests;

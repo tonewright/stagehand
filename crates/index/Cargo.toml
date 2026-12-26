@@ -1,0 +1,17 @@
+[package]
+name = "stagehand-index"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+
+[dependencies]
+hex = "0.4"
+ring = "0.17"
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+time = { version = "0.3", features = ["parsing", "macros"] }
+toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
+
+[lints.rust]
+unsafe_code = "forbid"
