@@ -32,6 +32,10 @@ stagehand += """
 [[test]]
 name = "pilot"
 path = "../../tests/pilot.rs"
+
+[[test]]
+name = "lifecycle"
+path = "../../tests/lifecycle.rs"
 """
 (out / "Cargo.toml").write_text(stagehand)
 (out / "build.rs").write_text('fn main() { println!("cargo:rustc-cfg=stagehand_next"); }\n')
