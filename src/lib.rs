@@ -1,4 +1,4 @@
-//! Shared setup policy. The WuWa transition pilot requires a cooperating owner.
+//! Shared setup policy. Backline and delegated owners have separate write paths.
 use cap_fs_ext::MetadataExt;
 use serde::Serialize;
 use std::{io, path::Path};

@@ -63,21 +63,10 @@ fn fixture(placement: Placement) -> (tempfile::TempDir, Selection) {
 }
 
 #[cfg(target_os = "linux")]
-fn prefix(base: &Path, name: &str) -> Environment {
-    use std::os::unix::fs::symlink;
-    let prefix = base.join(name);
-    for folder in ["Roaming", "Local"] {
-        fs::create_dir_all(prefix.join("drive_c/users/fixture/AppData").join(folder)).unwrap();
-    }
-    let drives = prefix.join("dosdevices");
-    fs::create_dir(&drives).unwrap();
-    symlink("../drive_c", drives.join("c:")).unwrap();
-    symlink(base, drives.join("d:")).unwrap();
-    Environment::Proton {
-        prefix,
-        guest_user: "fixture".into(),
-    }
-}
+#[path = "fixtures/prefix.rs"]
+mod prefix;
+#[cfg(target_os = "linux")]
+use prefix::prefix;
 
 fn open(base: &Path) -> Deployment {
     Deployment::open(base.join("state")).unwrap()

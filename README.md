@@ -18,7 +18,7 @@ See the [architecture review and Prelude coordination](docs/ARCHITECTURE.md) for
 
 The [WuWa and Kuro investigation](docs/KURO.md) checks whether the existing startup files can coexist with a managed external runtime and records the open questions for Overtone, Prelude and Backline.
 
-The [ONE-WAY-IN pilot](docs/ONE-WAY-IN.md) coordinates WuWa migration, rollback and removal through a delegated deployment owner. Its only adapter is a disposable Windows fixture. There is no live switch or game writer in the CLI.
+The [ONE-WAY-IN integration](docs/ONE-WAY-IN.md) uses Backline for signed WuWa Proxy and Standalone deployments, migration, rollback, repair, recovery and removal. The separate delegated pilot exercises an external owner. Both use disposable fixtures. The CLI has no game writer.
 
 The [deployment lifecycle suite](docs/LIFECYCLE.md) checks install, upgrade, rollback, repair, recovery and retirement with disposable Backline Example releases.
 
@@ -36,7 +36,9 @@ Use `wuwa` or `zzz`. The library's `discovery::Sources` accepts a recorded root,
 
 Each physical result keeps its verified Steam routes in `steam`. Save the chosen route's `identity` and resolve it with `Survey::steam_route` on a fresh survey from trusted sources. A changed or missing app, library, destination or default prefix identity invalidates that choice. `steam_folder_hint` alone supplies no launch route. Actual Steam options and prefix mappings still require independent checks.
 
-For registered native or Proton fixtures, `game::inspect`, `plan` and `recheck` take a caller-opened Backline store and a selection. The matching CLI command is `review` with version 1, an absolute existing fixture `store`, `selection` (Backline id, target, owner and users by binding ID), `operation` (action inspect, ensure with release, migrate with release and explicit addons array, repair or retire with product) and optional previous `revision`. Backline may create lock files in its store. These calls never register, stage, write settings, start a process or change a game or library. Successful review can report blockers. There is no game apply command.
+For registered native or Proton fixtures, `game::inspect`, `plan` and `recheck` take a caller-opened Backline store and a selection. The matching CLI command is `review` with version 1, an absolute existing fixture `store`, `selection` (Backline id, target, owner and users by binding ID), `operation` and optional previous `revision`. Backline may create lock files in its store. These calls never register, stage, write settings, start a process or change a game or library. Successful review can report blockers. There is no game apply command.
+
+The operation's `action` accepts `inspect`, `ensure` with release, `migrate` with release and explicit addons array, `repair` or `retire` with product. Explicit layout reviews use `install` with release and layout, `migrate_layout` with layout or `rollback_layout`. For example, `{"action":"migrate_layout","layout":"standalone"}` previews a change to an owned WuWa Proxy installation. Check the returned bindings, blockers and ordered steps. Ready explicit WuWa previews include both file inventories under `deployment.local`.
 
 See [fixture findings and integration limits](docs/PARITY.md). The design follows INSTALL-OWNER and TIMBRE-APART at Overtone revision `9aa5c0061`.
 

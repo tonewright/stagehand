@@ -1,21 +1,86 @@
-# WuWa ONE-WAY-IN transition pilot
+# WuWa ONE-WAY-IN
 
-The [library](../src/wuwa.rs) coordinates a same-release layout change on
-Windows. The only transaction implementation is a disposable fixture.
-No live installation has been migrated. The existing game review command
-remains read-only.
+Choose the transaction path from the registered deployment owner. Use
+[`wuwa::native`](../src/wuwa/native.rs) for Backline-owned deployments.
+The [delegated pilot](../src/wuwa.rs) covers a cooperating external owner
+separately. Never try the other writer on failure. All testing here uses
+disposable targets. The game review CLI remains read-only.
 
 | Action | Required input | Expected result |
 | --- | --- | --- |
 | Migrate | Exact five-file WuWa proxy layout, verified release with both variants | Three files. The full standalone runtime takes the D3D12 slot. The compiler and schema stay unchanged. The owner retains the exact proxy image for rollback. |
-| Rollback | Exact three-file result and saved proxy identities from that migration | All five original digests match again at the same release. |
+| Rollback | Verified Standalone and the saved Proxy image from migration | Restore the saved Proxy release and all five original digests. Native rollback can span a Standalone update. |
 | Remove | Either intact owned layout and a verified restoration baseline | Only the original compiler or borrowed support files remain. Removal needs no new runtime download. |
 
 The standalone runtime is a different signed artifact from the D3D12 stub.
 Both deployments stay game-local. See [the file history](WUWA-FILES.md) for
 the Kuro comparison, HDR10 risk and graphics-tool limitations.
 
-## Authority and approval
+## Native Backline deployment
+
+Backline `127bb34` includes the native changes from `1a88cee`. Prelude
+remains at `40008b6`. Both Git pins can be populated locally before an
+offline build. Upgrade every writer before creating a format 2 receipt.
+Proxy remains the default. Standalone requires an explicit selection.
+
+1. Use `discover_guarded` and compare the candidate's directory identity and
+   binding IDs with the review. Register only a clean fixture or reopen an
+   existing Backline binding. Use WuWa and GameLocal in both layouts.
+   The caller must hold its authoritative product reference lock and
+   provide a fresh selection with one binding and only Overtone using it.
+   Verify any launcher-declared tools separately. The CLI's claims about
+   users and ownership cannot authorize a change.
+2. Select a compatible release using the product's verified catalog and
+   accepted floors. Call `native::stage` on a private signed import. Backline
+   checks its own catalog floor, contract pins, compiler and artifacts.
+   Migration stages both layouts at the installed version. Rollback stages
+   the current Standalone and Proxy at `status.rollback_release`. No
+   acquisition is required for removal. Cross-store catalog reconciliation
+   remains a product integration requirement.
+3. Use `game::plan` with `Install`, `MigrateLayout`, `RollbackLayout`, `Ensure`,
+   `Repair` or `Retire { product: "overtone" }`. Review the guarded target,
+   prefix, library, steps, both inventories and original compiler. A complete
+   format 1 Backline Proxy receipt can migrate. Ordinary `Migrate` concerns
+   legacy file adoption and cannot authorize this switch. Fresh Standalone
+   has no rollback history. Only missing managed files qualify for repair.
+4. After approval, persist the serialized `native::checkpoint(&review)`
+   result durably in trusted product state. Keep one outstanding change per
+   directory. Stagehand rechecks the full review and checkpoint before
+   `native::apply` calls Backline once. Backline rechecks the deployment
+   revision under its lock, owns all backups, writes and recovery, and
+   retains the saved Proxy through Standalone updates.
+5. On a lost reply use `native::reconcile` with the saved checkpoint.
+   `Committed` requires the approved Backline revision, next generation,
+   expected layout, release, rollback version, file hashes and ownership.
+   `Unchanged` means the prior receipt and inspection still match, including
+   after cancellation or a no-op. For `RecoveryRequired`, use
+   `native::recover` while idle to undo and verify the prior state.
+   Backline does not expose a pending deployment revision. Keep other
+   writers excluded through recovery. Stop on uncertainty or drift.
+   Never retry automatically, delete a journal or manufacture a receipt.
+
+### Reproduction
+
+Run `cargo test --locked --test native_wuwa` for ownership and invalid
+catalog checks. For the [signed tests](../tests/native_wuwa.rs) place
+the detached signed `index.toml`, `index.toml.sig`, compiler, schema,
+`overtone-d3d12.dll`, `overtone-d3d12-runtime.dll`, `overtone-dxgi.dll`
+and `overtone-start.dll` in the ignored `target/copy-review/signed` import.
+Run `cargo test --locked --test native_wuwa -- --include-ignored`.
+Use an eligible catalog for the fixture version. Never bypass expiry or
+signature checks. These tests never load the modules or launch a game.
+
+The local run used sequence 68 and runtime `26.1224.0`. Windows uses a
+synthetic Kuro parent record. Linux uses an explicit root and disposable
+Proton path mappings. The tests cover ordered migration, cancellation,
+process exit after the first write, recovery, lost reply, no-op update,
+repair, exact rollback, removal, displaced and borrowed files, and
+refusal of altered approvals, shared users and foreign occupants.
+They also exercise a genuine format 1 Backline installation. A successful
+two-version upgrade and rollback was exercised by Backline's own inert
+signer tests. Stagehand's detached input has only one compatible version.
+
+## Delegated pilot
 
 1. A fixture registers a clean WuWa root found through Prelude's Kuro reader.
    Backline delegates it to the fixture acting as Overtone **before** the
@@ -49,7 +114,7 @@ the Kuro comparison, HDR10 risk and graphics-tool limitations.
    requires Backline to verify its original baseline before reclamation.
    Never unregister a shared or unrestored destination.
 
-## Windows reproduction
+### Windows reproduction
 
 Run `cargo test --locked --test one_way` for the standalone Stagehand suite.
 The tests use inert text, a test-only signed catalog, private Backline
@@ -85,9 +150,12 @@ agreement is implied.
 | Owner | Interface exercised | Remaining work |
 | --- | --- | --- |
 | Overtone, checkout `12ae671bf` | `install`, `install_as`, `remove` through local fast-build libraries with inert files. Exact build provenance was not attested. | Persist a reviewed WuWa mode across ordinary deployment, repair, Play and uninstall. Supply durable inventory, original storage, ownership exclusion and recovery if retaining the delegated model. |
-| Backline `5b8a93d` | Guarded registration, inspection, delegation and baseline-checked reclamation. | Prefer an explicit native WuWa layout on signed resolution, planning and receipts so Backline can own the full transaction after a supported transfer. Its current WuWa resolver selects the proxy. Do not select ZZZ as a substitute. |
+| Backline `127bb34` | Native signed layouts and restoration, guarded registration and separate delegation. | Agree on an exclusive handback with Overtone. For a delegated registration the owner must restore its baseline and stop writing before separately approved reclamation. |
 | Prelude `40008b6` | Kuro parent discovery, directory identity and activity through Backline. | Keep an independently started Kuro session observable. No change to dispatch is needed for this comparison. Process visibility cannot confirm runtime initialization. |
 
-The pilot does not supply a production owner, transfer a live registration,
-modify the library or profile, start Kuro or verify gameplay. The user's
-reported successful play remains evidence for the five-file layout only.
+For a future launcher-owned start, keep WuWa preflight and use Backline's
+`prepare_current` after deployment. Only an Ensure approval is suitable for
+`prepare_start`. An independent Kuro launch still needs a manual check for
+initialization, mods, rendering, HDR and gameplay. The user's successful
+play is evidence for the five-file layout only. No live transfer or default
+change has been performed.

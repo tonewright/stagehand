@@ -1,6 +1,6 @@
-//! Same-release ONE-WAY-IN transitions. No filesystem writer or ownership transfer.
-//! The caller supplies the existing owner's exclusive transaction, never a path
-//! selected by a request. See docs/ONE-WAY-IN.md for the delegation boundary.
+//! Use [native] for Backline-owned layouts. The separate delegated pilot below
+//! requires the existing owner's exclusive transaction. Neither transfers ownership.
+pub mod native;
 use crate::{
     backline::{
         Activity, Environment, Error, Game, Installation, Placement, Result, Snapshot, Target,

@@ -30,10 +30,48 @@ pub struct Selection {
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Operation {
     Inspect,
-    Ensure { release: String },
-    Migrate { release: String, addons: Vec<Addon> },
+    Install {
+        release: String,
+        layout: RuntimeLayout,
+    },
+    MigrateLayout {
+        layout: RuntimeLayout,
+    },
+    RollbackLayout,
+    Ensure {
+        release: String,
+    },
+    Migrate {
+        release: String,
+        addons: Vec<Addon>,
+    },
     Repair,
-    Retire { product: String },
+    Retire {
+        product: String,
+    },
+}
+
+impl Operation {
+    pub(crate) fn intent(&self) -> Option<Intent> {
+        Some(match self {
+            Self::Inspect => return None,
+            Self::Install { release, layout } => Intent::Install {
+                release: release.clone(),
+                layout: *layout,
+            },
+            Self::MigrateLayout { layout } => Intent::MigrateLayout { layout: *layout },
+            Self::RollbackLayout => Intent::RollbackLayout,
+            Self::Ensure { release } => Intent::Ensure {
+                release: release.clone(),
+            },
+            Self::Migrate { release, addons } => Intent::Migrate {
+                release: release.clone(),
+                addons: addons.clone(),
+            },
+            Self::Repair => Intent::Repair,
+            Self::Retire { .. } => Intent::Remove,
+        })
+    }
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -61,6 +99,8 @@ pub enum Disposition {
 #[derive(Debug, Serialize)]
 pub struct Review {
     pub selection: Selection,
+    pub directory_identity: [u64; 2],
+    pub supported_layouts: &'static [RuntimeLayout],
     pub operation: Operation,
     pub status: Status,
     pub inspection: Inspection,
@@ -73,6 +113,10 @@ pub struct Review {
 /// Deliberately omit the executable Backline plan from the public review.
 #[derive(Debug, Serialize)]
 pub struct Preview {
+    pub bindings: Vec<String>,
+    pub changed: bool,
+    pub layout: Option<RuntimeLayout>,
+    pub local: Option<LayoutPreview>,
     pub steps: Vec<Step>,
     pub original_compiler: Option<String>,
     pub revision: String,
@@ -107,7 +151,7 @@ pub fn plan(store: &Deployment, selection: &Selection, operation: Operation) -> 
     if status.external_owner.is_some() {
         blockers.push(Blocker::ExternalOwner)
     }
-    if status.release.is_none() {
+    if status.release.is_none() && !matches!(operation, Operation::Install { .. }) {
         blockers.push(Blocker::RegistrationOnly)
     }
     if selection.users.len() != status.bindings.len()
@@ -122,15 +166,6 @@ pub fn plan(store: &Deployment, selection: &Selection, operation: Operation) -> 
     }
     let mut disposition = Disposition::Inspect;
     let intent = match &operation {
-        Operation::Inspect => None,
-        Operation::Ensure { release } => Some(Intent::Ensure {
-            release: release.clone(),
-        }),
-        Operation::Migrate { release, addons } => Some(Intent::Migrate {
-            release: release.clone(),
-            addons: addons.clone(),
-        }),
-        Operation::Repair => Some(Intent::Repair),
         Operation::Retire { product } => {
             let users = selection
                 .users
@@ -146,9 +181,10 @@ pub fn plan(store: &Deployment, selection: &Selection, operation: Operation) -> 
                 disposition = Disposition::UnregisterBinding;
                 None
             } else {
-                Some(Intent::Remove)
+                operation.intent()
             }
         }
+        _ => operation.intent(),
     };
     if blockers
         .iter()
@@ -160,9 +196,24 @@ pub fn plan(store: &Deployment, selection: &Selection, operation: Operation) -> 
     let deployment = if let Some(intent) = intent.filter(|_| status.external_owner.is_none()) {
         guard.check()?;
         let preview = install.plan(intent)?;
+        if preview.generation != status.generation || preview.bindings != status.bindings {
+            return Err(Error::Stale);
+        }
+        if preview.local.is_some() {
+            if status.bindings.len() > 1 {
+                blockers.push(Blocker::OtherBindings);
+            }
+            if selection.users.values().any(|users| users.len() > 1) {
+                blockers.push(Blocker::SharedBinding);
+            }
+        }
+        let repair_missing = matches!(operation, Operation::Repair) && preview.local.is_some();
         if !preview.ready()
             || !inspection.conflicts.is_empty()
-            || inspection.slots.iter().any(|slot| slot.drifted)
+            || inspection
+                .slots
+                .iter()
+                .any(|slot| slot.drifted && (!repair_missing || slot.sha256.is_some()))
         {
             blockers.push(Blocker::Conflict)
         }
@@ -172,6 +223,10 @@ pub fn plan(store: &Deployment, selection: &Selection, operation: Operation) -> 
             Disposition::Blocked
         };
         Some(Preview {
+            changed: preview.changed(),
+            bindings: preview.bindings,
+            layout: preview.layout,
+            local: preview.local,
             steps: preview.steps,
             revision: preview.revision,
             original_compiler: preview.original_compiler,
@@ -182,6 +237,11 @@ pub fn plan(store: &Deployment, selection: &Selection, operation: Operation) -> 
     guard.check()?;
     let mut review = Review {
         selection: selection.clone(),
+        directory_identity: registered.directory_identity,
+        supported_layouts: registered
+            .target
+            .game
+            .runtime_layouts(registered.target.placement),
         operation,
         status,
         inspection,
