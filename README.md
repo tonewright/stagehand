@@ -1,33 +1,27 @@
 # Stagehand
 
-Stagehand coordinates installation, updates, rollback, recovery and removal for Overtone and Timbre.
-Use disposable fixtures only. No live installation has been migrated.
+A shared Rust library and small JSON helper for Overtone and Timbre setup, updates, rollback, recovery and removal. Development only. Use inert disposable layouts. No live installation has been migrated.
 
 ## Build and test
 
-Use Rust 1.95 and run `cargo test --locked` and `cargo clippy --locked --all-targets -- -D warnings`.
-The workspace pins Backline and uses its Prelude re-export. It has no path dependencies, application UI or private build inputs.
+Use Rust 1.95 and Cargo. The lockfile pins Backline and its Prelude dependency. No product checkout, installed app or signing credentials are required.
 
-## Inspect a fixture
-
-The CLI reads one JSON request from stdin (up to 64 KiB) and returns one versioned JSON result or error.
-A successful review can still have blockers. No command starts a game or applies a deployment.
-
-```json
-{"version":1,"command":"discover","game":"wuwa","sources":{"manual":["fixtures/game"]}}
+```sh
+cargo build --locked
+cargo test --locked
+cargo clippy --locked --all-targets -- -D warnings
 ```
 
-Discovery takes explicit inputs. Use only unregistered fixture paths here. Supply a recorded root,
-manual folders, named search containers, Steam roots, HoYoPlay paths or (on Windows) Kuro and Epic record files.
-It never scans drives or saves a choice.
+## Inspect and plan
 
-For an existing disposable Backline store use `review` with its absolute `store` path,
-a [Selection](src/game.rs) and an `operation` such as `{"action":"retire","product":"timbre"}`.
-Pass back the top-level `revision` to recheck the same request. See [the CLI test](tests/parity.rs).
-Backline may create lock files in its state directory. Review leaves game files, receipts, settings
-and libraries alone. Never use a second store to manage a real installation.
+The CLI reads one JSON request from stdin (up to 64 KiB), emits one versioned result or error on stdout and exits nonzero on failure. For example, from a scratch folder containing an inert layout, pipe this request to the built helper.
 
-## Design
+```json
+{"version":1,"command":"discover","game":"wuwa","sources":{"manual":["./fixture"]}}
+```
 
-See [parity and integration notes](docs/PARITY.md). The design baseline is Overtone's
-`docs/INSTALL-OWNER.md` and `docs/TIMBRE-APART.md` at `9aa5c0061`.
+Use `wuwa` or `zzz`. The library's `discovery::Sources` accepts a recorded root, manual folders, individual Kuro and Epic records on Windows, resolved HoYoPlay paths, Steam roots and named-folder containers. It never searches the machine implicitly or persists a choice. Use discovery for unregistered candidates. Readers of registered directories need a Backline guard.
+
+For registered Windows game-local fixtures, `game::inspect`, `plan` and `recheck` take a caller-opened Backline store and a selection. The matching CLI command is `review` with version 1, an absolute existing fixture `store`, `selection` (Backline id, target, owner and users by binding ID), `operation` (action inspect, ensure with release, repair or retire with product) and optional previous `revision`. Backline may create lock files in its store. These calls never register, stage, write settings, start a process or change a game or library. Successful review can report blockers. There is no game apply command.
+
+See [fixture findings and integration limits](docs/parity.md). The design follows INSTALL-OWNER and TIMBRE-APART at Overtone revision `9aa5c0061`.
