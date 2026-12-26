@@ -115,7 +115,6 @@ pub(super) fn delayed(base: &Path, owner: &Pilot, install: &Installation, releas
             && Snapshot::capture().activity_for_names(&["FixtureStarter.exe"]) == Observed::Idle
     });
     let blocked = || {
-        #[cfg(stagehand_next)]
         {
             let store = Deployment::open(base.join("state/backline")).unwrap();
             assert!(matches!(

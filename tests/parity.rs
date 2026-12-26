@@ -391,6 +391,23 @@ fn cli_rechecks_review_and_refuses_newer_requests() {
     }
     let dir = scratch();
     let (store, s, bin) = registered(dir.path(), Game::Example);
+    let survey = json!({"command":"discover","version":1,"game":"example",
+        "sources":{"recorded":s.target.root},"store":dir.path().join("state")});
+    assert_eq!(
+        invoke(&survey)["result"]["candidates"][0]["bindings"],
+        json!([s.id])
+    );
+    let mut missing = survey.clone();
+    missing["store"] = json!(dir.path().join("absent"));
+    assert!(invoke(&missing).get("error").is_some());
+    assert!(!dir.path().join("absent").exists());
+    store.stage(Game::Example, "demo-1", dir.path()).unwrap();
+    let migration = json!({"version":1,"command":"review","selection":s,"store":dir.path().join("state"),
+        "operation":{"action":"migrate","release":"demo-1","addons":[]}});
+    let preview = invoke(&migration);
+    assert_eq!(preview["result"]["disposition"], "blocked");
+    assert!(preview["result"]["deployment"]["revision"].is_string());
+    assert!(!bin.join("backline-example.txt").exists());
     let mut request = json!({"version":1,"command":"review","selection":s,"store":dir.path().join("state"),"operation":retire()});
     let reply = invoke(&request);
     assert_eq!(

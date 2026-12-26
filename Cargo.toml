@@ -10,7 +10,7 @@ rust-version = "1.95"
 publish = false
 
 [dependencies]
-backline-deploy = { git = "https://github.com/tonewright/backline", rev = "a89dfbc1789fb419dd16c4b6b09ea34da8aa2041" }
+backline-deploy = { git = "https://github.com/tonewright/backline", rev = "5b8a93d727bba6c8a706cc4ea0f8c238a91d6183" }
 cap-fs-ext = "4"
 cap-std = "4"
 hex = "0.4"
@@ -23,7 +23,6 @@ stagehand-index = { path = "crates/index" }
 
 [lints.rust]
 unsafe_code = "forbid"
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(stagehand_next)'] }
 
 [dev-dependencies]
 stagehand-index = { path = "crates/index", features = ["test-support"] }

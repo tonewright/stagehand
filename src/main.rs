@@ -27,6 +27,7 @@ enum Request {
         version: u32,
         game: Game,
         sources: Sources,
+        store: Option<PathBuf>,
     },
     Review {
         version: u32,
@@ -60,6 +61,15 @@ fn rejected(error: IndexError) -> backline::Error {
         IndexError::Artifact => "invalid artifact",
         IndexError::Incompatible => "no compatible set",
     })
+}
+
+fn existing_store(path: PathBuf) -> backline::Result<Deployment> {
+    if !path.is_absolute() || !path.join("objects").is_dir() {
+        return Err(backline::Error::Setup(
+            "existing absolute fixture store required",
+        ));
+    }
+    Deployment::open(path)
 }
 
 fn run() -> backline::Result<Value> {
@@ -98,11 +108,14 @@ fn run() -> backline::Result<Value> {
             version: 1,
             game,
             sources,
-        } => Ok(json!(discovery::discover(
-            game,
-            &sources,
-            &Snapshot::capture()
-        )?)),
+            store,
+        } => {
+            let survey = match store {
+                Some(path) => discovery::discover_guarded(&existing_store(path)?, game, &sources)?,
+                None => discovery::discover(game, &sources, &Snapshot::capture())?,
+            };
+            Ok(json!(survey))
+        }
         Request::Review {
             version: 1,
             store,
@@ -110,10 +123,7 @@ fn run() -> backline::Result<Value> {
             operation,
             revision,
         } => {
-            if !store.join("objects").is_dir() {
-                return Err(Error::Setup("existing fixture store required"));
-            }
-            let store = Deployment::open(store)?;
+            let store = existing_store(store)?;
             let review = match revision {
                 Some(r) => game::recheck(&store, &selection, operation, &r)?,
                 None => game::plan(&store, &selection, operation)?,

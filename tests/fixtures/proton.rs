@@ -273,7 +273,6 @@ fn cooperating_client() {
     assert_eq!(fs::read_dir(base.join("library")).unwrap().count(), 0);
 }
 
-#[cfg(stagehand_next)]
 #[test]
 fn guarded_discovery_and_command_binding_share_the_same_owner() {
     use stagehand::discovery::{Sources, discover_guarded};

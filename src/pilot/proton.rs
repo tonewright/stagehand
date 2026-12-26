@@ -237,20 +237,10 @@ impl Pilot {
                 .map_err(|_| Error::Blocked)?
                 .expose(),
         );
-        #[cfg(stagehand_next)]
         let preview = guard.preview_activation(&profile)?;
         guard.check()?;
         drop(guard);
-        #[cfg(not(stagehand_next))]
-        let hold = Hold {
-            reservation: install.prepare_activation(release, &profile)?,
-            install,
-            pending: true,
-        };
         let (approval, launch, proof) = {
-            #[cfg(not(stagehand_next))]
-            let activation = hold.reservation.activation.as_ref().ok_or(Error::Stale)?;
-            #[cfg(stagehand_next)]
             let activation = &preview;
             if activation.v != 1
                 || activation.target != id
@@ -292,7 +282,6 @@ impl Pilot {
             };
             (approval, launch, proof)
         };
-        #[cfg(stagehand_next)]
         let hold = {
             let identity = PresentationIdentity {
                 v: 1,
@@ -346,7 +335,6 @@ impl Prepared<'_> {
         {
             return Err(Error::Stale);
         }
-        #[cfg(stagehand_next)]
         let bound = self.hold.install.begin_bound_activation_launch(
             &self.hold.reservation.token,
             &self.profile,
@@ -354,12 +342,6 @@ impl Prepared<'_> {
                 v: 1,
                 sha256: approved.into(),
             },
-            self.launch,
-        )?;
-        #[cfg(not(stagehand_next))]
-        let bound = self.hold.install.begin_activation_launch(
-            &self.hold.reservation.token,
-            &self.profile,
             self.launch,
         )?;
         // From here a lost response must leave the durable sent hold in place.

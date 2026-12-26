@@ -46,6 +46,8 @@ pub struct Candidate {
     pub starter: PathBuf,
     pub client: PathBuf,
     pub directory_id: [u64; 2],
+    /// None means no deployment store was consulted. Empty never grants ownership.
+    pub bindings: Option<Vec<String>>,
     pub sources: Vec<Source>,
     /// Only verified manifests are launch candidates. A named folder can have none.
     pub steam: Vec<SteamRoute>,
@@ -154,6 +156,7 @@ impl Survey {
                 client,
                 directory_id,
                 sources: vec![source],
+                bindings: None,
                 steam: manifest
                     .map(|m| SteamRoute::new(m, directory_id))
                     .transpose()?
@@ -197,7 +200,6 @@ pub fn discover(game: Game, sources: &Sources, processes: &Snapshot) -> backline
         sources,
         &mut Search {
             description,
-            #[cfg(stagehand_next)]
             leases: None,
         },
     )
@@ -205,13 +207,11 @@ pub fn discover(game: Game, sources: &Sources, processes: &Snapshot) -> backline
 
 struct Search {
     description: prelude::Game,
-    #[cfg(stagehand_next)]
     leases: Option<Leases>,
 }
 
 impl Search {
     fn at(&mut self, root: &Path) -> io::Result<prelude::Install> {
-        #[cfg(stagehand_next)]
         if let Some(leases) = &mut self.leases {
             let root = root.canonicalize()?;
             leases.acquire(&root)?;
@@ -221,7 +221,6 @@ impl Search {
     }
 
     fn locate(&mut self, path: impl AsRef<Path>) -> io::Result<prelude::Install> {
-        #[cfg(stagehand_next)]
         if let Some(leases) = &mut self.leases {
             return self
                 .description
@@ -231,7 +230,6 @@ impl Search {
     }
 
     fn steam(&mut self, steam: prelude::Steam) -> prelude::Survey {
-        #[cfg(stagehand_next)]
         if let Some(leases) = &mut self.leases {
             return steam.discover_guarded(&self.description, |root| leases.acquire(root));
         }
@@ -239,14 +237,12 @@ impl Search {
     }
 }
 
-#[cfg(stagehand_next)]
 struct Leases {
     store: backline::Deployment,
     pass: backline::DiscoveryGuard,
     bindings: std::collections::BTreeMap<String, backline::ReadGuard>,
 }
 
-#[cfg(stagehand_next)]
 impl Leases {
     fn acquire(&mut self, root: &Path) -> io::Result<()> {
         let lookup = self.pass.lookup(root).map_err(io::Error::other)?;
@@ -266,8 +262,7 @@ impl Leases {
     }
 }
 
-/// Development Backline only. Hold leases throughout validation and grouping.
-#[cfg(stagehand_next)]
+/// Hold leases throughout validation and grouping.
 pub fn discover_guarded(
     store: &backline::Deployment,
     game: Game,
@@ -282,8 +277,21 @@ pub fn discover_guarded(
         description: game.description()?,
         leases: Some(leases),
     };
-    let survey = scan(game, sources, &mut search)?;
-    search.leases.as_ref().unwrap().pass.check()?;
+    let mut survey = scan(game, sources, &mut search)?;
+    let leases = search.leases.ok_or(backline::Error::Record)?;
+    for candidate in &mut survey.candidates {
+        let current = leases.pass.lookup(&candidate.root)?;
+        if current.directory_identity() != Some(candidate.directory_id)
+            || current
+                .bindings()
+                .iter()
+                .any(|id| !leases.bindings.contains_key(id))
+        {
+            return Err(backline::Error::Stale);
+        }
+        candidate.bindings = Some(current.bindings().to_vec());
+    }
+    leases.pass.check()?;
     Ok(survey)
 }
 

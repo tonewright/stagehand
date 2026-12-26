@@ -2,7 +2,6 @@
 # Run from the Stagehand root. Pass the Linux pilot test executable.
 set -euo pipefail
 scratch="$PWD/target/linux"
-if [[ ${2:-} == upstream ]]; then scratch="$PWD/target/upstream/target/linux"; fi
 test -f target/handoff-pe/game/Backline-Example.exe
 test -x "$1"
 bwrap --ro-bind /usr /usr --ro-bind /etc /etc \

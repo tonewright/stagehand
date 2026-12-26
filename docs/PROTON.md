@@ -32,7 +32,7 @@ evidence into two runs. Backline's Example catalog recognizes only
    Example client. The adapter passes `-dx12` and a label. Texture tier
    validation belongs to the WuWa test above. Backline owns the observation
    history. Competing starts, upgrades, repairs and removal stay blocked
-   through the gap and while the client runs. The integration build also
+   through the gap and while the client runs. The test also
    checks the discovery lease. The client confirms the active bundle after
    install, upgrade, rollback and repair. During `demo-2` the local session
    is dropped after a client sighting. A fresh store uses the in-memory
@@ -99,27 +99,12 @@ setup. The inert client completed successfully. Real graphics providers,
 ReShade, OptiScaler, game initialization, publisher launchers, Windows dispatch and live
 prefixes remain unqualified. There is no automatic fallback or CLI launch.
 
-## Coordinated development interfaces
+## Integrated interfaces
 
-The standalone build uses Backline a89dfbc and Prelude e6a5991. Stagehand keeps
-the launch private and checks it locally. Those pins cannot independently bind
-a custom command to a reservation or guard discovery before validation.
-
-The optional integration build tested Prelude 40008b6 and Backline 5b8a93d.
-The PRELUDE session added
-a guarded activation preview to resolve the ordering dependency between
-knowing the guest bundle path and reserving the final command. Use matching
-read-only checkouts to reproduce the integration on Linux.
-
-```sh
-python3 -B tests/fixtures/upstream.py "$PRELUDE" "$BACKLINE"
-cargo test --manifest-path target/upstream/Cargo.toml --test pilot --test lifecycle
-bash tests/fixtures/proton.sh "$UPSTREAM_PILOT_BINARY" upstream
-```
-
-The generator puts temporary manifests and a build script in `target/upstream`.
-Only that test build enables `stagehand_next`. It reads the local libraries
-directly. It leaves the normal dependency pins and lockfile alone.
+The normal build uses Backline 5b8a93d and Prelude 40008b6. The read-only
+activation preview lets Stagehand build the final command with the actual
+guest bundle path before reserving it. Use the same locked build for the
+workspace suite and the isolated process tests.
 
 - `discover_guarded` acquires a Backline survey lease, looks up canonical
   candidates before Prelude checks their files and keeps registered binding
@@ -130,8 +115,5 @@ directly. It leaves the normal dependency pins and lockfile alone.
   the hold only through the bound API. The integration test also rejects a
   changed command, an unbound dispatch and discovery during a held start.
 
-Once both upstream revisions are available to standalone consumers, pin them,
-remove the temporary build switch and the older reservation path, and repeat
-the Windows and Linux fixture suites before allowing production integration.
 Keep all existing writers with their current owner until a coordinated transfer
 and recovery protocol is tested. See [ownership limits](PARITY.md).

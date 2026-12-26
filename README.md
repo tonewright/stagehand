@@ -4,7 +4,7 @@ A shared Rust library and small JSON helper for Overtone and Timbre setup, updat
 
 ## Build and test
 
-Use Rust 1.95 and Cargo. The lockfile pins Backline and its Prelude dependency. No product checkout, installed app or signing credentials are required.
+Use Rust 1.95 and Cargo. The lockfile pins Backline and its Prelude dependency. No product checkout, installed app or signing credentials are required. The current Git revisions are local to the upstream development branches. Until they are published, a cold Cargo cache needs access to those exact commits. In this workspace the populated Windows cache is under `target/cargo-home` and the Linux cache under `target/lscratch/cargo`. Set `CARGO_HOME` to the corresponding absolute path for offline builds.
 
 ```sh
 cargo build --locked
@@ -18,7 +18,7 @@ See the [architecture review and Prelude coordination](docs/ARCHITECTURE.md) for
 
 The [deployment lifecycle suite](docs/LIFECYCLE.md) checks install, upgrade, rollback, repair, recovery and retirement with disposable Backline Example releases.
 
-The [Proton fixtures](docs/PROTON.md) exercise a WuWa-shaped starter and delayed client, plus approval, cancellation, lost replies and companion visibility across release changes in Backline Example. The optional upstream integration build tests guarded discovery and command binding without changing the standalone pins.
+The [Proton fixtures](docs/PROTON.md) exercise a WuWa-shaped starter and delayed client, plus approval, cancellation, lost replies and companion visibility across release changes in Backline Example. The normal build uses guarded registration reads and bound launches.
 
 The CLI reads one JSON request from stdin (up to 64 KiB), emits one versioned result or error on stdout and exits nonzero on failure. For example, from a scratch folder containing an inert layout, pipe this request to the built helper.
 
@@ -26,11 +26,11 @@ The CLI reads one JSON request from stdin (up to 64 KiB), emits one versioned re
 {"version":1,"command":"discover","game":"wuwa","sources":{"manual":["./fixture"]}}
 ```
 
-Use `wuwa` or `zzz`. The library's `discovery::Sources` accepts a recorded root, manual folders, individual Kuro and Epic records on Windows, resolved HoYoPlay paths, Steam roots and named-folder containers. It never searches the machine implicitly or persists a choice. Use discovery for unregistered candidates. Readers of registered directories need a Backline guard.
+Use `wuwa` or `zzz`. The library's `discovery::Sources` accepts a recorded root, manual folders, individual Kuro and Epic records on Windows, resolved HoYoPlay paths, Steam roots and named-folder containers. It never searches the machine implicitly or persists a choice. For registered or mixed sources pass the absolute existing Backline fixture `store` to `discover`. This holds discovery and binding leases and returns the binding IDs per physical directory. Without a store, discovery is for unregistered candidates only and `bindings` is null. A refused guard never triggers an unguarded retry.
 
 Each physical result keeps its verified Steam routes in `steam`. Save the chosen route's `identity` and resolve it with `Survey::steam_route` on a fresh survey from trusted sources. A changed or missing app, library, destination or default prefix identity invalidates that choice. `steam_folder_hint` alone supplies no launch route. Actual Steam options and prefix mappings still require independent checks.
 
-For registered native or Proton fixtures, `game::inspect`, `plan` and `recheck` take a caller-opened Backline store and a selection. The matching CLI command is `review` with version 1, an absolute existing fixture `store`, `selection` (Backline id, target, owner and users by binding ID), `operation` (action inspect, ensure with release, repair or retire with product) and optional previous `revision`. Backline may create lock files in its store. These calls never register, stage, write settings, start a process or change a game or library. Successful review can report blockers. There is no game apply command.
+For registered native or Proton fixtures, `game::inspect`, `plan` and `recheck` take a caller-opened Backline store and a selection. The matching CLI command is `review` with version 1, an absolute existing fixture `store`, `selection` (Backline id, target, owner and users by binding ID), `operation` (action inspect, ensure with release, migrate with release and explicit addons array, repair or retire with product) and optional previous `revision`. Backline may create lock files in its store. These calls never register, stage, write settings, start a process or change a game or library. Successful review can report blockers. There is no game apply command.
 
 See [fixture findings and integration limits](docs/PARITY.md). The design follows INSTALL-OWNER and TIMBRE-APART at Overtone revision `9aa5c0061`.
 

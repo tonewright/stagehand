@@ -1,13 +1,10 @@
 //! Review a registered game without changing its files, profile or receipt.
 use crate::{
     backline::{self, *},
-    identity, revision,
+    revision,
 };
 use serde::{Deserialize, Serialize};
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    path::Path,
-};
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -34,6 +31,7 @@ pub struct Selection {
 pub enum Operation {
     Inspect,
     Ensure { release: String },
+    Migrate { release: String, addons: Vec<Addon> },
     Repair,
     Retire { product: String },
 }
@@ -80,65 +78,6 @@ pub struct Preview {
     pub revision: String,
 }
 
-fn check_target(expected: &Target, status: &Status) -> Result<()> {
-    if expected.placement == Placement::PrefixOnly {
-        return Err(Error::LayoutUnverified);
-    }
-    let view = &status.view;
-    if status.placement != expected.placement
-        || status.requirements != expected.game.requirements()
-        || !expected.root.is_absolute()
-        || !expected.library.is_absolute()
-        || expected.library.canonicalize()? != view.library_host
-        || identity(&expected.library)? != view.library_identity
-    {
-        return Err(Error::Stale);
-    }
-    let layout = expected.game.description()?.at(&expected.root)?;
-    let paths = [
-        (expected.root.canonicalize()?, &view.root),
-        (
-            layout.executable(prelude::Entry::Starter).canonicalize()?,
-            &view.starter,
-        ),
-        (
-            layout.executable(prelude::Entry::Client).canonicalize()?,
-            &view.client,
-        ),
-        (expected.library.canonicalize()?, &view.library),
-    ];
-    match &expected.environment {
-        Environment::Windows => {
-            if view.prefix_identity.is_some() || view.roaming.is_some() || view.local.is_some() {
-                return Err(Error::Stale);
-            }
-            for (host, visible) in paths {
-                if Path::new(visible).canonicalize()? != host {
-                    return Err(Error::Stale);
-                }
-            }
-        }
-        Environment::Proton { prefix, guest_user } => {
-            if !prefix.is_absolute() || Some(identity(prefix)?) != view.prefix_identity {
-                return Err(Error::Stale);
-            }
-            let prefix = prelude::Prefix::open(prefix)?;
-            if Some(prefix.roaming(guest_user)?) != view.roaming
-                || Some(prefix.local(guest_user)?) != view.local
-            {
-                return Err(Error::Stale);
-            }
-            for (host, visible) in paths {
-                let guest = prefix.guest(&host)?;
-                if guest.as_str() != visible || prefix.host(&guest)? != host {
-                    return Err(Error::Stale);
-                }
-            }
-        }
-    }
-    Ok(())
-}
-
 pub fn inspect(store: &Deployment, selection: &Selection) -> Result<Review> {
     plan(store, selection, Operation::Inspect)
 }
@@ -147,21 +86,18 @@ pub fn plan(store: &Deployment, selection: &Selection, operation: Operation) -> 
     let install = store.target(&selection.id)?;
     let guard = install.read_guard()?;
     let status = install.status(&Snapshot::capture())?;
-    #[cfg(stagehand_next)]
+    let registered = guard.registration()?;
+    if registered.id != selection.id
+        || registered.target != selection.target
+        || registered.view != status.view
+        || registered.bindings != status.bindings
     {
-        let registered = guard.registration()?;
-        if registered.id != selection.id
-            || registered.target != selection.target
-            || registered.view != status.view
-            || registered.bindings != status.bindings
-        {
-            return Err(Error::Stale);
-        }
+        return Err(Error::Stale);
     }
     if status.activity != Activity::Idle {
         return Err(Error::Held(status.activity));
     }
-    check_target(&selection.target, &status)?;
+
     guard.check()?;
     let inspection = install.inspect()?;
     let mut blockers = Vec::new();
@@ -189,6 +125,10 @@ pub fn plan(store: &Deployment, selection: &Selection, operation: Operation) -> 
         Operation::Inspect => None,
         Operation::Ensure { release } => Some(Intent::Ensure {
             release: release.clone(),
+        }),
+        Operation::Migrate { release, addons } => Some(Intent::Migrate {
+            release: release.clone(),
+            addons: addons.clone(),
         }),
         Operation::Repair => Some(Intent::Repair),
         Operation::Retire { product } => {

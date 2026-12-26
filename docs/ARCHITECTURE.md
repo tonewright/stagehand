@@ -2,8 +2,7 @@
 
 **Implementation update.** The findings below describe the original baseline.
 Stagehand now retains Steam routes, tests [shared ownership](PARITY.md) in a
-private store and runs the [single-client Proton proof](PROTON.md). The latter
-documents which guards require the coordinated upstream development build.
+private store and runs the [single-client Proton proof](PROTON.md). Guarded discovery and bound dispatch now use the coordinated upstream commits in the normal build.
 
 Reviewed Stagehand e73c8f6, Backline a89dfbc and its Prelude pin e6a5991.
 Prelude cd4310c has the same library sources. The product baseline is Overtone
