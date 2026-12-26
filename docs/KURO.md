@@ -16,6 +16,81 @@ cooperating launch owner. Neither moving files nor combining two existing
 placement modes meets the target. Keep the existing deployment owner and
 avoid registering a second one.
 
+**There is a smaller local layout to evaluate first.** Overtone already has
+a standalone D3D12 runtime. Its normal WuWa deployment still selects the
+proxy. Keep the current installation unchanged until the standalone mode
+has release-specific approval and the owner can preserve the selection.
+
+## What Overtone has already demonstrated
+
+Overtone's `docs/ONE-WAY-IN.md` step 3b and finding 931 record a Kuro
+launch of WuWa on 2026-11-28 with build `9c5026aa5`. The standalone
+runtime drew mods and the overlay without Overtone's DXGI and startup
+modules. Finding 932 describes the comparison run. This predates the
+later readiness policy in `docs/STOPPED-HERE.md`. It doesn't qualify the
+current release or prove the game directory contained only one file.
+Step 5 still calls for parity before changing WuWa's default. Finding 935
+also records a different overlay order with ReShade.
+
+Stagehand reverified the detached sequence 68 catalog in the disposable
+fixture. The 26.1224.0 Windows x64 row lists distinct standalone and stub
+artifacts. The selected file sizes explain the tradeoff.
+
+| Local modules | Signed bytes, excluding shared compiler and schema |
+| --- | ---: |
+| Current DXGI, D3D12 stub and startup module | 70,394,368 |
+| Standalone D3D12 runtime | 70,324,736 |
+
+That saves **68 KiB** and two filenames. The large runtime stays local.
+The catalog check used metadata only. No downloaded module ran in this test.
+Backline `src/release.rs` currently selects the standalone artifact only for
+ZZZ. Always preserve WuWa's game identity and signed release rules.
+
+## Overtone installer experiment
+
+The [optional adapter](../tests/fixtures/overtone_wuwa.rs) calls the original
+installer with its WuWa table, in-memory IO, inert payloads and an empty
+test library containing an archive sentinel. It tests every subset of six
+inputs for both modes. Each row starts from a clean layout.
+
+| WuWa mode | Accepted input sets | Minimum accepted deployment | With all inputs |
+| --- | ---: | --- | ---: |
+| Default `install` | 8 of 64 | Compiler, DXGI module and D3D12 stub | 5 files |
+| Explicit standalone `install_as` | 16 of 64 | Compiler and standalone runtime | 3 files |
+
+These are installer readiness results. Rendering, signature validation and
+the release owner's permission to change placement are separate checks.
+
+- `overtone-launch/src/payload.rs` requires the compiler beside the backend
+  for shader processing. Supplying it from a cache still produced a local
+  copy. Every input without the compiler failed the readiness check.
+- The game doesn't read the settings schema. The settings screen's
+  `schema_to_come` accepted a cached descriptor with no local descriptor.
+  Redeploying from that cache copied the descriptor into the game.
+  Two local files would require an agreed schema lookup policy for all
+  readers. Do not remove a shipped descriptor from an existing install.
+- A complete proxy deployment changed to three files in standalone mode.
+  Ordinary WuWa redeployment returned every file in the fixture's client
+  directory to the five-file baseline, including the original module bytes.
+  The archive sentinel survived each operation. This exercised redeployment,
+  not recovery from interruption.
+
+The optional adapter stays out of Cargo's automatic test discovery. A normal
+Stagehand build has no Overtone dependency. To repeat the experiment, use
+a response file containing the matching Overtone build's dependency search
+paths and three `--extern` entries for `overtone_launch`, `overtone_game`
+and `overtone_io` rlibs. With the compiler that produced those libraries,
+run from the Stagehand root on Windows.
+
+```powershell
+rustc --edition 2024 --test tests/fixtures/overtone_wuwa.rs '@target/owner-deps.args' -o target/wuwa-matrix.exe
+& ./target/wuwa-matrix.exe --nocapture
+```
+
+The local run used existing fast-build libraries and nightly-2026-10-05.
+Their exact source revision was not independently attested. The source
+review below used the checked-out repositories.
+
 ## Source review
 
 | Repository | Evidence | Consequence |
@@ -54,20 +129,22 @@ game nor load a module.
 
 ## Coordination requests and next experiment
 
-**Overtone** owns the first feasibility decision. Identify the smallest
-supported set of local files that preserves normal Kuro startup. Specify
-which components can move, including the compiler and schema, and which
-readers depend on their location. Provide a disposable compatibility test
-that confirms the selected runtime version and companion versions. Retain
-an unmodded start if the external set is missing or invalid. If one file is
-infeasible, report the measured minimum before proposing packaging changes.
+**Overtone** should assess the three-file standalone case against the
+remaining parity conditions in ONE-WAY-IN. Confirm the effective runtime
+and companion versions, plus the outstanding graphics-tool cases. Decide
+whether all settings readers can use the exact signed release's schema
+outside the game. A genuinely small local loader would require a separate
+runtime design and an unmodded start if the external set is invalid.
 
 **Prelude** can keep the current discovery and external observation APIs.
 Confirm the parent-record and ambiguous-folder cases against its fixtures.
 Preserve the distinction between an unknown gap and a finished session.
 Do not treat a Kuro record as proof of startup arguments or activation.
 
-**Backline** would need a separately advertised placement covering the local
+**Backline** would first need an explicit, reviewed WuWa standalone selection
+in the game-local release and receipt. Preserve this across updates, repair,
+rollback and removal. For a future split deployment, use a separately
+advertised placement covering the local
 component and external release under one receipt and directory lock. Keep
 the current external checks strict. Specify how to retain a selected release
 while Kuro can start independently, including a start concurrent with update,
