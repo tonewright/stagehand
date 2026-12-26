@@ -1,6 +1,10 @@
 # WuWa through the Kuro launcher
 
-## Decision
+## Working baseline
+
+See [why WuWa ships these files](WUWA-FILES.md) for the original failure,
+the later standalone experiments, accepted tradeoffs and open regressions.
+This investigation makes no change to the selected layout.
 
 Keep the five-file deployment as the comparison case. The player reported
 mods working through Kuro after installing Overtone 26.1224.0. That report
@@ -64,9 +68,11 @@ the release owner's permission to change placement are separate checks.
 - `overtone-launch/src/payload.rs` requires the compiler beside the backend
   for shader processing. Supplying it from a cache still produced a local
   copy. Every input without the compiler failed the readiness check.
+  The runtime can defer loading it until a shader needs it.
 - The game doesn't read the settings schema. The settings screen's
   `schema_to_come` accepted a cached descriptor with no local descriptor.
   Redeploying from that cache copied the descriptor into the game.
+  The installed-settings reader still expects the game-local descriptor.
   Two local files would require an agreed schema lookup policy for all
   readers. Do not remove a shipped descriptor from an existing install.
 - A complete proxy deployment changed to three files in standalone mode.
@@ -130,8 +136,9 @@ game nor load a module.
 ## Coordination requests and next experiment
 
 **Overtone** should assess the three-file standalone case against the
-remaining parity conditions in ONE-WAY-IN. Confirm the effective runtime
-and companion versions, plus the outstanding graphics-tool cases. Decide
+accepted ONE-WAY-IN tradeoffs and later issues, especially HDR10 bug 299.
+Confirm the effective runtime and companion versions, plus the outstanding
+graphics-tool cases. Decide
 whether all settings readers can use the exact signed release's schema
 outside the game. A genuinely small local loader would require a separate
 runtime design and an unmodded start if the external set is invalid.
