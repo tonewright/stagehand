@@ -307,3 +307,46 @@ fn only_backline_deploys_the_demo_and_shared_users_prevent_removal() {
     install.unregister().unwrap();
     assert!(inspect(&store, &s).is_err());
 }
+
+#[test]
+fn cli_rechecks_review_and_refuses_newer_requests() {
+    use serde_json::{Value, json};
+    use std::{
+        io::Write,
+        process::{Command, Stdio},
+    };
+    fn invoke(request: &Value) -> Value {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_stagehand"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(request.to_string().as_bytes())
+            .unwrap();
+        let reply = child.wait_with_output().unwrap();
+        let value: Value = serde_json::from_slice(&reply.stdout).unwrap();
+        assert_eq!(reply.status.success(), value.get("result").is_some());
+        value
+    }
+    let dir = scratch();
+    let (store, s, bin) = registered(dir.path(), Game::Example);
+    let mut request = json!({"version":1,"command":"review","selection":s,"store":dir.path().join("state"),"operation":retire()});
+    let reply = invoke(&request);
+    assert_eq!(
+        reply["result"]["revision"],
+        plan(&store, &s, retire()).unwrap().revision
+    );
+    request["revision"] = reply["result"]["revision"].clone();
+    fs::write(bin.join("backline-example.txt"), "unmanaged").unwrap();
+    assert_eq!(invoke(&request)["error"], "stale_plan");
+    request["version"] = json!(2);
+    assert_eq!(invoke(&request)["error"], "record_invalid");
+    assert_eq!(
+        fs::read(bin.join("backline-example.txt")).unwrap(),
+        b"unmanaged"
+    );
+}

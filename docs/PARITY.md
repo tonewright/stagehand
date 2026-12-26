@@ -1,20 +1,14 @@
-# Discovery and ownership baseline
+# Game fixtures and ownership
 
-Compared against Overtone 9aa5c0061, Prelude e6a5991 and Backline a89dfbc.
-The reference is the two install tables and the assertions in overtone-launch's game, settings,
-deploy and chain/compiler tests. Stagehand tests exercise the pinned public dependencies directly.
-The legacy executable and its private dependency graph were not built or run here.
+Compared Overtone at checkout 9aa5c0061 (WuWa table 15 and ZZZ table 11), Backline a89dfbc and its Prelude e6a5991. The Windows comparison used a temporary driver linked against existing local Overtone fast build libraries, with synthetic payloads and private scratch folders. Those build artifacts were not independently rebuilt or attested. No legacy code or binaries are required by the Stagehand test suite.
 
-| Fixture | Legacy expectation | Stagehand check |
-| --- | --- | --- |
-| WuWa | Wuthering Waves.exe and Client/Binaries/Win64/Client-Win64-Shipping.exe | Both required. The client directory identifies duplicates. |
-| ZZZ | ZenlessZoneZero.exe in the root | One executable. No dxgi.dll or version.dll in the fixture. |
-| Multiple roots | Recorded valid choice first, then publisher, Epic, Steam and named folders | Keep all sources per directory. Explicit manual choices follow the record. Report a stale record. Never choose. |
-| Parent | Manual picker accepts exactly one child | Prelude rejects ambiguity even for launcher paths where legacy near() could take the first child or search ancestors. |
-| Busy or unreadable | Legacy discovery may retain a held executable | Failed or active process survey stops discovery. A locked record and malformed JSON are problems, distinct from no match. |
-| Legacy WuWa | Compiler, schema, d3d12, dxgi and optional start stub. ReShade moves to dxgi.reshade.dll and returns on removal. OptiScaler can remain at winmm.dll. | Backline inspects the inert post-install layout, flags the chain and owns none. No legacy restoration attempted. |
-| Legacy ZZZ | Compiler, schema and d3d12 runtime. Preserve a replacement game compiler on removal. | Inspect with Backline. Changing compiler bytes stales the review for either layout. |
-| Backline example | No legacy equivalent | Stage demo-1 and demo-2, apply both through Backline, then remove only its text file after the last product reference. |
+## Observations
+
+- Called legacy Install::at, located and listed with one and two sibling installs. A valid recorded root came first, duplicate sources collapsed, a stale parent failed the exact check, a single child resolved and two children required a choice. Stagehand also records every matching source and reports access errors. Legacy automatic near can take the first child or search ancestors. Stagehand deliberately refuses ambiguous parents and does not walk up. It blocks discovery on unknown or running activity instead of assuming a held executable exists.
+- WuWa starts Wuthering Waves.exe and deploys beside Client/Binaries/Win64/Client-Win64-Shipping.exe. Legacy install wrote dxcompiler.dll, overtone.settings.json, d3d12.dll, dxgi.dll and version.dll. ReShade moved to dxgi.reshade.dll and returned to dxgi.dll on removal. OptiScaler moved from d3d12.dll to winmm.dll and stayed there.
+- ZZZ starts ZenlessZoneZero.exe in the root. Legacy install wrote dxcompiler.dll, overtone.settings.json and the runtime as d3d12.dll. No dxgi.dll or version.dll.
+- Both saved the earlier compiler under overtone-chain/kept/game. Replacing the deployed compiler with a simulated game patch before legacy removal left the patch in place and removed the saved older compiler. A synthetic compiler cannot prove restoration against the actual pinned DXC digest.
+- The independent fixtures in tests/parity.rs recreate these occupants. Backline inspection sees the files as unowned, reports the WuWa chain and refuses an exclusively held compiler. Stagehand rechecks the ID, catalog paths, library identity, environment, users, inspection and Backline plan revision. A patch invalidates review. Only Backline's Example target exercises actual Backline staging, stale apply, deployment and removal. No signed game runtime was available. No game installation, activation, real launcher scan or in-game behavior has been tested.
 
 ## Coordination before adoption
 
