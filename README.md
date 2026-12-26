@@ -14,6 +14,8 @@ cargo clippy --workspace --locked --all-targets -- -D warnings
 
 ## Inspect and plan
 
+See the [architecture review and Prelude coordination](docs/ARCHITECTURE.md) for launch identity, external placement, graphics compatibility and the proposed fixture sequence.
+
 The CLI reads one JSON request from stdin (up to 64 KiB), emits one versioned result or error on stdout and exits nonzero on failure. For example, from a scratch folder containing an inert layout, pipe this request to the built helper.
 
 ```json
