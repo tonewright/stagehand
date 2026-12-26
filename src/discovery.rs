@@ -184,7 +184,6 @@ impl Survey {
 
 /// For unregistered candidates. Hold the owner's read lease for registered paths.
 pub fn discover(game: Game, sources: &Sources, processes: &Snapshot) -> backline::Result<Survey> {
-    use Source::*;
     let description = game.description()?;
     match processes.activity(&description) {
         prelude::Activity::Idle => (),
@@ -193,6 +192,103 @@ pub fn discover(game: Game, sources: &Sources, processes: &Snapshot) -> backline
         }
         _ => return Err(backline::Error::Held(backline::Activity::Unknown)),
     }
+    scan(
+        game,
+        sources,
+        &mut Search {
+            description,
+            #[cfg(stagehand_next)]
+            leases: None,
+        },
+    )
+}
+
+struct Search {
+    description: prelude::Game,
+    #[cfg(stagehand_next)]
+    leases: Option<Leases>,
+}
+
+impl Search {
+    fn at(&mut self, root: &Path) -> io::Result<prelude::Install> {
+        #[cfg(stagehand_next)]
+        if let Some(leases) = &mut self.leases {
+            let root = root.canonicalize()?;
+            leases.acquire(&root)?;
+            return self.description.at(root);
+        }
+        self.description.at(root)
+    }
+
+    fn locate(&mut self, path: impl AsRef<Path>) -> io::Result<prelude::Install> {
+        #[cfg(stagehand_next)]
+        if let Some(leases) = &mut self.leases {
+            return self
+                .description
+                .locate_guarded(path, |root| leases.acquire(root));
+        }
+        self.description.locate(path)
+    }
+
+    fn steam(&mut self, steam: prelude::Steam) -> prelude::Survey {
+        #[cfg(stagehand_next)]
+        if let Some(leases) = &mut self.leases {
+            return steam.discover_guarded(&self.description, |root| leases.acquire(root));
+        }
+        steam.discover(&self.description)
+    }
+}
+
+#[cfg(stagehand_next)]
+struct Leases {
+    store: backline::Deployment,
+    pass: backline::DiscoveryGuard,
+    bindings: std::collections::BTreeMap<String, backline::ReadGuard>,
+}
+
+#[cfg(stagehand_next)]
+impl Leases {
+    fn acquire(&mut self, root: &Path) -> io::Result<()> {
+        let lookup = self.pass.lookup(root).map_err(io::Error::other)?;
+        // Keep registered destinations and prefixes leased through grouping.
+        // The pass itself prevents registrations and starts for unbound roots.
+        for id in lookup.bindings() {
+            if !self.bindings.contains_key(id) {
+                let guard = self
+                    .store
+                    .target(id)
+                    .and_then(|i| i.read_guard())
+                    .map_err(io::Error::other)?;
+                self.bindings.insert(id.clone(), guard);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Development Backline only. Hold leases throughout validation and grouping.
+#[cfg(stagehand_next)]
+pub fn discover_guarded(
+    store: &backline::Deployment,
+    game: Game,
+    sources: &Sources,
+) -> backline::Result<Survey> {
+    let leases = Leases {
+        store: store.clone(),
+        pass: store.discovery_guard(game)?,
+        bindings: Default::default(),
+    };
+    let mut search = Search {
+        description: game.description()?,
+        leases: Some(leases),
+    };
+    let survey = scan(game, sources, &mut search)?;
+    search.leases.as_ref().unwrap().pass.check()?;
+    Ok(survey)
+}
+
+fn scan(game: Game, sources: &Sources, description: &mut Search) -> backline::Result<Survey> {
+    use Source::*;
     let mut out = Survey::default();
     if let Some(path) = &sources.recorded {
         out.add(Recorded, path, description.at(path));
@@ -224,7 +320,7 @@ pub fn discover(game: Game, sources: &Sources, processes: &Snapshot) -> backline
         );
     }
     if game == Game::Wuwa {
-        let survey = prelude::Steam::roots(&sources.steam).discover(&description);
+        let survey = description.steam(prelude::Steam::roots(&sources.steam));
         for p in survey.problems() {
             out.problem(Steam, &p.path, &p.error);
         }

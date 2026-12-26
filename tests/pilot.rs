@@ -5,14 +5,18 @@ use stagehand::{
 };
 use std::{fs, path::Path};
 
-fn fixture() -> tempfile::TempDir {
+// A concurrent fork can briefly inherit another test's locks until exec.
+// Keep the launch probe separate from the drop-and-immediately-reopen probes.
+fn fixture() -> (tempfile::TempDir, std::sync::MutexGuard<'static, ()>) {
+    static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let guard = SERIAL.lock().unwrap();
     let d = tempfile::tempdir_in(Path::new(env!("CARGO_MANIFEST_DIR")).join("target")).unwrap();
     let base = d.path();
     fs::create_dir(base.join("game")).unwrap();
     fs::write(base.join("game/Backline-Example.exe"), "client").unwrap();
     fs::create_dir(base.join("library")).unwrap();
     fs::write(base.join("library/archive"), "preserve").unwrap();
-    d
+    (d, guard)
 }
 fn retire() -> Operation {
     Operation::Retire {
@@ -22,7 +26,7 @@ fn retire() -> Operation {
 
 #[test]
 fn authoritative_references_survive_restart_and_invalidate_even_aba_reviews() {
-    let d = fixture();
+    let (d, _serial) = fixture();
     let base = d.path();
     let (mut owner, id) = Pilot::create(base, Environment::Windows, "one").unwrap();
     assert!(matches!(Pilot::open(base), Err(Error::Busy)));
@@ -73,7 +77,7 @@ fn prefix(base: &Path, name: &str) -> Environment {
 #[cfg(target_os = "linux")]
 #[test]
 fn separate_prefixes_share_deployment_and_missing_references_block() {
-    let d = fixture();
+    let (d, _serial) = fixture();
     let base = d.path();
     let (mut owner, id) = Pilot::create(base, prefix(base, "p1"), "one").unwrap();
     let before = fs::read(base.join("state/products.json")).unwrap();
@@ -105,7 +109,7 @@ fn separate_prefixes_share_deployment_and_missing_references_block() {
 #[test]
 fn actual_zzz_catalog_checks_guest_paths_without_adoption() {
     use stagehand::game::{Blocker, Owner, Selection, inspect};
-    let d = fixture();
+    let (d, _serial) = fixture();
     let base = d.path();
     let root = base.join("zzz");
     fs::create_dir(&root).unwrap();
@@ -131,3 +135,7 @@ fn actual_zzz_catalog_checks_guest_paths_without_adoption() {
     choice.target.environment = prefix(base, "p2");
     assert!(matches!(inspect(&store, &choice), Err(Error::Stale)));
 }
+
+#[cfg(target_os = "linux")]
+#[path = "fixtures/proton.rs"]
+mod proton;

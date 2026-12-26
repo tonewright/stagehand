@@ -147,6 +147,17 @@ pub fn plan(store: &Deployment, selection: &Selection, operation: Operation) -> 
     let install = store.target(&selection.id)?;
     let guard = install.read_guard()?;
     let status = install.status(&Snapshot::capture())?;
+    #[cfg(stagehand_next)]
+    {
+        let registered = guard.registration()?;
+        if registered.id != selection.id
+            || registered.target != selection.target
+            || registered.view != status.view
+            || registered.bindings != status.bindings
+        {
+            return Err(Error::Stale);
+        }
+    }
     if status.activity != Activity::Idle {
         return Err(Error::Held(status.activity));
     }

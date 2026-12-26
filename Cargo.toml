@@ -23,6 +23,7 @@ stagehand-index = { path = "crates/index" }
 
 [lints.rust]
 unsafe_code = "forbid"
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(stagehand_next)'] }
 
 [dev-dependencies]
 stagehand-index = { path = "crates/index", features = ["test-support"] }
