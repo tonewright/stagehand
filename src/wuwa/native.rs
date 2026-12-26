@@ -237,6 +237,16 @@ pub fn reconcile(store: &Deployment, current: &Selection, saved: &Checkpoint) ->
     Ok(Outcome::Committed)
 }
 
+impl Checkpoint {
+    pub(super) fn recheck(&self, store: &Deployment, current: &Selection) -> Result<()> {
+        let review = game::recheck(store, current, self.operation.clone(), &self.review)?;
+        if revision(&checkpoint(&review)?)? != revision(self)? {
+            return Err(Error::Stale);
+        }
+        Ok(())
+    }
+}
+
 /// Invoke the sole writer once. On any ambiguous failure retain the checkpoint
 /// and call reconcile, including when a process exits without receiving a reply.
 pub fn apply(
@@ -245,11 +255,8 @@ pub fn apply(
     saved: &Checkpoint,
     proceed: impl FnMut(Progress<'_>) -> bool,
 ) -> Result<Outcome> {
-    let review = game::recheck(store, current, saved.operation.clone(), &saved.review)?;
-    if revision(&checkpoint(&review)?)? != revision(saved)? {
-        return Err(Error::Stale);
-    }
-    let intent = review.operation.intent().ok_or(Error::Blocked)?;
+    saved.recheck(store, current)?;
+    let intent = saved.operation.intent().ok_or(Error::Blocked)?;
     store
         .target(&current.id)?
         .apply_with_progress(intent, &saved.deployment, proceed)?;

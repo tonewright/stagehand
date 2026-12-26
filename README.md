@@ -20,7 +20,7 @@ The [WuWa and Kuro investigation](docs/KURO.md) checks whether the existing star
 
 The [ONE-WAY-IN integration](docs/ONE-WAY-IN.md) uses Backline for signed WuWa Proxy and Standalone deployments, migration, rollback, repair, recovery and removal. The separate delegated pilot exercises an external owner. Both use disposable fixtures. The CLI has no game writer.
 
-The [Windows ownership transfer](docs/HANDOFF.md) connects Overtone's v1 handoff program to Backline on disposable WuWa folders. It checks the existing owner, reviews each change separately, matches the pending deployment before recovery and tests returning the saved build. Only the test adapter runs the helper. Live transfer remains disabled.
+The [Windows execution adapter](docs/HANDOFF.md#execution-and-persistent-approvals) connects Overtone's v1 handoff program to Backline. It pins the supplied executable builds, persists a separate approval for each WuWa change and reconciles interrupted operations. Use it through the library with a trusted product inventory on disposable folders. The CLI remains read-only. No installed writer has been qualified for live transfer here.
 
 The [deployment lifecycle suite](docs/LIFECYCLE.md) checks install, upgrade, rollback, repair, recovery and retirement with disposable Backline Example releases.
 

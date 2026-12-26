@@ -1,4 +1,4 @@
-//! Windows owner transfer. Only the disposable fixture supplies a Helper.
+//! Windows owner transfer. See the execution module for the product adapter.
 //! The caller must exclude other writers, hold the product inventory lock
 //! and reopen the same Backline store and binding throughout a transfer.
 //! Keep reviews and their approvals in trusted storage across restarts.
@@ -112,7 +112,7 @@ impl Proxy {
     }
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct Review {
     pub inspection: Inspection,
     pub plan: Plan,
@@ -396,17 +396,38 @@ impl Transfer<'_> {
             json!({"op":"apply","request":plan.request,"revision":plan.revision})
         };
         let report: Report = self.call(op)?;
+        self.confirm(review, &report.status)?;
+        Ok(report)
+    }
+
+    pub(super) fn confirm(&self, review: &Review, status: &Status) -> Result<()> {
+        let plan = &review.plan;
+        let done = match plan.request {
+            Request::TakeBack { .. } => Phase::Returned,
+            _ => Phase::Released,
+        };
         let after = self.binding()?;
         if self.context(&after)? != review.context
             || after.status.generation != review.generation
-            || self.status(&after)? != report.status
-            || report.status.phase != done
-            || report.status.revision.as_ref() != Some(&plan.revision)
-            || report.status.writable != (done == Phase::Returned)
+            || self.status(&after)? != *status
+            || status.phase != done
+            || status.revision.as_ref() != Some(&plan.revision)
+            || status.writable != (done == Phase::Returned)
         {
             return Err(Error::Stale);
         }
-        Ok(report)
+        Ok(())
+    }
+
+    pub(super) fn unchanged(&self, claim: &Claim) -> Result<bool> {
+        let r = self.binding()?;
+        let owner = self.status(&r)?;
+        Ok(self.context(&r)? == claim.context
+            && revision(&r.status)? == claim.prior_status
+            && revision(&r.inspection)? == claim.prior_files
+            && owner.phase == Phase::Released
+            && owner.revision.as_ref() == Some(&claim.owner_revision)
+            && !owner.writable)
     }
 }
 impl Transfer<'_> {

@@ -1,10 +1,10 @@
 # WuWa ownership transfer on Windows
 
 The [Stagehand library](../src/wuwa/handoff.rs) uses Overtone's
-`overtone-handoff` v1 program and Backline's Rust API. The only program
-adapter is a [disposable fixture](../tests/fixtures/transfer.rs). This
-exercise never opens an installed product, launches a game, edits another
-project or switches the default layout. Keep live transfers disabled.
+`overtone-handoff` v1 program and Backline's Rust API. The
+[execution adapter](../src/wuwa/execution.rs) is a Windows library
+interface. The JSON CLI cannot issue an approval, run a helper or
+write a deployment. Exercise changes only on disposable folders.
 
 The reference contract is Overtone's `docs/HANDED-OVER.md` at
 `22a3abe75`, including writer changes from `7729a00fc`. Backline
@@ -36,10 +36,53 @@ must be available to Cargo before building offline.
   product. Legacy, unknown, malformed or mismatched builds stop before
   contacting the helper. The fixture models this inventory. Real product
   discovery and signed writer qualifications are still outstanding.
-- Keep each serialized review and its separately approved revision in
-  durable, trusted product storage. Reopen the same binding on restart.
-  The fixture exercises serialization and process restarts. It does not
-  implement a production approval database.
+- Use trusted per-user storage with a stable local application data
+  directory outside the game and library. Keep the executable directories
+  protected against replacement. Reopen the same binding on restart.
+
+## Execution and persistent approvals
+
+1. While holding the product inventory lock, build an `execution::Inventory`
+   with the helper and all installed writers. Supply absolute paths and
+   independently trusted lower-case SHA-256 pins. An empty list means the
+   product is known to be absent. Stop on unknowns. Never copy observed
+   digests into the trust list. Do not accept these inputs from a web view.
+   `Inventory::verify` checks the supplied builds without launching a
+   helper, opening a game or creating an approval store.
+2. Call `Executor::open` with that inventory and a fresh selection.
+   The adapter checks process names before accessing the target, hashes
+   binaries while denying replacement and holds a Stagehand session lock.
+   It opens the shared Backline user store. This step creates state and
+   **must never be used for a read-only preflight**.
+3. Use a pending transfer selection for `release`, `claim` and
+   `return_saved`. Stage a verified Proxy before release. The adapter
+   preserves an unproven compiler on restoration. A successful release
+   stays in the ledger through any separately approved reclaim. For
+   `native` supply a fresh Backline selection after custody is taken.
+   Stage required signed payloads before requesting layout changes.
+4. Present the full serialized `Proposal` and its revision. On explicit
+   consent call `approve(proposal, approved_revision)`. The approval
+   includes a fresh nonce, selection, inventory digest and complete review.
+   A new proposal needs fresh consent even when its steps match. Use
+   `latest()` after restart. Only an unstarted approval can be cancelled.
+5. Call `apply` once with that exact revision. Pass the staged Proxy for
+   release and claim only. Stagehand rechecks the plan before persisting
+   `started`, then asks the owner to revalidate and execute. A failed
+   call can leave either an approved or a started record. Inspect it.
+6. For a started record, `resolve(id, false)` checks the result without
+   replay. Only `resolve(id, true)` may complete an interrupted Overtone
+   operation or undo a matching pending Backline change. Review the
+   recovery first. A mismatch or unreadable record stops the workflow.
+   Never discard it to force another attempt.
+
+The [ledger](../src/wuwa/execution/storage.rs) keeps the latest approval
+per binding and the confirmed release under
+`%LOCALAPPDATA%\Stagehand\wuwa`. It syncs a temporary file, replaces the
+record in the same directory and verifies readback. The checksum binds
+the record to its path and detects corruption. The caller must protect
+the directory against malicious edits or replay of an old copy. The
+ledger is neither a complete audit history nor a backup of game files.
+Overtone owns its saved files and Backline owns its rollback data.
 
 ## Order of operations
 
@@ -167,13 +210,25 @@ migration. The claim test also proves that an outer Stagehand revision
 cannot substitute for the inner deployment revision. Both tests verify
 that a refused recovery leaves the transaction for the correct owner.
 
+The [execution fixture](../tests/fixtures/adapter.rs) adds a private
+build and a detached copy to the two opt-in commands above. It pins the
+specific local test helper identified here. A different helper needs
+independent review before changing the fixture pin. It exercises restart,
+cancel, stale inventory, corrupt state, interrupted release, forced exit
+during claim, ownership return and separate approvals for layout changes.
+The storage and build qualification tests passed independently. The first
+Windows run of the extended round trips stopped at the activity guard
+before fixture registration. The earlier lifecycle evidence covers the
+underlying owners. Confirm the extended cases with both WuWa images
+closed before using the adapter for any pilot.
+
 ## Before the manual Kuro test
 
 1. Qualify the helper build and every installed Overtone or Timbre writer
    against trusted custody-compatible build digests. The fixture writer
    inventory is simulated.
-2. Provide a trusted product adapter and durable approval storage. The
-   Stagehand CLI has no live writer. Confirm the selected Kuro folder,
+2. Connect the execution adapter to a trusted product inventory and
+   user approval surface. Confirm the selected Kuro folder,
    shared stores, ownership, idle state, backup availability, graphics
    tools and eligibility of the signed package. Keep administrator-only
    folders and shared bindings out of this pilot.

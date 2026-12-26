@@ -23,7 +23,7 @@ pub enum Phase {
     Replaced,
 }
 
-#[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, Eq, Clone)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum Registration {
     Selected,
@@ -37,7 +37,7 @@ pub enum Registration {
     Unfinished,
 }
 
-#[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, Eq, Clone)]
 pub struct Status {
     pub identity: [u64; 2],
     pub key: String,
@@ -48,7 +48,7 @@ pub struct Status {
     pub refused: Option<String>,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Deserialize, Serialize, Clone)]
 pub struct File {
     pub name: String,
     pub sha256: String,
@@ -56,7 +56,7 @@ pub struct File {
     pub what: String,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Deserialize, Serialize, Clone)]
 pub struct Inspection {
     pub status: Status,
     pub files: Vec<File>,
@@ -74,7 +74,7 @@ pub enum Back {
     AsItIs,
 }
 
-#[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, Eq, Clone)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Request {
     Restore { leave: Vec<String> },
@@ -82,14 +82,14 @@ pub enum Request {
     TakeBack { back: Back },
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Deserialize, Serialize, Clone)]
 pub struct Reason {
     pub code: String,
     pub file: Option<String>,
     pub said: String,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Deserialize, Serialize, Clone)]
 pub struct Step {
     pub name: String,
     pub action: String,
@@ -97,7 +97,7 @@ pub struct Step {
     pub after: Option<String>,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Deserialize, Serialize, Clone)]
 pub struct Plan {
     pub request: Request,
     pub identity: [u64; 2],

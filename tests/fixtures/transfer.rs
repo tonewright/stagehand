@@ -1,5 +1,7 @@
 //! Windows v1 program adapter confined to the synthetic lab's user folders.
 use super::*;
+#[path = "adapter.rs"]
+mod adapter;
 use serde_json::Value;
 use stagehand::wuwa::handoff::{
     self, Back, Helper, Phase, Proxy as Package, Request, Transfer, Writer, Writers,
@@ -211,19 +213,23 @@ fn run_case(case: &str) {
 #[ignore = "also requires the detached five-file WuWa snapshot"]
 fn detached_copy() {
     run_case("detached");
+    run_case("adapter_copy");
 }
 
 #[test]
 #[ignore = "requires local overtone-handoff.exe and detached signed import"]
 fn ownership_roundtrip() {
     let Ok(case) = std::env::var(CHILD) else {
-        for case in ["private", "signed", "delegated"] {
+        for case in ["private", "signed", "delegated", "adapter"] {
             run_case(case);
         }
         return;
     };
     let home = std::env::current_dir().unwrap().canonicalize().unwrap();
     assert_eq!(home.parent().unwrap(), scratch().canonicalize().unwrap());
+    if case == "adapter_interrupt" {
+        adapter::interrupt(&home);
+    }
     if case == "interrupt" {
         assert!(
             home.file_name()
@@ -269,8 +275,8 @@ fn ownership_roundtrip() {
     fs::write(&profile, "[Game.wuwa]\r\nKeep=fixture\r\n").unwrap();
     let lab = Lab::new();
     let target = lab.store.target(&lab.current.id).unwrap();
-    let private = case == "private";
-    let detached = case == "detached";
+    let private = matches!(case.as_str(), "private" | "adapter");
+    let detached = matches!(case.as_str(), "detached" | "adapter_copy");
     let delegated = case == "delegated";
     let origin = lab.bin.join("overtone-chain/kept/game/dxcompiler.dll");
     fs::create_dir_all(origin.parent().unwrap()).unwrap();
@@ -328,6 +334,16 @@ fn ownership_roundtrip() {
     let before = tx.inspect().unwrap();
     assert_eq!(before.status.phase, Phase::Untouched);
     let original = serde_json::to_value(&before.files).unwrap();
+    if case.starts_with("adapter") {
+        adapter::cycle(&lab, &package, detached);
+        assert_eq!(
+            serde_json::to_value(tx.inspect().unwrap().files).unwrap(),
+            original
+        );
+        assert_eq!(fs::read(&profile).unwrap(), preferences);
+        lab.preserved();
+        return;
+    }
     let mut review = tx.release(&package, vec![]).unwrap();
     if detached {
         assert!(
