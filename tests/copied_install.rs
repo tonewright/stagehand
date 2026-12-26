@@ -2,6 +2,8 @@
 //! No path from a game profile, system discovery or settings is accepted here.
 #![cfg(windows)]
 
+#[path = "fixtures/home.rs"]
+mod home;
 use stagehand::{
     backline::*,
     game::{self, Blocker, Operation, Owner, Selection},
@@ -39,7 +41,7 @@ fn migration(release: &str) -> Intent {
 }
 
 struct Case {
-    root: tempfile::TempDir,
+    _root: tempfile::TempDir,
     bin: PathBuf,
     selection: Selection,
     install: Installation,
@@ -75,7 +77,7 @@ impl Case {
             ));
             fs::copy(source.join(name), bin.join(name)).unwrap();
         }
-        let store = Deployment::open(root.path().join("state")).unwrap();
+        let store = home::store();
         let signed = lab.join("signed");
         let resolved = store.resolve(game, version, &signed).unwrap();
         assert_eq!(store.stage(game, version, &signed).unwrap(), resolved);
@@ -88,7 +90,7 @@ impl Case {
             owner: Owner::PendingTransfer,
         };
         Self {
-            root,
+            _root: root,
             bin,
             selection,
             install,
@@ -148,9 +150,9 @@ impl Case {
                 .apply_with_progress(Intent::Remove, &revision, |p| p.completed + 1 < p.total),
             Err(Error::Cancelled)
         ));
-        let reopened = Deployment::open(self.root.path().join("state")).unwrap();
+        let reopened = home::store();
         let install = reopened.target(&self.selection.id).unwrap();
-        install.recover().unwrap();
+        assert!(install.pending_deployment().unwrap().is_none());
         assert_eq!(hashes(&self.bin), before);
         game::recheck(&reopened, &self.selection, operation, &review.revision).unwrap();
         let report = install.apply(Intent::Remove, &revision).unwrap();
@@ -185,6 +187,9 @@ impl Case {
 #[test]
 #[ignore = "requires private detached snapshots and verified release artifacts under target/copy-review"]
 fn copied_slots_transfer_and_restore() {
+    if home::spawned() {
+        return;
+    }
     let lab = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/copy-review");
     assert_eq!(
         lab.canonicalize().unwrap(),
@@ -219,61 +224,70 @@ fn copied_slots_transfer_and_restore() {
     for (game, key) in [(Game::Wuwa, "wuwa"), (Game::Zzz, "zzz")] {
         let baseline = lab.join("baseline").join(key);
         let captured = hashes(&baseline);
-        Case::new(game, &lab, &baseline, version).refuse(version, "foreign_occupant");
-        if game == Game::Zzz {
+        let clean = lab.join("clean").join(key);
+        if game == Game::Wuwa {
+            // Even five exact signed files require the owner's durable release.
+            // transfer::ownership_roundtrip and detached_copy cover real v1 releases.
+            for source in [&baseline, &clean] {
+                let case = Case::new(game, &lab, source, version);
+                let before = hashes(&case.bin);
+                assert!(matches!(
+                    case.install.plan(migration(version)),
+                    Err(Error::HandoffRequired)
+                ));
+                assert_eq!(hashes(&case.bin), before);
+                case.install.unregister().unwrap();
+            }
+        } else {
+            Case::new(game, &lab, &baseline, version).refuse(version, "foreign_occupant");
             Case::new(game, &lab, &lab.join("mixed/zzz"), version)
                 .refuse(version, "incompatible_dxgi");
-        }
-        let clean = lab.join("clean").join(key);
-        let expected = hashes(&clean);
-        // The legacy owner has already removed its private build and placed
-        // the signed runtime in this separate input. Only this fixture owns it.
-        let case = Case::new(game, &lab, &clean, version);
-        let plan = case.preview(version);
-        assert!(plan.ready());
-        let modules = if game == Game::Wuwa {
-            vec!["d3d12.dll", "dxgi.dll", "version.dll"]
-        } else {
-            vec!["d3d12.dll"]
-        };
-        for name in &modules {
-            assert!(
-                plan.steps
-                    .iter()
-                    .any(|s| s.name == *name && s.action == Action::Adopt)
+            let expected = hashes(&clean);
+            // The legacy owner has already removed its private build and placed
+            // the signed runtime in this separate input. Only this fixture owns it.
+            let case = Case::new(game, &lab, &clean, version);
+            let plan = case.preview(version);
+            assert!(plan.ready());
+            let modules = ["d3d12.dll"];
+            for name in &modules {
+                assert!(
+                    plan.steps
+                        .iter()
+                        .any(|s| s.name == *name && s.action == Action::Adopt)
+                );
+            }
+            for name in [COMPILER, SCHEMA] {
+                assert!(
+                    plan.steps
+                        .iter()
+                        .any(|s| s.name == name && s.action == Action::Borrow)
+                );
+            }
+            assert_eq!(plan.steps.len(), modules.len() + 2);
+            let before = hashes(&case.bin);
+            assert!(plan.apply(&case.install).unwrap().changed.is_empty());
+            assert_eq!(hashes(&case.bin), before);
+            assert!(matches!(plan.apply(&case.install), Err(Error::Stale)));
+            let earlier = index
+                .releases()
+                .filter(|r| r.product == Product::Runtime && r.version != *version)
+                .max_by_key(|r| &r.published)
+                .unwrap();
+            let refused = case.install.plan(Intent::Ensure {
+                release: earlier.version.clone(),
+            });
+            assert!(matches!(refused, Err(Error::Release(_))));
+            eprintln!("refused incompatible {}", earlier.version);
+            assert_eq!(hashes(&case.bin), before);
+            let borrowed = case.remove(Some(&handback.path().join(key)));
+            assert_eq!(
+                borrowed,
+                expected
+                    .into_iter()
+                    .filter(|(k, _)| [COMPILER, SCHEMA].contains(&k.as_str()))
+                    .collect()
             );
         }
-        for name in [COMPILER, SCHEMA] {
-            assert!(
-                plan.steps
-                    .iter()
-                    .any(|s| s.name == name && s.action == Action::Borrow)
-            );
-        }
-        assert_eq!(plan.steps.len(), modules.len() + 2);
-        let before = hashes(&case.bin);
-        assert!(plan.apply(&case.install).unwrap().changed.is_empty());
-        assert_eq!(hashes(&case.bin), before);
-        assert!(matches!(plan.apply(&case.install), Err(Error::Stale)));
-        let earlier = index
-            .releases()
-            .filter(|r| r.product == Product::Runtime && r.version != *version)
-            .max_by_key(|r| &r.published)
-            .unwrap();
-        let refused = case.install.plan(Intent::Ensure {
-            release: earlier.version.clone(),
-        });
-        assert!(matches!(refused, Err(Error::Release(_))));
-        eprintln!("refused incompatible {}", earlier.version);
-        assert_eq!(hashes(&case.bin), before);
-        let borrowed = case.remove(Some(&handback.path().join(key)));
-        assert_eq!(
-            borrowed,
-            expected
-                .into_iter()
-                .filter(|(k, _)| [COMPILER, SCHEMA].contains(&k.as_str()))
-                .collect()
-        );
         // A fresh install after legacy removal owns all the files it creates.
         let removed = lab.join("removed").join(key);
         assert!(hashes(&removed).is_empty());

@@ -36,6 +36,11 @@ enum Request {
         operation: Operation,
         revision: Option<String>,
     },
+    Retirement {
+        version: u32,
+        store: PathBuf,
+        id: String,
+    },
 }
 
 fn bounded(path: PathBuf, limit: u64) -> backline::Result<Vec<u8>> {
@@ -130,6 +135,11 @@ fn run() -> backline::Result<Value> {
             };
             Ok(json!(review))
         }
+        Request::Retirement {
+            version: 1,
+            store,
+            id,
+        } => Ok(json!(game::retirement(&existing_store(store)?, &id)?)),
         _ => Err(Error::Record),
     }
 }
@@ -141,10 +151,11 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(error) => {
-            println!(
-                "{}",
-                json!({"version":1,"error":error.code(),"message":error.to_string()})
-            );
+            let mut reply = json!({"version":1,"error":error.code(),"message":error.to_string()});
+            if let Some(step) = game::next_step(&error) {
+                reply["next_step"] = json!(step);
+            }
+            println!("{reply}");
             ExitCode::FAILURE
         }
     }

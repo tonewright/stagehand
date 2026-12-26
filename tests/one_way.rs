@@ -5,10 +5,11 @@ use ring::{
     digest,
     signature::{Ed25519KeyPair, KeyPair},
 };
+#[path = "fixtures/home.rs"]
+mod home;
 use stagehand::{
     backline::{
-        Deployment, Environment, Error, Game, Installation, Intent, Placement, Result, Target,
-        prelude,
+        Environment, Error, Game, Installation, Intent, Placement, Result, Target, prelude,
     },
     discovery::{Sources, discover_guarded},
     release::{self, Catalog},
@@ -151,7 +152,7 @@ impl Fixture {
             serde_json::json!({"path":root.parent()}).to_string(),
         )
         .unwrap();
-        let store = Deployment::open(base.join("state")).unwrap();
+        let store = home::store();
         let sources = Sources {
             kuro: vec![record],
             ..Default::default()
@@ -350,29 +351,38 @@ fn lifecycle(oracle: bool) {
     run(&mut f, &i, Action::Migrate, Some(&pkg));
     run(&mut f, &i, Action::Remove, None);
     assert_eq!(f.image(), original);
-    i.plan(Intent::Reclaim {
-        owner: wuwa::PROVIDER.into(),
-    })
-    .unwrap()
-    .apply(&i)
-    .unwrap();
-    i.unregister().unwrap();
+    // The in-memory owner cannot issue Overtone's durable v1 release.
+    assert!(matches!(
+        i.plan(Intent::Reclaim {
+            owner: wuwa::PROVIDER.into()
+        }),
+        Err(Error::HandoffRequired)
+    ));
     f.verify_preserved();
 }
 
 #[test]
-fn signed_migration_rollback_removal_and_backline_handback() {
+fn signed_migration_rollback_removal_requires_owner_release() {
+    if home::spawned() {
+        return;
+    }
     lifecycle(false)
 }
 
 #[test]
 #[ignore = "compile the detached Overtone in-memory adapter first, see docs/ONE-WAY-IN.md"]
 fn overtone_owner_parity() {
+    if home::spawned() {
+        return;
+    }
     lifecycle(true)
 }
 
 #[test]
 fn refusal_before_writes_for_bad_release_or_missing_rollback_assets() {
+    if home::spawned() {
+        return;
+    }
     let idx = catalog(false, "windows-x86_64");
     let (mut f, i) = Fixture::new(&idx, Image::new());
     let before = f.image();
@@ -428,6 +438,9 @@ fn refusal_before_writes_for_bad_release_or_missing_rollback_assets() {
 
 #[test]
 fn rechecks_owner_references_directory_revision_and_occupants() {
+    if home::spawned() {
+        return;
+    }
     let idx = catalog(false, "windows-x86_64");
     let (mut f, i) = Fixture::new(&idx, Image::new());
     let pkg = package(&idx);
@@ -473,6 +486,9 @@ fn rechecks_owner_references_directory_revision_and_occupants() {
 
 #[test]
 fn interrupted_owner_blocks_reuse_and_lost_reply_is_not_replayed() {
+    if home::spawned() {
+        return;
+    }
     let idx = catalog(false, "windows-x86_64");
     let pkg = package(&idx);
     let (mut f, i) = Fixture::new(&idx, Image::new());
@@ -508,31 +524,27 @@ fn interrupted_owner_blocks_reuse_and_lost_reply_is_not_replayed() {
 }
 
 #[test]
-fn redelegation_invalidates_even_a_byte_identical_review() {
+fn restored_files_alone_do_not_allow_reclamation_or_redelegation() {
+    if home::spawned() {
+        return;
+    }
     let idx = catalog(false, "windows-x86_64");
     let pkg = package(&idx);
     let (mut f, i) = Fixture::new(&idx, Image::new());
     let approval = wuwa::plan(&i, &f, Action::Migrate, Some(&pkg)).unwrap();
     f.replace(&Image::new());
-    i.plan(Intent::Reclaim {
-        owner: wuwa::PROVIDER.into(),
-    })
-    .unwrap()
-    .apply(&i)
-    .unwrap();
-    f.replace(&proxy());
     assert!(matches!(
-        wuwa::plan(&i, &f, Action::Migrate, Some(&pkg)),
-        Err(Error::Blocked)
+        i.plan(Intent::Reclaim {
+            owner: wuwa::PROVIDER.into()
+        }),
+        Err(Error::HandoffRequired)
     ));
-    f.replace(&Image::new());
-    i.plan(Intent::Delegate {
-        owner: wuwa::PROVIDER.into(),
-    })
-    .unwrap()
-    .apply(&i)
-    .unwrap();
-    f.replace(&proxy());
+    assert!(
+        i.plan(Intent::Delegate {
+            owner: wuwa::PROVIDER.into()
+        })
+        .is_err()
+    );
     assert!(matches!(
         wuwa::apply(&i, &mut f, &approval, Some(&pkg)),
         Err(Error::Stale)
@@ -542,6 +554,9 @@ fn redelegation_invalidates_even_a_byte_identical_review() {
 
 #[test]
 fn a_receipt_without_the_corresponding_files_requires_recovery() {
+    if home::spawned() {
+        return;
+    }
     struct Incomplete(Inventory);
     impl Transaction for Incomplete {
         fn inventory(&self) -> Result<Inventory> {
@@ -565,6 +580,9 @@ fn a_receipt_without_the_corresponding_files_requires_recovery() {
 
 #[test]
 fn removal_preserves_originals_and_refuses_damage_or_shared_consumers() {
+    if home::spawned() {
+        return;
+    }
     let idx = catalog(false, "windows-x86_64");
     let pkg = package(&idx);
     for migrate in [false, true] {
@@ -598,18 +616,20 @@ fn removal_preserves_originals_and_refuses_damage_or_shared_consumers() {
         fs::write(f.bin.join(COMPILER), b"inert compiler").unwrap();
         run(&mut f, &i, Action::Remove, None);
         assert_eq!(f.image(), original);
-        i.plan(Intent::Reclaim {
-            owner: wuwa::PROVIDER.into(),
-        })
-        .unwrap()
-        .apply(&i)
-        .unwrap();
-        i.unregister().unwrap();
+        assert!(matches!(
+            i.plan(Intent::Reclaim {
+                owner: wuwa::PROVIDER.into()
+            }),
+            Err(Error::HandoffRequired)
+        ));
     }
 }
 
 #[test]
 fn cannot_reconstruct_lost_rollback_authority_from_filenames() {
+    if home::spawned() {
+        return;
+    }
     let idx = catalog(false, "windows-x86_64");
     let (mut f, i) = Fixture::new(&idx, Image::new());
     let pkg = package(&idx);

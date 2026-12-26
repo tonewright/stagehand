@@ -1,3 +1,6 @@
+#[cfg(windows)]
+#[path = "fixtures/home.rs"]
+mod home;
 use stagehand::{
     backline::{prelude::Entry, *},
     discovery::{Source::*, Sources, discover},
@@ -284,7 +287,14 @@ fn registered(dir: &Path, game: Game) -> (Deployment, Selection, PathBuf) {
     let bin = layout(game, &target.root);
     fs::create_dir(&target.library).unwrap();
     fs::write(target.library.join("profile"), "save").unwrap();
-    let store = Deployment::open(dir.join("state")).unwrap();
+    #[cfg(windows)]
+    if game == Game::Wuwa {
+        return bind(home::store(), target, bin);
+    }
+    bind(Deployment::open(dir.join("state")).unwrap(), target, bin)
+}
+
+fn bind(store: Deployment, target: Target, bin: PathBuf) -> (Deployment, Selection, PathBuf) {
     let id = store.register(target.clone()).unwrap().id().to_owned();
     let users = [(id.clone(), ["timbre".into()].into())].into();
     (
@@ -308,6 +318,9 @@ fn retire() -> Operation {
 #[cfg(windows)]
 #[test]
 fn legacy_occupants_are_not_adopted_and_patches_invalidate_review() {
+    if home::spawned() {
+        return;
+    }
     use std::os::windows::fs::OpenOptionsExt;
     for game in [Game::Wuwa, Game::Zzz] {
         let d = scratch();

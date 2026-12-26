@@ -22,7 +22,8 @@ the Kuro comparison, HDR10 risk and graphics-tool limitations.
 
 ## Native Backline deployment
 
-Backline `127bb34` includes the native changes from `1a88cee`. Prelude
+Backline `a60c13b` includes the native changes from `1a88cee` and custody
+checks from `bb902ad`. Prelude
 remains at `40008b6`. Both Git pins can be populated locally before an
 offline build. Upgrade every writer before creating a format 2 receipt.
 Proxy remains the default. Standalone requires an explicit selection.
@@ -59,8 +60,8 @@ Proxy remains the default. Standalone requires an explicit selection.
    `Unchanged` means the prior receipt and inspection still match, including
    after cancellation or a no-op. For `RecoveryRequired`, use
    `native::recover` while idle to undo and verify the prior state.
-   Backline does not expose a pending deployment revision. Keep other
-   writers excluded through recovery. Stop on uncertainty or drift.
+   The pending binding, directory identity and deployment revision must
+   all match. Keep other writers excluded through recovery. Stop on uncertainty or drift.
    Never retry automatically, delete a journal or manufacture a receipt.
 
 ### Reproduction
@@ -70,7 +71,9 @@ catalog checks. For the [signed tests](../tests/native_wuwa.rs) place
 the detached signed `index.toml`, `index.toml.sig`, compiler, schema,
 `overtone-d3d12.dll`, `overtone-d3d12-runtime.dll`, `overtone-dxgi.dll`
 and `overtone-start.dll` in the ignored `target/copy-review/signed` import.
-Run `cargo test --locked --test native_wuwa -- --include-ignored`.
+Run `cargo test --locked --test native_wuwa signed_ -- --ignored` for the
+native cases. The Windows transfer cases also need the helper and snapshot
+described in [HANDOFF.md](HANDOFF.md#fixture-evidence).
 Use an eligible catalog for the fixture version. Never bypass expiry or
 signature checks. These tests never load the modules or launch a game.
 
@@ -114,15 +117,17 @@ signer tests. Stagehand's detached input has only one compatible version.
    and identity at mutation time. An ambiguous result requires reconciliation
    against the saved generation and digests before a fresh review. Never
    retry with a second writer.
-6. Removal leaves the registration delegated. A separate owner handback
-   requires Backline to verify its original baseline before reclamation.
+6. Removal leaves the registration delegated. Backline refuses reclamation
+   without Overtone's durable v1 release, even at the exact original
+   baseline. The in-memory pilot tests that refusal. The Windows handoff
+   tests exercise successful reclamation.
    Never unregister a shared or unrestored destination.
 
 ### Windows reproduction
 
 Run `cargo test --locked --test one_way` for the standalone Stagehand suite.
-The tests use inert text, a test-only signed catalog, private Backline
-stores and synthetic launcher records. Backline's normal activity guard
+The tests use inert text, a test-only signed catalog, isolated user
+homes and synthetic launcher records. Backline's normal activity guard
 applies even to inert games sharing WuWa's image names.
 
 For the optional Overtone comparison, prepare the matching dependency
@@ -141,7 +146,7 @@ install and removal in memory. The test compares its resulting bytes with
 Stagehand's planned digests and mirrors them in the temporary layout for
 Backline inspection. It includes a borrowed inert compiler. Separate tests
 model restoration of a displaced original, a borrowed schema, changed files,
-absent rollback data, shared consumers, a changed delegation, interrupted
+absent rollback data, shared consumers, refused reclamation, interrupted
 publication, a lost reply and disagreement between receipt and disk.
 The interruption test models a provider journal in memory. It does not
 establish power-loss durability or actual DXC restoration by Overtone.
@@ -153,7 +158,7 @@ The [Windows transfer tests](HANDOFF.md) cover the following interfaces.
 | Owner | Interface exercised | Remaining work |
 | --- | --- | --- |
 | Overtone `22a3abe75` | Reviewed v1 release, recovery, status and return. The older delegated pilot still runs separately. | Package the helper and identify qualified writer builds. |
-| Backline `127bb34` | Native signed layouts and restoration, guarded registration and separate delegation. | Enforce the custody record, serialize registration with Overtone and support safe retirement of a replaced folder's record. |
+| Backline `a60c13b` | Native signed layouts, shared custody locks, reviewed replacement registration and revision-bound recovery. | Qualify the physical binding and shared user store before live deployment. |
 | Prelude `40008b6` | Kuro parent discovery, directory identity and activity through Backline. | Keep an independently started Kuro session observable. No change to dispatch is needed for this comparison. Process visibility cannot confirm runtime initialization. |
 
 For a future launcher-owned start, keep WuWa preflight and use Backline's

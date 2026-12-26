@@ -9,6 +9,8 @@ mod prefix;
 mod transfer;
 #[cfg(windows)]
 use stagehand::backline::Environment;
+#[path = "fixtures/home.rs"]
+mod home;
 use stagehand::{
     backline::{
         Deployment, Error, Game, Intent, Placement,
@@ -100,7 +102,7 @@ impl Lab {
             manual: vec![root.clone()],
             ..Default::default()
         };
-        let store = Deployment::open(base.join("backline")).unwrap();
+        let store = home::store();
         let survey = discover_guarded(&store, Game::Wuwa, &sources).unwrap();
         assert_eq!(survey.candidates.len(), 1);
         assert_eq!(survey.candidates[0].root, root.canonicalize().unwrap());
@@ -191,7 +193,138 @@ impl Lab {
 }
 
 #[test]
+fn replaced_directory_requires_separate_retirement_and_registration_reviews() {
+    use serde_json::{Value, json};
+    use stagehand::backline::DirectoryState;
+    use std::{io::Write, process::Stdio};
+    if home::spawned() {
+        return;
+    }
+    let lab = Lab::new();
+    let current = &lab.current;
+    let install = lab.store.target(&current.id).unwrap();
+    let original = game::inspect(&lab.store, current)
+        .unwrap()
+        .directory_identity;
+    let api = |mut request: Value| {
+        request["version"] = json!(1);
+        request["store"] = json!(home::root().join("backline"));
+        let mut child = Command::new(env!("CARGO_BIN_EXE_stagehand"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(request.to_string().as_bytes())
+            .unwrap();
+        let output = child.wait_with_output().unwrap();
+        let response: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(output.status.success(), response.get("result").is_some());
+        response
+    };
+    let old = lab.bin.with_file_name("original");
+    fs::rename(&lab.bin, &old).unwrap();
+    let missing = game::retirement(&lab.store, &current.id).unwrap();
+    assert_eq!(missing.state, DirectoryState::Missing);
+    assert!(!missing.ready);
+    fs::create_dir(&lab.bin).unwrap();
+    fs::write(lab.bin.join("Client-Win64-Shipping.exe"), b"replacement").unwrap();
+    fs::write(lab.bin.join(COMPILER), b"other compiler").unwrap();
+    let refused =
+        api(json!({"command":"review","selection":current,"operation":Operation::Inspect}));
+    assert_eq!(refused["error"], "replacement_review_required");
+    assert_eq!(refused["next_step"], "review_retirement");
+    let review = api(json!({"command":"retirement","id":current.id}));
+    let review = &review["result"];
+    assert_eq!(review["state"], "replaced");
+    assert_eq!(review["directory_identity"], json!(original));
+    assert_eq!(review["ready"], true);
+    assert!(matches!(
+        lab.store.register(current.target.clone()),
+        Err(Error::Replacement)
+    ));
+    assert!(matches!(
+        install.retire(&missing.revision),
+        Err(Error::Stale)
+    ));
+    let approved = review["revision"].as_str().unwrap();
+    install.retire(approved).unwrap();
+    assert_eq!(
+        game::retirement(&lab.store, &current.id)
+            .unwrap()
+            .retired_revision
+            .as_deref(),
+        Some(approved)
+    );
+    assert!(matches!(
+        game::inspect(&lab.store, current),
+        Err(Error::Quarantined)
+    ));
+    assert!(matches!(
+        lab.store.register(current.target.clone()),
+        Err(Error::Replacement)
+    ));
+    let registration = lab.store.review_registration(&current.target).unwrap();
+    assert_eq!(
+        registration.prior_bindings,
+        std::slice::from_ref(&current.id)
+    );
+    assert_eq!(
+        json!(registration.directory_identity),
+        review["observed_identity"]
+    );
+    assert!(matches!(
+        lab.store
+            .register_reviewed(current.target.clone(), approved),
+        Err(Error::Stale)
+    ));
+    let replacement = lab
+        .store
+        .register_reviewed(current.target.clone(), &registration.revision)
+        .unwrap();
+    assert_ne!(replacement.id(), current.id);
+    replacement.unregister().unwrap();
+    assert_eq!(fs::read(lab.bin.join(COMPILER)).unwrap(), b"other compiler");
+    fs::rename(&lab.bin, lab.bin.with_file_name("replacement")).unwrap();
+    fs::rename(old, &lab.bin).unwrap();
+    let returned = game::retirement(&lab.store, &current.id).unwrap();
+    assert!(returned.can_reactivate);
+    install.reactivate(&returned.revision).unwrap();
+    assert_eq!(
+        game::inspect(&lab.store, current)
+            .unwrap()
+            .directory_identity,
+        original
+    );
+    lab.preserved();
+}
+
+#[test]
+fn a_private_store_cannot_hide_wuwa_from_the_owner() {
+    if home::spawned() {
+        return;
+    }
+    let lab = Lab::new();
+    let private = Deployment::open(lab.dir.path().join("unshared")).unwrap();
+    let Err(error) = private.register(lab.current.target.clone()) else {
+        panic!("split ownership")
+    };
+    assert!(matches!(error, Error::SharedStoreRequired));
+    assert_eq!(
+        game::next_step(&error),
+        Some(game::NextStep::CheckSharedStore)
+    );
+    lab.preserved();
+}
+
+#[test]
 fn rejected_import_leaves_registration_and_original_untouched() {
+    if home::spawned() {
+        return;
+    }
     let lab = Lab::new();
     fs::write(lab.bin.join(COMPILER), b"original").unwrap();
     let before = game::inspect(&lab.store, &lab.current).unwrap();
@@ -210,6 +343,9 @@ fn rejected_import_leaves_registration_and_original_untouched() {
 
 #[test]
 fn no_ownership_from_registration_or_delegation() {
+    if home::spawned() {
+        return;
+    }
     let lab = Lab::new();
     let review = game::inspect(&lab.store, &lab.current).unwrap();
     assert_eq!(review.supported_layouts, &[Proxy, Standalone]);
@@ -254,6 +390,9 @@ fn no_ownership_from_registration_or_delegation() {
 #[test]
 #[ignore = "requires detached signed WuWa import in target/copy-review/signed"]
 fn signed_cycle() {
+    if home::spawned() {
+        return;
+    }
     const CHILD: &str = "STAGEHAND_NATIVE_WUWA_STOP";
     if let Ok(stop) = std::env::var(CHILD) {
         let base = std::env::current_dir().unwrap().canonicalize().unwrap();
@@ -271,7 +410,7 @@ fn signed_cycle() {
             base.join("Kuro/Wuthering Waves Game")
         );
         let saved = serde_json::from_slice(&fs::read("approval.json").unwrap()).unwrap();
-        let store = Deployment::open(base.join("backline")).unwrap();
+        let store = home::store();
         native::apply(&store, &current, &saved, |progress| {
             if progress.completed == 1 && stop == "interrupted" {
                 process::exit(42);
@@ -343,8 +482,29 @@ fn signed_cycle() {
             .unwrap()
             .code()
     };
+    // Both are valid approvals for the same binding, files and generation.
+    // Only the migration revision belongs to the interrupted journal.
+    let other = lab.approve(remove());
     let interrupted = lab.approve(MIGRATE);
     assert_eq!(run("interrupted"), Some(42));
+    assert!(!lab.bin.join("version.dll").exists());
+    let target = store.target(&current.id).unwrap();
+    let pending = target.pending_deployment().unwrap().unwrap();
+    assert_eq!(pending.target.as_deref(), Some(current.id.as_str()));
+    let saved = serde_json::to_value(&interrupted).unwrap();
+    assert_eq!(
+        serde_json::json!(pending.directory_identity),
+        saved["directory"]
+    );
+    assert_eq!(pending.revision.as_deref().unwrap(), saved["deployment"]);
+    assert!(matches!(
+        native::recover(store, current, &other),
+        Err(Error::Stale)
+    ));
+    assert!(matches!(
+        target.recover_revision(saved["review"].as_str().unwrap()),
+        Err(Error::Stale)
+    ));
     assert!(!lab.bin.join("version.dll").exists());
     assert_eq!(
         native::reconcile(store, current, &interrupted).unwrap(),
@@ -352,6 +512,11 @@ fn signed_cycle() {
     );
     assert!(native::recover(store, &shared, &interrupted).is_err());
     native::recover(store, current, &interrupted).unwrap();
+    assert!(target.pending_deployment().unwrap().is_none());
+    assert!(matches!(
+        target.recover_revision(pending.revision.as_deref().unwrap()),
+        Err(Error::Stale)
+    ));
     let committed = lab.approve(MIGRATE);
     assert_eq!(run("committed"), Some(43));
     assert_eq!(
@@ -417,6 +582,9 @@ fn signed_cycle() {
 #[test]
 #[ignore = "requires detached signed WuWa import in target/copy-review/signed"]
 fn signed_complete_legacy_backline_receipt_migrates_and_removes() {
+    if home::spawned() {
+        return;
+    }
     let lab = Lab::new();
     let import = signed();
     let catalog = Catalog::verify(
@@ -459,6 +627,9 @@ fn signed_complete_legacy_backline_receipt_migrates_and_removes() {
 #[test]
 #[ignore = "requires detached signed WuWa import in target/copy-review/signed"]
 fn signed_fresh_standalone_borrows_support() {
+    if home::spawned() {
+        return;
+    }
     let lab = Lab::new();
     for name in [COMPILER, SCHEMA] {
         fs::copy(signed().join(name), lab.bin.join(name)).unwrap();

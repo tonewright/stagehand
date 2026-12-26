@@ -189,7 +189,8 @@ pub enum Outcome {
 /// No retries. A pending journal must be recovered by Backline. An unexpected
 /// generation, owner, mapping, file or ownership bit invalidates the approval.
 pub fn reconcile(store: &Deployment, current: &Selection, saved: &Checkpoint) -> Result<Outcome> {
-    let mut status = store.target(&current.id)?.status(&Snapshot::capture())?;
+    let install = store.target(&current.id)?;
+    let mut status = install.status(&Snapshot::capture())?;
     exclusive(current, &status)?;
     if revision(&(current, &status.view))? != saved.binding {
         return Err(Error::Stale);
@@ -201,6 +202,7 @@ pub fn reconcile(store: &Deployment, current: &Selection, saved: &Checkpoint) ->
         if revision(&status)? != saved.prior_status {
             return Err(Error::Stale);
         }
+        super::require_pending(&install, saved.directory, &saved.deployment)?;
         return Ok(Outcome::RecoveryRequired);
     }
     let review = game::inspect(store, current)?;
@@ -264,7 +266,9 @@ pub fn recover(store: &Deployment, current: &Selection, saved: &Checkpoint) -> R
     if reconcile(store, current, saved)? != Outcome::RecoveryRequired {
         return Err(Error::Blocked);
     }
-    store.target(&current.id)?.recover()?;
+    store
+        .target(&current.id)?
+        .recover_revision(&saved.deployment)?;
     if reconcile(store, current, saved)? != Outcome::Unchanged {
         return Err(Error::Stale);
     }

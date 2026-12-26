@@ -26,13 +26,7 @@ impl Helper for Program<'_> {
         let mut child = Command::new(scratch().join("overtone-handoff.exe"))
             .current_dir(base)
             .env_remove("OVERTONE_HOME")
-            .env("LOCALAPPDATA", base)
-            .env("APPDATA", base.join("Roaming"))
-            .env("USERPROFILE", base)
-            .env("HOME", base)
-            .env("XDG_CONFIG_HOME", base.join("Roaming"))
-            .env("XDG_DATA_HOME", base)
-            .env("XDG_STATE_HOME", base)
+            .env("LOCALAPPDATA", home::root())
             .env("TMP", base)
             .env("TEMP", base)
             .stdin(Stdio::piped())
@@ -77,6 +71,9 @@ fn pending(lab: &Lab) -> Selection {
 
 #[test]
 fn legacy_unknown_and_shared_writers_stop_before_contact() {
+    if home::spawned() {
+        return;
+    }
     struct Never;
     impl Helper for Never {
         fn exchange(&self, _: &[u8]) -> io::Result<(i32, Vec<u8>)> {
@@ -194,7 +191,9 @@ fn run_case(case: &str) {
         .prefix("handoff-home-")
         .tempdir_in(scratch())
         .unwrap();
-    let status = Command::new(std::env::current_exe().unwrap())
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    home::configure(&mut command, home.path());
+    let status = command
         .args([
             "--exact",
             "transfer::ownership_roundtrip",
@@ -203,9 +202,6 @@ fn run_case(case: &str) {
         ])
         .current_dir(home.path())
         .env(CHILD, case)
-        .env("OVERTONE_HOME", home.path())
-        .env("APPDATA", home.path().join("Roaming"))
-        .env("LOCALAPPDATA", home.path())
         .status()
         .unwrap();
     assert!(status.success(), "{case}");
@@ -238,7 +234,7 @@ fn ownership_roundtrip() {
         let (current, review, approved): (Selection, handoff::Review, String) =
             serde_json::from_slice(&fs::read("interrupt.json").unwrap()).unwrap();
         let tx = Transfer {
-            store: &Deployment::open(home.join("backline")).unwrap(),
+            store: &home::store(),
             selection: &current,
             writers: &inventory(),
             helper: &Program {
@@ -324,6 +320,11 @@ fn ownership_roundtrip() {
         helper: &helper,
     };
     let package = Package::stage(&lab.store, VERSION, &signed()).unwrap();
+    let adopt = Intent::Migrate {
+        release: VERSION.into(),
+        addons: vec![],
+    };
+    assert!(target.plan(adopt.clone()).is_err());
     let before = tx.inspect().unwrap();
     assert_eq!(before.status.phase, Phase::Untouched);
     let original = serde_json::to_value(&before.files).unwrap();
@@ -382,6 +383,7 @@ fn ownership_roundtrip() {
         drop(held);
         assert_eq!(tx.inspect().unwrap().status.phase, Phase::Releasing);
         assert!(tx.claim(&review, &package).is_err());
+        assert!(matches!(target.plan(adopt), Err(Error::HandoffUnfinished)));
         tx.recover(&review, &approval).unwrap();
     } else {
         helper.lose_reply.set(true);
@@ -393,6 +395,19 @@ fn ownership_roundtrip() {
     let answer = tx.apply(&review, &approval, Some(&package)).unwrap();
     assert!(answer.already);
     assert_eq!(answer.status.phase, Phase::Released);
+    if private {
+        let compiler = lab.bin.join(COMPILER);
+        fs::write(&compiler, b"changed after release").unwrap();
+        assert!(matches!(
+            target.plan(Intent::Install {
+                layout: Proxy,
+                release: VERSION.into()
+            }),
+            Err(Error::InventoryChanged)
+        ));
+        assert!(tx.claim(&review, &package).is_err());
+        fs::write(compiler, b"game compiler").unwrap();
+    }
     if delegated {
         let reclaim = tx.claim(&review, &package).unwrap();
         assert!(matches!(reclaim.intent, Intent::Reclaim { .. }));
@@ -452,7 +467,24 @@ fn ownership_roundtrip() {
         assert!(tx.take_back(Back::Saved).is_err());
         assert!(tx.reconcile(&claim, &approved).is_err());
         assert!(tx.recover_claim(&claim, "wrong").is_err());
+        let pending = target.pending_deployment().unwrap().unwrap();
+        assert_eq!(pending.target.as_deref(), Some(target.id()));
+        assert_eq!(pending.directory_identity, review.plan.identity);
+        let mut wrong = serde_json::to_value(&claim).unwrap();
+        assert_eq!(pending.revision.as_deref().unwrap(), wrong["deployment"]);
+        assert!(matches!(
+            target.recover_revision(&approved),
+            Err(Error::Stale)
+        ));
+        wrong["deployment"] = approved.clone().into();
+        let wrong: handoff::Claim = serde_json::from_value(wrong).unwrap();
+        assert!(matches!(
+            tx.recover_claim(&wrong, &wrong.revision().unwrap()),
+            Err(handoff::Error::Deployment(Error::Stale))
+        ));
+        assert!(target.pending_deployment().unwrap().is_some());
         tx.recover_claim(&claim, &approved).unwrap();
+        assert!(target.pending_deployment().unwrap().is_none());
         assert_eq!(tx.inspect().unwrap().status.phase, Phase::Released);
     }
     assert!(
@@ -465,13 +497,40 @@ fn ownership_roundtrip() {
         Phase::Taken
     );
     assert_eq!(tx.reconcile(&claim, &approved).unwrap(), Phase::Taken);
+    let status = tx.inspect().unwrap().status;
+    assert_eq!(status.phase, Phase::Taken);
+    assert!(!status.writable);
+    let verify_proxy = || {
+        for (slot, source) in FILES {
+            assert_eq!(
+                fs::read(lab.bin.join(slot)).unwrap(),
+                fs::read(signed().join(source)).unwrap()
+            );
+        }
+    };
+    verify_proxy();
     assert!(tx.take_back(Back::Saved).is_err());
     reserve(&lab, &tx);
     lab.stage(&MIGRATE);
     lab.apply(&lab.approve(MIGRATE));
     reserve(&lab, &tx);
     assert!(!lab.bin.join("dxgi.dll").exists() && !lab.bin.join("version.dll").exists());
+    let runtime = lab.bin.join("d3d12.dll");
+    let full = fs::read(signed().join("overtone-d3d12-runtime.dll")).unwrap();
+    assert_eq!(fs::read(&runtime).unwrap(), full);
+    let unchanged = lab.approve(Operation::Ensure {
+        release: VERSION.into(),
+    });
+    assert_eq!(
+        native::apply(&lab.store, &lab.current, &unchanged, |_| panic!()).unwrap(),
+        Outcome::Unchanged
+    );
+    fs::remove_file(&runtime).unwrap();
+    lab.apply(&lab.approve(Operation::Repair));
+    assert_eq!(fs::read(&runtime).unwrap(), full);
+    lab.stage(&Operation::RollbackLayout);
     lab.apply(&lab.approve(Operation::RollbackLayout));
+    verify_proxy();
     lab.apply(&lab.approve(remove()));
     if detached {
         assert_eq!(
@@ -482,6 +541,12 @@ fn ownership_roundtrip() {
         assert_eq!(fs::read(lab.bin.join(COMPILER)).unwrap(), b"game compiler");
     }
     return_saved(&tx);
+    assert!(matches!(
+        target.plan(Intent::Ensure {
+            release: VERSION.into()
+        }),
+        Err(Error::OwnedElsewhere)
+    ));
     assert_eq!(
         serde_json::to_value(tx.inspect().unwrap().files).unwrap(),
         original

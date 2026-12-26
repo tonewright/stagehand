@@ -7,16 +7,23 @@ exercise never opens an installed product, launches a game, edits another
 project or switches the default layout. Keep live transfers disabled.
 
 The reference contract is Overtone's `docs/HANDED-OVER.md` at
-`22a3abe75`, including writer changes from `7729a00fc`. Backline is
-`127bb34` and Prelude is `40008b6`.
+`22a3abe75`, including writer changes from `7729a00fc`. Backline
+`a60c13b` includes the custody and recovery implementation from
+`bb902ad`. Prelude remains at `40008b6`. These local Git revisions
+must be available to Cargo before building offline.
 
 ## What the caller must supply
 
-- One trusted helper and a single private user store. Overtone locates
+- One trusted helper and a shared per-user Backline store. Use
+  `Deployment::open_user()`. Overtone locates
   custody through the user's local application data even with an isolated
   `OVERTONE_HOME`. In tests the child receives disposable local, roaming,
   home and temporary directories. The Backline store is the `backline`
-  child of that same local directory.
+  child of that same local directory. The [test harness](../tests/fixtures/home.rs)
+  isolates each process tree before opening either store. Windows children
+  inherit the same disposable `LOCALAPPDATA`, including during interrupted
+  claim recovery. Native Linux fixtures isolate both XDG state and data.
+  Never copy a receipt between stores.
 - One registered WuWa GameLocal binding selected from guarded discovery.
   Supply a fresh `Owner::PendingTransfer` selection for the transfer, with
   Overtone the sole user. Stagehand compares the registration, physical
@@ -82,9 +89,40 @@ The reference contract is Overtone's `docs/HANDED-OVER.md` at
 | --- | --- |
 | Lost Overtone answer | Send the identical approved apply. Overtone can report `already`. |
 | Overtone `releasing` or `returning` | Require the saved revision before `recover`. Never start Backline's claim in these phases. |
-| Backline pending | Overtone can report `taken` with `backline.state = unfinished` and `owned_elsewhere`. Stop ordinary work. With exclusive custody, `recover_claim` verifies the last committed status and Overtone revision, invokes Backline undo, then checks the exact prior inventory and `released`. |
+| Backline pending | Overtone can report `taken` with `backline.state = unfinished` and `owned_elsewhere`. Stop ordinary work. With exclusive custody, `recover_claim` verifies the last committed status and Overtone revision, matches the pending approval, requests guarded undo, then checks the exact prior inventory and `released`. |
 | Lost Backline answer | Use `reconcile` with the approved claim. Never replay a deployment on the strength of the phase alone. |
 | Cancelled or failed claim | Verify restoration and obtain fresh approval for another attempt or a return. Keep both records and every original. |
+
+Both `recover_claim` and `native::recover` compare the original binding ID,
+physical directory identity and **Backline plan revision** from
+`pending_deployment()` with the saved approval. The Stagehand review digest
+is a different value. Backline checks the plan revision again under lock
+in `recover_revision`. A missing or mismatched approval leaves the pending
+transaction untouched. Preserve older journals for separate review.
+
+## Custody and replacement refusals
+
+Backline takes the shared custody lock before the registry lock, including
+on first registration. Stagehand drops its read guard before requesting a
+WuWa plan and validates the reopened binding and status. An exact match
+to signed bytes alone cannot authorize adoption or reclamation.
+
+| Backline refusal | Stagehand response |
+| --- | --- |
+| `registration_uncertain` | Check the physical binding before retrying. |
+| `shared_store_required` | Check the effective user store and preserve private receipts. |
+| `handoff_required`, `handoff_unfinished` | Request Overtone release or recover its existing handoff. |
+| `ownership_unknown`, `owned_elsewhere`, `files_changed` | Verify both owners or the changed files. No fallback writer. |
+| `replacement_review_required`, `quarantined` | Inspect the old ID with `game::retirement` or the read-only CLI `retirement` command. |
+
+Review the two physical identities, every affected binding, originals,
+borrowed files, rollback state and unavailable backups. A missing folder
+does not qualify for retirement. For a confirmed replacement, Backline's
+`retire` quarantines the old receipt only after approval. Keep the saved
+revision to reconcile a lost reply. Use a separate `review_registration`
+and `register_reviewed` approval for the replacement. If the original
+folder returns, require a fresh review with `can_reactivate` before
+`reactivate`. Never use the replacement as a restoration destination.
 
 ## Fixture evidence
 
@@ -96,6 +134,11 @@ for its own build session. This run compiled its unchanged v1 program
 locally against available fast-build libraries. Their exact provenance
 was not independently attested. No helper, private DLL or signing material
 is committed.
+
+The local helper's SHA-256 was
+`65103feacb9f2638965ce364662dc1e34861479522cc74b79e33706d1675cd73`,
+matching the test binary in Backline's handoff. This identifies the
+fixture executable only. The signed input was catalog sequence 68.
 
 ```powershell
 cargo test --locked --test native_wuwa transfer::ownership_roundtrip -- --ignored
@@ -111,21 +154,31 @@ in [COPY-TEST.md](COPY-TEST.md). It copies just those files into a new
 scratch root. Three activation DLLs differed from signed `26.1224.0`.
 The fixture explicitly kept the compiler with unproven origin.
 
-Both paths verify Proxy and Standalone reservations, rollback, removal
-and return to the original inventory. The profile, user config lines,
+All four cases verify the signed five-file Proxy, the three-file
+Standalone runtime, both launch reservations and cancellations, a
+same-version update, repair of a missing runtime, exact Proxy rollback,
+removal and return to the original inventory. The profile, user config lines,
 library and archive sentinels survive. No module is loaded. A second
 compatible signed version was unavailable for this end-to-end transfer.
 
-## Before any live transfer
+The native interruption test saves two genuine approvals for the same
+binding and generation. A removal approval cannot undo an interrupted
+migration. The claim test also proves that an outer Stagehand revision
+cannot substitute for the inner deployment revision. Both tests verify
+that a refused recovery leaves the transaction for the correct owner.
 
-Backline still needs to enforce Overtone's registered identity and released
-state under its own write lock, reject changes during release or return,
-take the matching Overtone lock when registering, and support safe cleanup
-of a replaced folder's stale record. Stagehand's checks cannot close those
-cross-process races. Backline also does not expose a pending deployment
-revision. Preserve exclusive access through recovery.
+## Before the manual Kuro test
 
-The product must ship the helper, verify every installed writer and retain
-review and recovery state. Administrator-only folders, replaced folders,
-shared bindings and graphics tools are outside this fixture workflow.
-There is no Timbre integration or live game writer in the Stagehand CLI.
+1. Qualify the helper build and every installed Overtone or Timbre writer
+   against trusted custody-compatible build digests. The fixture writer
+   inventory is simulated.
+2. Provide a trusted product adapter and durable approval storage. The
+   Stagehand CLI has no live writer. Confirm the selected Kuro folder,
+   shared stores, ownership, idle state, backup availability, graphics
+   tools and eligibility of the signed package. Keep administrator-only
+   folders and shared bindings out of this pilot.
+3. Obtain explicit approval before any installation change. First confirm
+   Proxy through Kuro, including the loaded runtime, mods, rendering, HDR
+   and gameplay. Close the game and confirm idle before separately approving
+   Standalone. Repeat the same checks. On failure, review rollback to
+   Proxy. Returning ownership to Overtone is a separate operation.

@@ -20,7 +20,7 @@ The [WuWa and Kuro investigation](docs/KURO.md) checks whether the existing star
 
 The [ONE-WAY-IN integration](docs/ONE-WAY-IN.md) uses Backline for signed WuWa Proxy and Standalone deployments, migration, rollback, repair, recovery and removal. The separate delegated pilot exercises an external owner. Both use disposable fixtures. The CLI has no game writer.
 
-The [Windows ownership transfer](docs/HANDOFF.md) connects Overtone's v1 handoff program to Backline on disposable WuWa folders. It checks the existing owner, reviews each change separately, verifies recovery and tests returning the saved build. Only the test adapter runs the helper. Live transfer remains disabled.
+The [Windows ownership transfer](docs/HANDOFF.md) connects Overtone's v1 handoff program to Backline on disposable WuWa folders. It checks the existing owner, reviews each change separately, matches the pending deployment before recovery and tests returning the saved build. Only the test adapter runs the helper. Live transfer remains disabled.
 
 The [deployment lifecycle suite](docs/LIFECYCLE.md) checks install, upgrade, rollback, repair, recovery and retirement with disposable Backline Example releases.
 
@@ -41,6 +41,8 @@ Each physical result keeps its verified Steam routes in `steam`. Save the chosen
 For registered native or Proton fixtures, `game::inspect`, `plan` and `recheck` take a caller-opened Backline store and a selection. The matching CLI command is `review` with version 1, an absolute existing fixture `store`, `selection` (Backline id, target, owner and users by binding ID), `operation` and optional previous `revision`. Backline may create lock files in its store. These calls never register, stage, write settings, start a process or change a game or library. Successful review can report blockers. There is no game apply command.
 
 The operation's `action` accepts `inspect`, `ensure` with release, `migrate` with release and explicit addons array, `repair` or `retire` with product. Explicit layout reviews use `install` with release and layout, `migrate_layout` with layout or `rollback_layout`. For example, `{"action":"migrate_layout","layout":"standalone"}` previews a change to an owned WuWa Proxy installation. Check the returned bindings, blockers and ordered steps. Ready explicit WuWa previews include both file inventories under `deployment.local`.
+
+WuWa uses `Deployment::open_user()` in an isolated test process with a shared local home for both owners. See [the fixture harness](tests/fixtures/home.rs). A custody refusal can include `next_step`. For `review_retirement`, use the read-only `retirement` command with version 1, the existing fixture `store` and the old binding's `id`. This inspects a displaced registration. It never removes files, quarantines a receipt or registers the replacement.
 
 See [fixture findings and integration limits](docs/PARITY.md). The design follows INSTALL-OWNER and TIMBRE-APART at Overtone revision `9aa5c0061`.
 

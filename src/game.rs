@@ -126,11 +126,65 @@ pub fn inspect(store: &Deployment, selection: &Selection) -> Result<Review> {
     plan(store, selection, Operation::Inspect)
 }
 
+/// Guidance for custody refusals. None of these responses permits an
+/// automatic retry, a new registration or switching to the other writer.
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum NextStep {
+    CheckRegistration,
+    ReviewRetirement,
+    CheckSharedStore,
+    RequestOvertoneRelease,
+    RecoverOvertone,
+    VerifyOwnership,
+    ConsultCurrentOwner,
+    InspectReleasedFiles,
+    ReconcileBackline,
+}
+
+pub fn next_step(error: &Error) -> Option<NextStep> {
+    use NextStep::*;
+    Some(match error {
+        Error::RegistrationUncertain => CheckRegistration,
+        Error::Replacement | Error::Quarantined => ReviewRetirement,
+        Error::SharedStoreRequired => CheckSharedStore,
+        Error::HandoffRequired => RequestOvertoneRelease,
+        Error::HandoffUnfinished => RecoverOvertone,
+        Error::OwnershipUnknown => VerifyOwnership,
+        Error::OwnedElsewhere => ConsultCurrentOwner,
+        Error::InventoryChanged => InspectReleasedFiles,
+        Error::RecoveryRequired => ReconcileBackline,
+        _ => return None,
+    })
+}
+
+/// Inspect the old binding even when the path no longer resolves. This is
+/// separate from retiring a product and never registers a replacement.
+pub fn retirement(store: &Deployment, id: &str) -> Result<Retirement> {
+    store.target(id)?.retirement()
+}
+
 pub fn plan(store: &Deployment, selection: &Selection, operation: Operation) -> Result<Review> {
     let install = store.target(&selection.id)?;
-    let guard = install.read_guard()?;
+    let mut guard = install.read_guard()?;
     let status = install.status(&Snapshot::capture())?;
-    let registered = guard.registration()?;
+    let registered = match guard.registration() {
+        Err(Error::Stale)
+            if selection.target.game == Game::Wuwa
+                && selection.target.placement == Placement::GameLocal =>
+        {
+            drop(guard);
+            let old = install.retirement()?;
+            return Err(
+                if old.root == selection.target.root && old.state == DirectoryState::Replaced {
+                    Error::Replacement
+                } else {
+                    Error::Stale
+                },
+            );
+        }
+        result => result?,
+    };
     if registered.id != selection.id
         || registered.target != selection.target
         || registered.view != status.view
@@ -143,7 +197,6 @@ pub fn plan(store: &Deployment, selection: &Selection, operation: Operation) -> 
     }
 
     guard.check()?;
-    let inspection = install.inspect()?;
     let mut blockers = Vec::new();
     if selection.owner != Owner::Backline {
         blockers.push(Blocker::OwnerUnconfirmed)
@@ -193,9 +246,28 @@ pub fn plan(store: &Deployment, selection: &Selection, operation: Operation) -> 
         disposition = Disposition::Blocked;
     }
     // A remove preview is informative even on a new registration. A plan never transfers ownership.
-    let deployment = if let Some(intent) = intent.filter(|_| status.external_owner.is_none()) {
+    let preview = if let Some(intent) = intent.filter(|_| status.external_owner.is_none()) {
         guard.check()?;
-        let preview = install.plan(intent)?;
+        // A WuWa plan now takes Overtone's custody lock before Backline's
+        // registry locks. Avoid holding our reader lease in the opposite order.
+        if registered.target.game == Game::Wuwa {
+            drop(guard);
+            let preview = install.plan(intent)?;
+            guard = install.read_guard()?;
+            if revision(&guard.registration()?)? != revision(&registered)?
+                || revision(&install.status(&Snapshot::capture())?)? != revision(&status)?
+            {
+                return Err(Error::Stale);
+            }
+            Some(preview)
+        } else {
+            Some(install.plan(intent)?)
+        }
+    } else {
+        None
+    };
+    let inspection = install.inspect()?;
+    let deployment = if let Some(preview) = preview {
         if preview.generation != status.generation || preview.bindings != status.bindings {
             return Err(Error::Stale);
         }

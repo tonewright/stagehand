@@ -535,8 +535,7 @@ impl Transfer<'_> {
     }
 
     /// Backline forbids read guards during recovery. Verify its last committed
-    /// receipt and the matching Overtone record before requesting undo. Keep
-    /// writers excluded since the pending revision is not externally visible.
+    /// receipt, Overtone record and exact pending deployment before undo.
     pub fn recover_claim(&self, claim: &Claim, approved: &str) -> Result<()> {
         self.writers.check()?;
         if claim.revision()? != approved {
@@ -564,7 +563,8 @@ impl Transfer<'_> {
         {
             return Err(Error::Stale);
         }
-        install.recover()?;
+        super::require_pending(&install, owner.identity, &claim.deployment)?;
+        install.recover_revision(&claim.deployment)?;
         let r = self.binding()?;
         let owner = self.status(&r)?;
         if self.context(&r)? != claim.context

@@ -15,6 +15,18 @@ use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const PROVIDER: &str = "overtone";
+
+/// Older journals carry no approval. Leave those for separate review.
+fn require_pending(install: &Installation, directory: [u64; 2], revision: &str) -> Result<()> {
+    let pending = install.pending_deployment()?.ok_or(Error::Stale)?;
+    if pending.target.as_deref() != Some(install.id())
+        || pending.directory_identity != directory
+        || pending.revision.as_deref() != Some(revision)
+    {
+        return Err(Error::Stale);
+    }
+    Ok(())
+}
 const MACHINE: &str = "windows-x86_64";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]

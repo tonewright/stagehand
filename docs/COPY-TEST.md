@@ -1,5 +1,11 @@
 # Windows deployment copy test
 
+**Current behavior.** With Backline `a60c13b`, a WuWa migration without
+Overtone's release returns `handoff_required` even for an exact signed
+copy. The Windows [ownership tests](HANDOFF.md#fixture-evidence) exercise
+successful adoption and return using the actual v1 helper. The table
+below records the earlier behavior for comparison.
+
 Stagehand 0fd4902, Backline 5b8a93d and Prelude 40008b6 were tested against
 two detached Overtone layouts. The current Overtone checkout was e63f42c7a.
 A temporary comparison driver linked existing local fast-build libraries.
@@ -64,9 +70,10 @@ copied module. The ordinary workspace tests require no captured files.
    `clean/{wuwa,zzz}`. Put the mixed input described above in `mixed/zzz`.
    No legacy implementation or private binary is bundled here.
 4. Run `cargo test --locked --test copied_install -- --ignored --nocapture`.
-   This regression expects the refusal and exact-match outcomes above.
+   This regression requires a v1 release for the two WuWa adoption attempts
+   and checks the earlier exact-match behavior for ZZZ.
    For an independent owner comparison, setting `STAGEHAND_EXPORT_HANDBACK=1`
-   preserves a fresh directory with only the borrowed files. Use the original
+   preserves a fresh directory with only the borrowed ZZZ files. Use the original
    owner in memory to restore the saved build and compare every hash.
 5. Check the original source again and discard private scratch files. The
    eight source names, sizes, write times and SHA-256 digests matched before
