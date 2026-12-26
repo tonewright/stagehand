@@ -18,7 +18,7 @@ See the [architecture review and Prelude coordination](docs/ARCHITECTURE.md) for
 
 The [deployment lifecycle suite](docs/LIFECYCLE.md) checks install, upgrade, rollback, repair, recovery and retirement with disposable Backline Example releases.
 
-The [Proton proof](docs/PROTON.md) exercises approval, cancellation, lost replies and external companion visibility with an inert Windows client. Only the disposable Example pilot can provision a bundle or start a fixture. The optional upstream integration build tests guarded discovery and command binding without changing the standalone pins.
+The [Proton fixtures](docs/PROTON.md) exercise a WuWa-shaped starter and delayed client, plus approval, cancellation, lost replies and companion visibility across release changes in Backline Example. The optional upstream integration build tests guarded discovery and command binding without changing the standalone pins.
 
 The CLI reads one JSON request from stdin (up to 64 KiB), emits one versioned result or error on stdout and exits nonzero on failure. For example, from a scratch folder containing an inert layout, pipe this request to the built helper.
 

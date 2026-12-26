@@ -1,4 +1,6 @@
 use super::*;
+#[path = "handoff.rs"]
+mod handoff;
 use stagehand::pilot::proton::*;
 use std::{
     os::unix::fs::symlink,
@@ -17,6 +19,33 @@ fn simulated(base: &Path) -> (Pilot, String) {
     fs::create_dir(base.join("runner")).unwrap();
     fs::copy("/bin/true", base.join("runner/proton")).unwrap();
     Pilot::create(base, prefix(base, "compat/pfx"), "one").unwrap()
+}
+
+#[test]
+fn delayed_approval_detects_replaced_starter_and_relay() {
+    let (d, _serial) = fixture();
+    let base = d.path();
+    let (owner, id) = simulated(base);
+    let adapter = base.join("adapter");
+    fs::create_dir(&adapter).unwrap();
+    let paths = [
+        adapter.join("FixtureStarter.exe"),
+        adapter.join("relay.exe"),
+    ];
+    for path in &paths {
+        fs::write(path, "fixture").unwrap();
+    }
+    for path in paths {
+        let start = owner.reserve_delayed(&id, &options()).unwrap();
+        let approved = start.approval().revision.clone();
+        fs::rename(&path, path.with_extension("old")).unwrap();
+        fs::write(&path, "fixture").unwrap();
+        assert!(matches!(
+            start.dispatch(&approved, &options()),
+            Err(Error::Stale)
+        ));
+        owner.review(&id, Operation::Inspect).unwrap();
+    }
 }
 
 #[test]
@@ -147,6 +176,17 @@ fn lost_reply_stays_held_across_restart() {
 
 #[test]
 #[ignore = "run only through tests/fixtures/proton.sh in a private mount and PID namespace"]
+fn wuwa_handoff() {
+    let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/linux");
+    assert_eq!(std::env::var_os("STAGEHAND_TEST_ROOT").unwrap(), base);
+    for mode in ["delayed", "overlap", "missing", "failed"] {
+        eprintln!("checking WuWa handoff {mode}");
+        handoff::wuwa(&base, mode);
+    }
+}
+
+#[test]
+#[ignore = "run only through tests/fixtures/proton.sh in a private mount and PID namespace"]
 fn cooperating_client() {
     let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/linux");
     assert_eq!(std::env::var_os("STAGEHAND_TEST_ROOT").unwrap(), base);
@@ -187,6 +227,48 @@ fn cooperating_client() {
     fs::write(&reply, bytes).unwrap();
     assert!(matches!(running.confirmed(), Err(Error::Stale)));
     owner.review(&id, Operation::Inspect).unwrap();
+    let store = Deployment::open(base.join("state/backline")).unwrap();
+    let install = store.target(&id).unwrap();
+    store.stage(Game::Example, "demo-2", &base).unwrap();
+    handoff::delayed(&base, &owner, &install, "demo-1");
+    for version in ["demo-2", "demo-1"] {
+        let release = version.to_string();
+        let reviewed = owner
+            .review(
+                &id,
+                Operation::Ensure {
+                    release: release.clone(),
+                },
+            )
+            .unwrap();
+        install
+            .apply(
+                Intent::Ensure { release },
+                &reviewed.deployment.unwrap().revision,
+            )
+            .unwrap();
+        handoff::delayed(&base, &owner, &install, version);
+    }
+    // Owner-only repair of a damaged disposable companion. An edited copy
+    // remains evidence, and the next client must resolve the new directory.
+    let hold = install
+        .prepare_activation("demo-1", &LaunchProfile::default())
+        .unwrap();
+    let damaged = hold
+        .activation
+        .unwrap()
+        .directory
+        .join("backline-example.txt");
+    install.cancel(&hold.token).unwrap();
+    fs::write(&damaged, "preserve edit").unwrap();
+    assert!(owner.reserve_delayed(&id, &inputs).is_err());
+    install
+        .plan(Intent::Repair)
+        .unwrap()
+        .apply(&install)
+        .unwrap();
+    handoff::delayed(&base, &owner, &install, "demo-1");
+    assert_eq!(fs::read(&damaged).unwrap(), b"preserve edit");
     assert_eq!(fs::read_dir(base.join("game")).unwrap().count(), 1);
     assert_eq!(fs::read_dir(base.join("library")).unwrap().count(), 0);
 }

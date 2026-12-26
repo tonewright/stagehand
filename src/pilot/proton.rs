@@ -1,4 +1,4 @@
-//! Single-client adapter for an isolated, trusted UMU-Proton test distribution.
+//! Disposable adapters for an isolated, trusted UMU-Proton test distribution.
 //! No general launcher, graphics tools, Steam options or prefix initialization.
 use super::Pilot;
 use crate::{
@@ -17,8 +17,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// The only supported presentation is a cooperating single client with
-/// an external companion directory. The test label is one opaque argument.
+/// The test label is one opaque argument.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Options {
     pub label: String,
@@ -26,7 +25,7 @@ pub struct Options {
 }
 
 impl Options {
-    fn profile(&self) -> Result<LaunchProfile> {
+    fn profile(&self, wrapped: bool) -> Result<LaunchProfile> {
         if self.label.is_empty()
             || !self
                 .label
@@ -37,10 +36,15 @@ impl Options {
             return Err(Error::Blocked);
         }
         let profile = LaunchProfile {
-            arguments: vec!["-force-d3d12".into(), self.label.clone()],
+            arguments: vec![
+                if wrapped { "-dx12" } else { "-force-d3d12" }.into(),
+                self.label.clone(),
+            ],
             tools: self.tools.clone(),
         };
-        Game::Zzz.requirements().validate(&profile.arguments)?;
+        if !wrapped {
+            Game::Zzz.requirements().validate(&profile.arguments)?;
+        }
         Ok(profile)
     }
 }
@@ -69,12 +73,13 @@ impl Image {
 struct Route {
     runner: Image,
     client: Image,
+    wrapper: Option<[Image; 2]>,
     prefix: [u64; 2],
     presentation: &'static str,
 }
 
 impl Route {
-    fn read(base: &Path, prefix: &Prefix) -> Result<Self> {
+    fn read(base: &Path, prefix: &Prefix, wrapped: bool) -> Result<Self> {
         let runner = base.join("runner/proton");
         if runner.metadata()?.mode() & 0o111 == 0 {
             return Err(Error::Blocked);
@@ -82,8 +87,20 @@ impl Route {
         Ok(Self {
             runner: Image::read(&runner)?,
             client: Image::read(&base.join("game/Backline-Example.exe"))?,
+            wrapper: if wrapped {
+                Some([
+                    Image::read(&base.join("adapter/FixtureStarter.exe"))?,
+                    Image::read(&base.join("adapter/relay.exe"))?,
+                ])
+            } else {
+                None
+            },
             prefix: identity(prefix.root())?,
-            presentation: "umu-proton/non-steam/single-client/external-env/text-provider/v1",
+            presentation: if wrapped {
+                "umu-proton/non-steam/delayed-client/external-env/text-provider/v1"
+            } else {
+                "umu-proton/non-steam/single-client/external-env/text-provider/v1"
+            },
         })
     }
 }
@@ -93,6 +110,7 @@ impl Route {
 pub struct Approval {
     pub revision: String,
     pub target: String,
+    pub release: String,
     pub manifest_sha256: String,
     pub runner_sha256: String,
     pub presentation: &'static str,
@@ -145,14 +163,39 @@ pub struct Running {
     proof: Proof,
 }
 
+/// Retain only the dispatch correlation when handing observation to a reopened
+/// store. The owner still needs a recorded client sighting before it can clear
+/// this hold. This receipt cannot start a second client.
+pub struct Observation {
+    target: String,
+    session: String,
+}
+
+impl Observation {
+    pub fn poll(&self, store: &Deployment) -> Result<Activity> {
+        store.target(&self.target)?.observe(&self.session)
+    }
+}
+
 impl Pilot {
     /// Select only an existing disposable compat/pfx and the trusted runner under
     /// this pilot root. The host must provide a private, fixed process environment.
     pub fn reserve_proton(&self, id: &str, options: &Options) -> Result<Prepared<'_>> {
-        let profile = options.profile()?;
+        self.reserve(id, options, false)
+    }
+
+    /// Begin through the fixed disposable starter and a gated relay.
+    /// Backline still observes only the registered Example client.
+    pub fn reserve_delayed(&self, id: &str, options: &Options) -> Result<Prepared<'_>> {
+        self.reserve(id, options, true)
+    }
+
+    fn reserve(&self, id: &str, options: &Options, wrapped: bool) -> Result<Prepared<'_>> {
+        let profile = options.profile(wrapped)?;
         let install = self.store.target(id)?;
         let guard = install.read_guard()?;
         let review = self.review(id, Operation::Repair)?;
+        let release = review.status.release.as_deref().ok_or(Error::Stale)?;
         let target = &review.selection.target;
         let Environment::Proton { prefix, guest_user } = &target.environment else {
             return Err(Error::Blocked);
@@ -165,7 +208,7 @@ impl Pilot {
         }
         let prefix = Prefix::open(prefix)?;
         let layout = Game::Example.description()?.at(&target.root)?;
-        let route = Route::read(&self.base, &prefix)?;
+        let route = Route::read(&self.base, &prefix, wrapped)?;
         let reply_dir = prefix.guest(&self.base)?;
         if prefix.host(&reply_dir)? != self.base {
             return Err(Error::Stale);
@@ -179,7 +222,13 @@ impl Pilot {
             .env("STEAM_COMPAT_DATA_PATH", self.base.join("compat"))
             .env("STEAM_COMPAT_CLIENT_INSTALL_PATH", self.base.join("steam"))
             .arg("run")
-            .arg(&route.client.path);
+            .arg(
+                route
+                    .wrapper
+                    .as_ref()
+                    .map_or(&route.client.path, |images| &images[0].path),
+            )
+            .env("STAGEHAND_MODE", if wrapped { "delayed" } else { "" });
         for arg in &profile.arguments {
             launch = launch.arg(arg);
         }
@@ -194,7 +243,7 @@ impl Pilot {
         drop(guard);
         #[cfg(not(stagehand_next))]
         let hold = Hold {
-            reservation: install.prepare_activation("demo-1", &profile)?,
+            reservation: install.prepare_activation(release, &profile)?,
             install,
             pending: true,
         };
@@ -206,6 +255,7 @@ impl Pilot {
             if activation.v != 1
                 || activation.target != id
                 || activation.game != Game::Example
+                || activation.release.version() != release
                 || activation.placement != Placement::ManagedExternal
                 || activation.client != review.status.view.client
             {
@@ -214,6 +264,7 @@ impl Pilot {
             let reply = format!("{challenge}.reply");
             let guest_reply = format!(r"{reply_dir}\{reply}");
             let launch = launch
+                .env("STAGEHAND_CLIENT", &activation.client)
                 .env("STAGEHAND_BUNDLE", &activation.guest_directory)
                 .env("STAGEHAND_REPLY", &guest_reply)
                 .env("STAGEHAND_CHALLENGE", &challenge);
@@ -229,13 +280,14 @@ impl Pilot {
                     &challenge,
                 ))?,
                 target: id.into(),
+                release: release.into(),
                 manifest_sha256: activation.manifest_sha256.clone(),
                 runner_sha256: route.runner.sha256.clone(),
                 presentation: route.presentation,
             };
             let proof = Proof {
                 reply: self.base.join(reply),
-                expected_header: format!("{challenge}\n{}\ndemo-1\n", options.label),
+                expected_header: format!("{challenge}\n{}\n{release}\n", options.label),
                 manifest_sha256: approval.manifest_sha256.clone(),
             };
             (approval, launch, proof)
@@ -248,7 +300,7 @@ impl Pilot {
             };
             let hold = Hold {
                 reservation: install
-                    .prepare_bound_activation_launch("demo-1", &profile, &identity, &launch)?,
+                    .prepare_bound_activation_launch(release, &profile, &identity, &launch)?,
                 install,
                 pending: true,
             };
@@ -286,10 +338,11 @@ impl Prepared<'_> {
 
     /// The caller cannot supply a second command or override effective arguments.
     pub fn dispatch(mut self, approved: &str, current: &Options) -> Result<Running> {
+        let wrapped = self.route.wrapper.is_some();
         if approved != self.approval.revision
-            || current.profile()? != self.profile
+            || current.profile(wrapped)? != self.profile
             || self.prefix != Prefix::open(self.prefix.root())?
-            || self.route != Route::read(&self.pilot.base, &self.prefix)?
+            || self.route != Route::read(&self.pilot.base, &self.prefix, wrapped)?
         {
             return Err(Error::Stale);
         }
@@ -321,6 +374,13 @@ impl Prepared<'_> {
 }
 
 impl Running {
+    pub fn into_observation(self) -> Result<Observation> {
+        Ok(Observation {
+            target: self.install.id().to_owned(),
+            session: self.session.binding().ok_or(Error::Stale)?.to_owned(),
+        })
+    }
+
     pub fn observe(&mut self) -> Result<prelude::Activity> {
         Ok(self.install.observe_session(&mut self.session)?.0)
     }

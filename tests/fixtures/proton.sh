@@ -3,13 +3,15 @@
 set -euo pipefail
 scratch="$PWD/target/linux"
 if [[ ${2:-} == upstream ]]; then scratch="$PWD/target/upstream/target/linux"; fi
-test -f target/fixture-game/Backline-Example.exe
+test -f target/handoff-pe/game/Backline-Example.exe
 test -x "$1"
 bwrap --ro-bind /usr /usr --ro-bind /etc /etc \
   --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib64 /lib64 \
   --dev /dev --proc /proc --tmpfs /tmp --tmpfs "$scratch" \
   --ro-bind "$1" /pilot --ro-bind "$PWD/target/umu-proton.tar.gz" /runner.tar.gz \
-  --ro-bind "$PWD/target/fixture-game" "$scratch/game" \
+  --ro-bind "$PWD/target/handoff-pe/game" "$scratch/game" \
+  --ro-bind "$PWD/target/handoff-pe/wuwa" "$scratch/wuwa" \
+  --ro-bind "$PWD/target/handoff-pe/adapter" "$scratch/adapter" \
   --chdir "$scratch" --unshare-net --unshare-pid --die-with-parent --clearenv \
   --setenv PATH /usr/bin:/bin --setenv LC_ALL C.UTF-8 --setenv HOME "$scratch" \
   /bin/bash -eu <<'EOS'
@@ -20,8 +22,8 @@ export WINEPREFIX="$HOME/compat/pfx" UMU_ID=umu-0 PROTON_USE_XALIA=0 SteamAppId=
 export PROTON_USE_WINED3D=1 PROTON_NO_ESYNC=1 PROTON_NO_FSYNC=1 PROTON_NO_NTSYNC=1 WINEDEBUG=-all
 mkdir -m 700 "$HOME"/{run,compat,steam,runner,library}
 tar -xzf /runner.tar.gz --strip-components=1 -C "$HOME/runner"
-timeout 100 xvfb-run -a bash -ec '
+timeout 240 xvfb-run -a bash -ec '
     "$HOME/runner/proton" run cmd.exe /c echo ready
-    /pilot --ignored --exact proton::cooperating_client --nocapture
+    /pilot --ignored --exact proton::wuwa_handoff proton::cooperating_client --test-threads=1 --nocapture
 '
 EOS

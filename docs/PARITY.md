@@ -48,3 +48,30 @@ An interrupted attach that leaves mismatched binding sets blocks further review.
 There is no automatic inventory repair, final unregister, power-loss guarantee,
 protection against a malicious store writer or transfer from another installer.
 This isolated store cannot establish ownership of a production directory.
+
+## Later compatibility check against existing Overtone files
+
+This is a future acceptance test. The synthetic lifecycle and handoff tests
+do not read an installed game. Before using an existing installation, finish
+the local owner and recovery integration, qualify the exact build set on
+fixtures and arrange a read-only capture with the current deployment owner.
+The owner's guard and an idle check must cover the capture. Stop on uncertain
+activity, changing files, incomplete ownership evidence or unrecognized links.
+
+1. Inventory only the selected installation's deployment slots, Overtone
+   settings, chain metadata, saved originals and relevant tool companions.
+   Record relative names, sizes and hashes privately. Exclude libraries,
+   archives, account data and unrelated game content. Never register the
+   installed directory with a second owner.
+2. Verify a separate scratch copy against the inventory. Substitute inert
+   starter and client files, isolate all profile and library paths and prevent
+   writes through links or absolute paths in configuration. Keep a pristine
+   baseline. Do not execute copied binaries or load copied DLLs.
+3. On independent copies compare inspection, a refused migration of unknown
+   bytes, an eligible signed migration, interrupted upgrade, rollback and
+   removal. Require a reviewed plan for each change. Compare hashes against
+   the expected owners and saved originals after every transition. Retain
+   modified and unrecognized bytes. A missing signature or incomplete chain
+   ends the test at inspection.
+4. Report any differences and independently verify the source inventory is
+   unchanged. A passing copy test does not authorize applying to the source.
