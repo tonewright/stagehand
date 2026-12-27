@@ -108,92 +108,80 @@ The registry coordinates cooperating callers in one user account.
 | Deployment or lost apply reply | Reopen with `open_for_recovery(&id, &checkpoint)` and handle the reconciled outcome. For pending work review recovery on the original binding. Never replay apply. |
 | Play | Resume observation with the saved Backline binding ID and session. A held game excludes ordinary idle review. |
 
-## Native development runtimes
+## Development evidence
 
-The native Rust host can select a local build and explicitly return to a signed
-release on the same binding. Third-party managers and the JSON CLI stay
-signed-only. A development launcher can continue using a signed runtime.
-`Installed::Development` constrains product compatibility and grants no
-runtime authority.
+**Verification only.** Consumer builds refuse development staging, placement,
+repair and Play. A development launcher can continue using a signed runtime.
+Third-party managers stay signed-only. `Installed::Development` constrains
+product compatibility and grants no runtime authority.
 
-### Select and apply
+### Check a build
 
-1. Under the host's reference lock, refresh consumer references, pending
-   work and independent producer enrollment. Obtain `DevelopmentTrust` from
-   protected state outside the checkout. Verify the exact private manifest
-   and detached signature with Backline's `DevelopmentBuild::verify`.
-   Match the reviewed source including edits and build inputs, checkout
-   instance, generation, game, profile, contracts and artifacts. Retire
-   enrollment when a pooled checkout is reused. Keep the original manifest
-   bytes and signature private for restart. Never take trust from a request.
-2. Stage through `store.source(game).stage_development(&build, &outputs)`
-   on `Deployment::open_user()`. Backline verifies the fixed outputs and
-   pinned compiler. The signed floors in the product bin and deployment
-   store must agree, including when both are empty. Resolve disagreements
-   through signed acquisition first. Local selection leaves both floors intact.
-3. Build a runtime-only `products::Request` with priority `[Product::Runtime]`,
-   `runtime: Some(Runtime { game })`, current consumer pins and trusted floors.
-   Leave `installed` empty. The binding supplies the prior runtime. A local
-   selection changes only this deployment. The signed product set remains
-   available for the other games.
-4. Review the change and persist the approved checkpoint alongside the host
-   evidence. Drop the short `Bindings` lock before calling the product bin.
-   Release all temporary handles before prompting. Refresh the
-   reference lock, enrollment, evidence, binding and product inputs on return.
+1. Under the product reference lock and producer inventory lock, look up
+   the independently selected checkout instance, game and profile. Require
+   one active enrollment and its builder and public key. Read the protected
+   current ID and only its immutable object. Never obtain trust from a
+   request, output directory or manifest.
+2. Use Backline's `DevelopmentBuild::verify` with the exact manifest bytes
+   and raw detached signature. Preserve the producer's compact JSON field
+   order. Comparing a parsed value or signing a reserialized copy loses this
+   guarantee. Overtone supports `fast`, `measure` and `release`. A local
+   `release` profile still represents a development build.
+3. Match the ID, game, profile, source and generation to the approved
+   inputs. Verify the provenance bytes and both payloads by role. The host
+   reviews the source, dependencies, toolchain and local edits.
+4. Supply a runtime-only `products::Request` with priority `[Product::Runtime]`,
+   `runtime: Some(Runtime { game })`, current consumer pins and trusted
+   floors. Leave `installed` empty. The product bin checks compatibility
+   without importing a catalog or changing either store.
 
 ```rust
-use stagehand::{native, products::RuntimeChange};
+use stagehand::backline::{DevelopmentBuild, DevelopmentRole};
 
-let binding = native::Bindings::open_user()?.open_binding(&id)?;
-let change = RuntimeChange::SelectDevelopment(&build);
-let review = bin.review_runtime_change(&request, &binding, change)?;
-let checkpoint = native::checkpoint(&review)?;
-
-// After consent, using freshly verified inputs and the saved checkpoint.
-bin.apply_runtime_change(
-    &fresh_request, &fresh_binding,
-    RuntimeChange::SelectDevelopment(&fresh_build), &checkpoint, |_| true,
-)?;
+let build = DevelopmentBuild::verify(&trust, manifest, signature)?;
+build.verify_provenance(provenance)?;
+build.verify_output(DevelopmentRole::Runtime, runtime)?;
+build.verify_output(DevelopmentRole::Schema, schema)?;
+bin.check_development(&request, &store, &build, &authority)?;
 ```
 
-[RuntimeChange](../src/products/development.rs) uses the normal game review,
-native checkpoint and Backline writer. The review revision also covers
-product state, pins and floors. Use `apply_runtime_change` to recheck this
-approval. Plain `native::apply` rejects local selection, development repair
-and return to signed. A different checkout or generation needs a new review even for
-identical output. A lost answer uses `open_for_recovery` on the original ID.
-Compare guarded status and both inventory origins. For interrupted writes
-Stagehand checks both origins against Backline's journal when available.
-Earlier signed checkpoints still require the exact status, target, physical
-directory and deployment revision. Obtain fresh approvals for new work.
-Check the recorded generation and revision even when no file changed.
-Keep pending work until verified recovery. Never repeat a lost write.
+[Bin::check_development](../src/products/development.rs) calls
+`build.recheck` against a host implementation of `DevelopmentAuthority`.
+Its lookup reads the current enrollment and pointer afresh under the
+existing locks. Reject missing or ambiguous evidence. Never echo the
+requested ID, acquire another lock or call Backline in the callback.
+Discard verified handles before releasing the locks. Attaching the
+reader via `build.authorize` grants no deployment or Play permission.
 
-### Repair, Play and signed return
+### Recovery and signed return
 
-- Use `RepairDevelopment(&build)` for that exact identity only. Before Play
-  require a ready, unchanged repair review. Compare the active origin,
-  generation, profile and route. Reverify authority immediately before
-  reservation and consumption. Scope `store.with_development(&build).target(&id)`
-  to each locked operation. Backline cannot observe external revocation.
-- Direct Play uses `prepare_development(build.id())` then `begin_launch`.
-  Windows WuWa manual Play uses `review_development_play`,
-  `prepare_development_play` and `begin_external_play` with fresh options
-  and separate one-use consent. Existing route, tier, hold and observation
-  rules still apply. Persist the binding ID and dispatch ID before any start.
-  Observe the saved dispatch after restart on the ordinary store. Never fall back.
-- To leave development, resolve and stage a currently eligible signed runtime
-  through `resolve_set` and `stage_set`. Refresh the acquisition after any
-  signed product activation. Pass `ReturnToSigned { acquisition: &plan.revision }`
-  through the same review and apply calls on the original binding. Ordinary
-  Ensure cannot change the origin. Signed return, matching journal recovery
-  and final removal work without the checkout.
-- Run `cargo test --locked --offline --test parity development_and_signed_return -- --ignored`
-  with the [detached signed import](ONE-WAY-IN.md#reproduction).
-  The [fixture](../tests/fixtures/development.rs) uses an inert producer,
-  interrupted signed return and Play authorization without starting the
-  client. Real enrollment, host UI, independent launcher update detection
-  and gameplay remain outside this test.
+Preserve existing receipts and checkpoints. To leave a development receipt,
+resolve and stage an eligible signed runtime using `resolve_set` and
+`stage_set` on the same store. Refresh the acquisition after any signed
+product activation. Reopen the original provider binding and drop the
+short registry lock. Pass `RuntimeChange::ReturnToSigned { acquisition:
+&plan.revision }` to `Bin::review_runtime_change`. Obtain fresh approval,
+save `native::checkpoint` with the host evidence and revalidate through
+`Bin::apply_runtime_change`. Ordinary Ensure cannot silently switch origins.
+
+After a lost reply use `open_for_recovery` on that ID. Stagehand compares
+both runtime origins against the pending journal when available. Legacy
+signed evidence still requires the exact status, target, physical directory
+and revision. A committed change requires generation, last revision,
+guarded origin, file and ownership readback. Recovery, final removal and
+saved session observation do not need the producer.
+
+### Portable test
+
+Run `cargo test --locked --offline --test parity read_only_producer_exchange`.
+The [consumer fixture](../tests/fixtures/development.rs) uses
+`stagehand::backline::DEVELOPMENT_VECTORS` from the test dependency alone.
+The outer JSON transports exact producer manifest strings, raw signatures
+encoded as hex, provenance and output bytes. It seeds a separate simulated
+enrollment for each game and checks two generations, changed pins,
+revocation and refusal before writes. No signing key, sibling checkout,
+signed import or game launch is needed. Real protected enrollment, product
+integration, Kuro update detection and gameplay remain unverified.
 
 ## Direct switch for both games
 
