@@ -1,6 +1,6 @@
 //! Write ahead of the first irreversible boundary. An empty-slot approval
 //! cannot identify a later binding. Only Backline's returned ID can do that.
-use super::{Location, Registry, registry::Record};
+use super::{Authority, Location, Record, Registry};
 use crate::{backline::*, revision};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -10,8 +10,8 @@ use std::{
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Start {
-    pub manager: String,
+pub(crate) struct Start {
+    pub manager: Authority,
     pub selection: Target,
     approval: String,
     identity: [u64; 2],
@@ -20,24 +20,59 @@ pub(super) struct Start {
 }
 
 impl Registry {
+    pub(crate) fn registration(
+        &self,
+        selection: &Target,
+    ) -> Result<(RegistrationPlan, LookupGuard)> {
+        self.separate(selection)?;
+        if self.start_for(selection.game, &selection.root)?.is_some() {
+            return Err(Error::RecoveryRequired);
+        }
+        let plan = self.store.review_registration(selection)?;
+        let guard = self.store.lookup_guarded(selection.game, &selection.root)?;
+        self.check_vacant(&guard)?;
+        if !plan.prior_bindings.is_empty()
+            || guard.directory_identity() != Some(plan.directory_identity)
+        {
+            return Err(Error::Blocked);
+        }
+        if matches!(self.authority, Authority::Native { .. })
+            && (selection.placement != Placement::GameLocal
+                || !selection.game.supports_standalone(selection.placement)
+                || super::occupied(&super::binaries(&Location::from(selection))?)?)
+        {
+            return Err(Error::Blocked);
+        }
+        Ok((plan, guard))
+    }
+
     // An unbound checkpoint has no Backline ID yet. A different path
     // spelling must not let another caller register the same client slot.
     // Only the original request may resolve the checkpoint via start_at.
-    pub(super) fn check_vacant(&self, guard: &LookupGuard) -> Result<()> {
+    pub(crate) fn check_vacant(&self, guard: &LookupGuard) -> Result<()> {
         let identity = guard.directory_identity().ok_or(Error::Blocked)?;
         if !guard.bindings().is_empty() {
             return Err(Error::Blocked);
         }
-        for entry in fs::read_dir(&self.path)? {
-            let path = entry?.path();
-            if path.extension().is_some_and(|ext| ext == "start")
-                && let Some(start) = self.read_checked::<Start>(&path)?
-                && start.identity == identity
-            {
-                return Err(Error::Blocked);
-            }
+        if self.starts()?.iter().any(|s| s.identity == identity) {
+            return Err(Error::Blocked);
         }
         Ok(())
+    }
+
+    pub fn starts(&self) -> Result<Vec<Start>> {
+        let mut starts = Vec::new();
+        for entry in fs::read_dir(&self.path)? {
+            let path = entry?.path();
+            if path.extension().is_some_and(|ext| ext == "start") {
+                let start = self.read_checked::<Start>(&path)?.ok_or(Error::Record)?;
+                if self.start_path(start.selection.game, &start.selection.root)? != path {
+                    return Err(Error::Record);
+                }
+                starts.push(start);
+            }
+        }
+        Ok(starts)
     }
 
     fn start_path(&self, game: Game, root: &Path) -> Result<PathBuf> {
@@ -45,7 +80,7 @@ impl Registry {
         Ok(self.path.join(format!("{key}.start")))
     }
 
-    pub(super) fn start_for(&self, game: Game, root: &Path) -> Result<Option<Start>> {
+    pub(crate) fn start_for(&self, game: Game, root: &Path) -> Result<Option<Start>> {
         let start: Option<Start> = self.read_checked(&self.start_path(game, root)?)?;
         if let Some(s) = &start
             && (s.selection.game != game || s.selection.root != root)
@@ -55,10 +90,10 @@ impl Registry {
         Ok(start)
     }
 
-    pub(super) fn start_at(&self, loc: &Location) -> Result<Option<Start>> {
+    pub(crate) fn start_at(&self, loc: &Location) -> Result<Option<Start>> {
         let start = self.start_for(loc.game, &loc.root)?;
         if let Some(s) = &start
-            && (s.manager != self.manager || s.selection.environment != loc.environment)
+            && (s.manager != self.authority || s.selection.environment != loc.environment)
         {
             return Err(Error::Blocked);
         }
@@ -71,7 +106,7 @@ impl Registry {
             return Err(Error::Stale);
         }
         let start = Start {
-            manager: self.manager.clone(),
+            manager: self.authority.clone(),
             selection,
             approval,
             identity: plan.directory_identity,
@@ -96,7 +131,7 @@ impl Registry {
             .map_err(|_| Error::RegistrationUncertain)
     }
 
-    pub(super) fn begin_install(&self, selection: Target, approval: String) -> Result<Record> {
+    pub(crate) fn register_fresh(&self, selection: Target, approval: String) -> Result<Record> {
         let mut start = self.reserve(selection, approval)?;
         self.bind(&mut start)?;
         self.settle_start(&start, true)?.ok_or(Error::Stale)
@@ -104,7 +139,7 @@ impl Registry {
 
     // Before publication, review only. On apply repeat every check under a
     // fresh guard. Both outcomes touch only the private manager registry.
-    pub(super) fn settle_start(&self, start: &Start, apply: bool) -> Result<Option<Record>> {
+    pub(crate) fn settle_start(&self, start: &Start, apply: bool) -> Result<Option<Record>> {
         let target = &start.selection;
         let path = self.start_path(target.game, &target.root)?;
         let clear = || -> Result<()> {

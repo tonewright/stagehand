@@ -1,7 +1,5 @@
-use super::{
-    Change,
-    registry::{Record, Registry},
-};
+use super::Change;
+use crate::bindings::{Record, Registry};
 use crate::revision::revision;
 use crate::{
     backline::*,
@@ -11,25 +9,6 @@ use crate::{
 use serde_json::{Value, json};
 
 impl Registry {
-    pub(super) fn registration(
-        &self,
-        selection: &Target,
-    ) -> Result<(RegistrationPlan, LookupGuard)> {
-        self.separate(selection)?;
-        if self.start_for(selection.game, &selection.root)?.is_some() {
-            return Err(Error::RecoveryRequired);
-        }
-        let plan = self.store.review_registration(selection)?;
-        let guard = self.store.lookup_guarded(selection.game, &selection.root)?;
-        self.check_vacant(&guard)?;
-        if !plan.prior_bindings.is_empty()
-            || guard.directory_identity() != Some(plan.directory_identity)
-        {
-            return Err(Error::Blocked);
-        }
-        Ok((plan, guard))
-    }
-
     pub(super) fn register(
         &self,
         selection: &Target,
@@ -82,11 +61,11 @@ impl Registry {
         Ok(result)
     }
 
-    pub fn change(&self, change: Change, approved: Option<String>) -> Result<Value> {
+    pub(super) fn change(&self, change: Change, approved: Option<String>) -> Result<Value> {
         // Recreate every preview under the manager lock. Backline checks its
         // own revision again inside the final write lock.
         let review = |preview: Value, ready: bool| -> Result<Option<Value>> {
-            let revision = revision(&("integration-v1", &self.manager, &change, &preview))?;
+            let revision = revision(&("integration-v1", &self.authority, &change, &preview))?;
             match &approved {
                 None => Ok(Some(
                     json!({"ready":ready,"preview":preview,"revision":revision}),

@@ -137,8 +137,10 @@ pub fn retirement(store: &Deployment, id: &str) -> Result<Retirement> {
     store.target(id)?.retirement()
 }
 
-pub fn plan(store: &Deployment, selection: &Selection, operation: Operation) -> Result<Review> {
-    let install = store.target(&selection.id)?;
+pub(crate) fn checked_registration(
+    install: &Installation,
+    selection: &Selection,
+) -> Result<(ReadGuard, Status, Registration)> {
     let guard = install.read_guard()?;
     let status = install.status(&Snapshot::capture())?;
     let registered = match guard.registration() {
@@ -167,6 +169,12 @@ pub fn plan(store: &Deployment, selection: &Selection, operation: Operation) -> 
     }
 
     guard.check()?;
+    Ok((guard, status, registered))
+}
+
+pub fn plan(store: &Deployment, selection: &Selection, operation: Operation) -> Result<Review> {
+    let install = store.target(&selection.id)?;
+    let (guard, status, registered) = checked_registration(&install, selection)?;
     let mut blockers = Vec::new();
     if selection.owner != Owner::Backline {
         blockers.push(Blocker::OwnerUnconfirmed)

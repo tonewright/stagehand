@@ -4,6 +4,8 @@ A shared Rust library and local JSON CLI for Overtone and Timbre setup, updates,
 
 See [How Overtone uses the three libraries](docs/OVERTONE.md) for the intended product integration, current gaps and installation defaults.
 
+The launcher and Timbre can share [native provider bindings](docs/OVERTONE.md#shared-native-bindings) across settings homes. Third-party managers use the separate [integration API](docs/INTEGRATION.md).
+
 Building a mod manager? Start with the [manager API](docs/MANAGER-API.md).
 The Rust library, JSON helper and dependency-free Python client share one workflow.
 

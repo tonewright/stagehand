@@ -1,12 +1,12 @@
 //! A single reviewed action, shared by Rust and the JSON client.
 use super::{
-    Input, Registry, download,
+    Input, Location, Registry, download,
     effects::{self, Paths},
-    registry::Record,
     source,
 };
 use crate::{
     backline::*,
+    bindings::{Record, Start, binaries, occupied},
     game::{self, Operation},
     native, revision,
 };
@@ -16,15 +16,6 @@ use std::{
     io::Read,
     path::{Path, PathBuf},
 };
-
-/// Exact game root and runtime environment, including the selected Proton user.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Location {
-    pub game: Game,
-    pub root: PathBuf,
-    pub environment: Environment,
-}
 
 /// One operation and its acquisition policy.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -189,7 +180,7 @@ enum Next {
         paths: Option<Paths>,
     },
     Recover(String, String, native::Outcome),
-    FinishRegistration(Box<super::registration::Start>),
+    FinishRegistration(Box<Start>),
 }
 
 impl Registry {
@@ -203,7 +194,7 @@ impl Registry {
         let id = match self.store.lookup_guarded(loc.game, &loc.root) {
             Ok(guard) => match guard.bindings() {
                 [] => {
-                    effects::binaries(loc)?;
+                    binaries(loc)?;
                     self.check_vacant(&guard)?;
                     return Ok(None);
                 }
@@ -247,8 +238,8 @@ impl Registry {
                 if !guard.bindings().is_empty() {
                     return Err(Error::Stale);
                 }
-                let bin = effects::binaries(loc)?;
-                let occupied = effects::occupied(&bin)?;
+                let bin = binaries(loc)?;
+                let occupied = occupied(&bin)?;
                 Ok(json!({"state":if occupied {"occupied"}else{"unregistered"},"directory":bin}))
             }
             Ok(Some((install, record, status))) => {
@@ -286,7 +277,7 @@ impl Registry {
         } = self.review_task(loc, task, downloaded)?;
         let revision = revision(&(
             "manager/1",
-            &self.manager,
+            &self.authority,
             loc,
             task,
             &preview,
@@ -299,7 +290,7 @@ impl Registry {
             revision,
             preview,
             manager: Manager {
-                id: self.manager.clone(),
+                id: self.authority.manager_id()?.to_owned(),
                 location: loc.clone(),
             },
             task: task.clone(),
@@ -384,9 +375,9 @@ impl Registry {
             placement: Placement::GameLocal,
         };
         let (registration, _guard) = self.registration(&target)?;
-        let bin = effects::binaries(loc)?;
+        let bin = binaries(loc)?;
         let files = effects::bounds(&bin, &release)?;
-        let occupied = effects::occupied(&bin)?;
+        let occupied = occupied(&bin)?;
         let ready = !occupied && !effects::blocked(&files);
         Ok(Draft {
             ready,
@@ -532,7 +523,7 @@ impl Registry {
                 version,
                 paths,
             } => {
-                let record = self.begin_install(target, registration)?;
+                let record = self.register_fresh(target, registration)?;
                 let review =
                     game::plan(&self.store, &record.current(), Operation::install(version))?;
                 let saved = native::checkpoint(&review)?;

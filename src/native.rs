@@ -3,6 +3,7 @@
 //! Route every deployment through the same user store. Stop on competing
 //! work or drift. A Backline lease only protects cooperating writers.
 //! Never accept a checkpoint or an ownership claim from an untrusted request.
+mod provider;
 use crate::{
     backline::{
         Action, Activity, Deployment, Error, FileInventory, Installation, Placement, Progress,
@@ -11,6 +12,7 @@ use crate::{
     game::{self, Operation, Owner, Review, Selection},
     revision,
 };
+pub use provider::{Binding, Bindings, RegistrationRecovery, RegistrationReview};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},

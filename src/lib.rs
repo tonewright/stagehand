@@ -3,6 +3,7 @@ use cap_fs_ext::MetadataExt;
 use std::{io, path::Path};
 
 pub use backline_deploy as backline;
+mod bindings;
 pub mod discovery;
 pub mod game;
 pub mod manager;

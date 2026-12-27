@@ -23,18 +23,17 @@
 mod changes;
 mod download;
 mod effects;
-mod registration;
-mod registry;
+pub use crate::bindings::Location;
 pub mod source;
 mod workflow;
 pub use source::Input;
-pub use workflow::{Location, Manager, Plan, Task};
+pub use workflow::{Manager, Plan, Task};
 
+use crate::bindings::Registry;
 use crate::{
     backline::*,
     discovery::{self, Sources},
 };
-use registry::Registry;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::path::PathBuf;

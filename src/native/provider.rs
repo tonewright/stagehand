@@ -1,0 +1,167 @@
+//! Trusted launcher and desktop callers share the Overtone provider. The
+//! host still owns its consumer inventory, approval and deployment checkpoint.
+use super::{Checkpoint, Outcome, PROVIDER, exclusive, reconcile};
+use crate::{
+    backline::{Error, Result, Target},
+    bindings::{Location, Registry, Start},
+    game::{self, Selection},
+    revision,
+};
+use serde::Serialize;
+
+/// A short exclusive lease over Stagehand registration evidence. Release it
+/// before prompting, downloading, starting a game or entering host callbacks.
+pub struct Bindings(Registry);
+
+/// A verified snapshot of the sole Overtone reference. Refresh under the
+/// product reference lock before work. This is not a deployment approval.
+#[derive(Debug)]
+pub struct Binding(Selection);
+
+impl Binding {
+    pub fn id(&self) -> &str {
+        &self.0.id
+    }
+    pub fn target(&self) -> &Target {
+        &self.0.target
+    }
+    pub fn selection(&self) -> &Selection {
+        &self.0
+    }
+    pub fn into_selection(self) -> Selection {
+        self.0
+    }
+}
+
+/// Consent covers only registration of an empty, unclaimed runtime slot.
+#[derive(Debug, Serialize)]
+pub struct RegistrationReview {
+    pub target: Target,
+    pub directory_identity: [u64; 2],
+    pub revision: String,
+}
+
+/// A saved ID permits completing publication of that exact unused binding.
+/// With no ID, only a still-unbound checkpoint can be cleared.
+#[derive(Debug, Serialize)]
+pub struct RegistrationRecovery {
+    pub target: Target,
+    pub binding_id: Option<String>,
+    pub revision: String,
+}
+
+impl Bindings {
+    /// Use the same per-user store from every trusted host and worktree.
+    pub fn open_user() -> Result<Self> {
+        Ok(Self(Registry::provider()?))
+    }
+
+    fn review(&self, target: &Target) -> Result<(RegistrationReview, String)> {
+        let (plan, _guard) = self.0.registration(target)?;
+        let revision = revision(&("provider-registration/1", PROVIDER, target, &plan))?;
+        Ok((
+            RegistrationReview {
+                target: target.clone(),
+                directory_identity: plan.directory_identity,
+                revision,
+            },
+            plan.revision,
+        ))
+    }
+
+    pub fn review_registration(&self, target: &Target) -> Result<RegistrationReview> {
+        Ok(self.review(target)?.0)
+    }
+
+    /// Revalidate the approved selection. Never adopt a pre-existing binding.
+    pub fn register(&self, target: Target, approved: &str) -> Result<Binding> {
+        let (fresh, inner) = self.review(&target)?;
+        if fresh.revision != approved {
+            return Err(Error::Stale);
+        }
+        let record = self.0.register_fresh(target, inner)?;
+        self.open_binding(&record.id)
+    }
+
+    fn recorded(&self, id: &str) -> Result<(crate::backline::Installation, Selection)> {
+        let (install, record) = self.0.owned(id)?;
+        if record.pending.is_some() {
+            return Err(Error::RecoveryRequired);
+        }
+        Ok((install, record.current()))
+    }
+
+    /// Verify the original target, physical registration, guest view, idle
+    /// state and exclusive provider. Inspect drift separately when planning.
+    pub fn open_binding(&self, id: &str) -> Result<Binding> {
+        let (install, current) = self.recorded(id)?;
+        let (_guard, status, _) = game::checked_registration(&install, &current)?;
+        exclusive(&current, &status)?;
+        Ok(Binding(current))
+    }
+
+    /// All native bindings in stable ID order. Fail closed on any unfinished
+    /// registration or unverified entry. Never enumerate third-party claims.
+    pub fn bindings(&self) -> Result<Vec<Binding>> {
+        if !self.pending_registrations()?.is_empty() {
+            return Err(Error::RecoveryRequired);
+        }
+        self.0
+            .ids()?
+            .into_iter()
+            .map(|id| self.open_binding(&id))
+            .collect()
+    }
+
+    /// A pending Backline journal excludes ordinary inspection. Only the
+    /// saved checkpoint can validate the original binding in that state.
+    pub fn open_for_recovery(&self, id: &str, saved: &Checkpoint) -> Result<(Binding, Outcome)> {
+        let (_, current) = self.recorded(id)?;
+        let outcome = reconcile(&self.0.store, &current, saved)?;
+        Ok((Binding(current), outcome))
+    }
+
+    /// Diagnostic targets only. These confer no ownership.
+    pub fn pending_registrations(&self) -> Result<Vec<Target>> {
+        Ok(self
+            .0
+            .starts()?
+            .into_iter()
+            .filter(|s| s.manager == self.0.authority)
+            .map(|s| s.selection)
+            .collect())
+    }
+
+    fn interrupted(&self, target: &Target) -> Result<Start> {
+        let start = self
+            .0
+            .start_at(&Location::from(target))?
+            .ok_or(Error::Stale)?;
+        if start.selection != *target {
+            return Err(Error::Stale);
+        }
+        Ok(start)
+    }
+
+    pub fn review_registration_recovery(&self, target: &Target) -> Result<RegistrationRecovery> {
+        let start = self.interrupted(target)?;
+        self.0.settle_start(&start, false)?;
+        Ok(RegistrationRecovery {
+            target: target.clone(),
+            revision: revision(&start)?,
+            binding_id: start.id,
+        })
+    }
+
+    /// Never calls register, edits preferences or deploys runtime files.
+    pub fn recover_registration(&self, target: &Target, approved: &str) -> Result<Option<Binding>> {
+        let start = self.interrupted(target)?;
+        if revision(&start)? != approved {
+            return Err(Error::Stale);
+        }
+        self.0
+            .settle_start(&start, true)?
+            .map(|record| self.open_binding(&record.id))
+            .transpose()
+    }
+}

@@ -151,23 +151,6 @@ pub(super) struct File {
     action: Action,
 }
 
-pub(super) fn binaries(location: &Location) -> Result<PathBuf> {
-    let files = location.game.description()?.at(&location.root)?;
-    let client = files.executable(prelude::Entry::Client);
-    Ok(client.parent().ok_or(Error::Record)?.to_owned())
-}
-
-pub(super) fn occupied(bin: &Path) -> Result<bool> {
-    for file in ["d3d12.dll", "dxgi.dll", "version.dll"] {
-        match bin.join(file).symlink_metadata() {
-            Ok(_) => return Ok(true),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => (),
-            Err(e) => return Err(e.into()),
-        }
-    }
-    Ok(false)
-}
-
 /// Limit approval to signed destinations. Once registered, require Backline
 /// to independently agree on every action and reject any other mutation.
 pub(super) fn bounds(bin: &Path, release: &Release) -> Result<Vec<File>> {

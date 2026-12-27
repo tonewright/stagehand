@@ -148,8 +148,12 @@ fn signed_native_install_repair_and_retirement() {
     }
     let base = home::root();
     if std::env::var_os(STOP).is_some() {
-        let selection: Selection =
-            serde_json::from_slice(&fs::read(base.join("binding")).unwrap()).unwrap();
+        let id = fs::read_to_string(base.join("binding")).unwrap();
+        let selection = native::Bindings::open_user()
+            .unwrap()
+            .open_binding(&id)
+            .unwrap()
+            .into_selection();
         let saved = serde_json::from_slice(&fs::read(base.join("checkpoint")).unwrap()).unwrap();
         assert_eq!(
             selection.target.root,
@@ -195,7 +199,7 @@ fn signed_native_install_repair_and_retirement() {
     );
 }
 
-fn signed_binding(store: &Deployment, game: Game) -> (Selection, PathBuf) {
+fn target_fixture(game: Game) -> (Target, PathBuf) {
     let base = home::root().join(format!("{game:?}"));
     let root = base.join("root");
     let bin = layout(game, &root);
@@ -213,23 +217,169 @@ fn signed_binding(store: &Deployment, game: Game) -> (Selection, PathBuf) {
         #[cfg(target_os = "linux")]
         environment: prefix::prefix(&base, "prefix"),
     };
+    (target, bin)
+}
+
+#[test]
+fn provider_reopens_across_hosts() {
+    use native::Bindings;
+    use stagehand::manager::{Location, Manager};
+    const DESKTOP: &str = "STAGEHAND_FIXTURE_DESKTOP";
+    if let Ok(expected) = std::env::var(DESKTOP) {
+        let bindings = Bindings::open_user().unwrap().bindings().unwrap();
+        let ids: Vec<_> = bindings.iter().map(|b| b.id()).collect();
+        assert_eq!(ids.join(","), expected);
+        for b in bindings {
+            assert_eq!(b.selection().owner, Owner::Backline);
+            assert_eq!(
+                b.selection().users[b.id()].iter().collect::<Vec<_>>(),
+                [native::PROVIDER]
+            );
+            assert_eq!(
+                Bindings::open_user()
+                    .unwrap()
+                    .open_binding(b.id())
+                    .unwrap()
+                    .target(),
+                b.target()
+            );
+        }
+        return;
+    }
+    if home::spawned() {
+        return;
+    }
+    let mut ids = Vec::new();
+    for game in [Game::Wuwa, Game::Zzz] {
+        let (target, bin) = target_fixture(game);
+        let plan = Bindings::open_user()
+            .unwrap()
+            .review_registration(&target)
+            .unwrap();
+        let occupied = bin.join("d3d12.dll");
+        fs::write(&occupied, "unowned").unwrap();
+        assert!(
+            Bindings::open_user()
+                .unwrap()
+                .register(target.clone(), &plan.revision)
+                .is_err()
+        );
+        assert_eq!(fs::read(&occupied).unwrap(), b"unowned");
+        fs::remove_file(occupied).unwrap();
+        let binding = Bindings::open_user()
+            .unwrap()
+            .register(target.clone(), &plan.revision)
+            .unwrap();
+        let manager = Manager::new(native::PROVIDER, Location::from(&target)).unwrap();
+        assert_eq!(manager.status().unwrap()["state"], "unmanaged");
+        assert!(
+            Bindings::open_user()
+                .unwrap()
+                .register(target.clone(), &plan.revision)
+                .is_err()
+        );
+        assert!(stagehand::manager::run(&serde_json::to_vec(&serde_json::json!({
+            "version":1,"manager":"overtone","request":{"command":"inspect","target":binding.id()}
+        })).unwrap()).is_err());
+        ids.push(binding.id().to_owned());
+    }
+    ids.sort();
+    let desktop = home::root().join("desktop");
+    fs::create_dir_all(desktop.join("Roaming")).unwrap();
+    let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+    command
+        .args([
+            "--exact",
+            "shared::provider_reopens_across_hosts",
+            "--nocapture",
+        ])
+        .env(DESKTOP, ids.join(","))
+        .env("OVERTONE_HOME", &desktop)
+        .env("APPDATA", desktop.join("Roaming"));
+    let result = command.output().unwrap();
+    assert!(
+        result.status.success() && String::from_utf8_lossy(&result.stdout).contains("1 passed"),
+        "{result:?}"
+    );
+    let providers = Bindings::open_user().unwrap();
+    assert!(matches!(Bindings::open_user(), Err(Error::Busy)));
+    let damaged = home::root()
+        .join("stagehand-integrations")
+        .join(format!("{}.provider", ids[0]));
+    let bytes = fs::read(&damaged).unwrap();
+    fs::write(&damaged, b"torn").unwrap();
+    assert!(matches!(providers.bindings(), Err(Error::Record)));
+    assert_eq!(fs::read(&damaged).unwrap(), b"torn");
+    fs::write(damaged, bytes).unwrap();
+    let original = providers.open_binding(&ids[0]).unwrap();
+    let target = original.target();
+    let root = &target.root;
+    fs::rename(root, root.with_file_name("previous")).unwrap();
+    layout(target.game, root);
+    assert!(providers.open_binding(&ids[0]).is_err());
+    assert!(providers.bindings().is_err());
+}
+
+#[test]
+fn provider_never_adopts_external_records() {
+    if home::spawned() {
+        return;
+    }
+    for game in [Game::Wuwa, Game::Zzz] {
+        let (target, _) = target_fixture(game);
+        let store = home::store();
+        let foreign = store.register(target.clone()).unwrap();
+        let host = native::Bindings::open_user().unwrap();
+        assert!(host.open_binding(foreign.id()).is_err());
+        assert!(host.review_registration(&target).is_err());
+        drop(host);
+        foreign.unregister().unwrap();
+        let change = serde_json::json!({"action":"register","selection":target});
+        let call = |request: serde_json::Value| {
+            stagehand::manager::run(
+                &serde_json::to_vec(&serde_json::json!({
+                    "version":1,"manager":"overtone","request":request
+                }))
+                .unwrap(),
+            )
+            .unwrap()
+        };
+        let review = call(serde_json::json!({"command":"plan","change":change}));
+        let result = call(
+            serde_json::json!({"command":"apply","change":change,"revision":review["revision"]}),
+        );
+        let host = native::Bindings::open_user().unwrap();
+        assert!(
+            host.open_binding(result["target"].as_str().unwrap())
+                .is_err()
+        );
+        assert!(host.review_registration(&target).is_err());
+        assert!(host.bindings().unwrap().is_empty());
+    }
+}
+
+fn signed_binding(store: &Deployment, game: Game) -> (Selection, PathBuf) {
+    let (target, bin) = target_fixture(game);
+    let base = home::root().join(format!("{game:?}"));
     let private = Deployment::open(base.join("unshared")).unwrap();
     assert!(matches!(
         private.review_registration(&target),
         Err(Error::SharedStoreRequired)
     ));
-    let review = store.review_registration(&target).unwrap();
-    let id = store
-        .register_reviewed(target.clone(), &review.revision)
+    let raw = store.review_registration(&target).unwrap();
+    let review = native::Bindings::open_user()
         .unwrap()
-        .id()
-        .to_owned();
-    let selection = Selection {
-        users: [(id.clone(), [native::PROVIDER.into()].into())].into(),
-        id,
-        target,
-        owner: Owner::Backline,
-    };
+        .review_registration(&target)
+        .unwrap();
+    let host = native::Bindings::open_user().unwrap();
+    assert!(matches!(
+        host.register(target.clone(), &raw.revision),
+        Err(Error::Stale)
+    ));
+    let selection = host
+        .register(target, &review.revision)
+        .unwrap()
+        .into_selection();
     (selection, bin)
 }
 
@@ -375,11 +525,7 @@ fn signed_local_cycle(game: Game, products: &Bin) {
     assert!(native::apply(&store, &shared, &saved, |_| panic!()).is_err());
     assert_eq!(fs::read(&compiler).unwrap(), b"game original");
     // Terminate after the first real rename in this private fixture.
-    fs::write(
-        home::root().join("binding"),
-        serde_json::to_vec(&selection).unwrap(),
-    )
-    .unwrap();
+    fs::write(home::root().join("binding"), &selection.id).unwrap();
     fs::write(
         home::root().join("checkpoint"),
         serde_json::to_vec(&saved).unwrap(),
@@ -401,6 +547,14 @@ fn signed_local_cycle(game: Game, products: &Bin) {
         native::reconcile(&reopened, &selection, &saved).unwrap(),
         Outcome::RecoveryRequired
     );
+    {
+        let desktop = native::Bindings::open_user().unwrap();
+        assert!(desktop.open_binding(&selection.id).is_err());
+        assert!(desktop.open_for_recovery(&selection.id, &changed).is_err());
+        let (binding, outcome) = desktop.open_for_recovery(&selection.id, &saved).unwrap();
+        assert_eq!(outcome, Outcome::RecoveryRequired);
+        assert_eq!(binding.target(), &selection.target);
+    }
     // Alter only copies of the saved evidence. Refusals must leave the
     // original journal recoverable on the original binding.
     let mut other_directory = serde_json::to_value(&saved).unwrap();
@@ -432,6 +586,12 @@ fn signed_local_cycle(game: Game, products: &Bin) {
     // A lost answer after commit has no journal. Check the persisted
     // revision, generation and physical directory independently on reopen.
     let reopened = home::store();
+    let (binding, outcome) = native::Bindings::open_user()
+        .unwrap()
+        .open_for_recovery(&selection.id, &saved)
+        .unwrap();
+    assert_eq!(outcome, Outcome::Committed);
+    assert_eq!(binding.target(), &selection.target);
     let mut directory = fresh.directory_identity;
     directory[1] ^= 1;
     for (field, value) in [

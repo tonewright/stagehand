@@ -69,6 +69,49 @@ Backline and reconcile an interrupted response. This requires an exclusive
 Overtone binding with a complete preview. Keep both inventories and follow the
 [review and recovery rules](ONE-WAY-IN.md#review-and-apply).
 
+## Shared native bindings
+
+The launcher and Timbre use [`native::Bindings`](../src/native/provider.rs)
+in the same OS user account. Changing worktrees or `OVERTONE_HOME` leaves
+the binding ID unchanged. Backline remains the only game file writer.
+
+```rust
+// First registration, with the selected GameLocal target.
+let review = Bindings::open_user()?.review_registration(&target)?;
+// Obtain host approval and refresh the consumer inventory.
+let binding = Bindings::open_user()?.register(target, &review.revision)?;
+let id = binding.id().to_owned();
+
+// In either host, including after a restart.
+let binding = Bindings::open_user()?.open_binding(&id)?;
+let plan = game::plan(&Deployment::open_user()?, binding.selection(), operation)?;
+```
+
+Registration requires an unclaimed physical directory and empty runtime
+slots. It grants no deployment approval. Each `Bindings` value holds the
+short shared registration lock. Drop it before UI, network access, host
+callbacks or Play. Under the host's product reference lock, refresh
+`bindings()?` to enumerate verified native registrations in ID order.
+The host must still account for every consumer of the Overtone provider
+and recheck approvals before writes. An idle verified registration alone
+does not establish the health of its files. Review the intended operation.
+
+If any entry fails verification, stop instead of treating the inventory
+as empty. Discovery, raw Backline registrations, earlier host records and
+third-party managers (even one named `overtone`) cannot grant native access.
+The registry coordinates cooperating callers in one user account.
+
+| Interruption | Resume from saved evidence |
+| --- | --- |
+| Registration | Inspect `pending_registrations()`, review with `review_registration_recovery(&target)` and pass its fresh revision to `recover_registration`. An untouched reservation returns `None`. A saved exact, unused ID can finish publication. A completed registration is visible via `bindings()`. |
+| Backline registered before Stagehand saved the ID | Preserve `RegistrationUncertain`. Backline v0.1.0 cannot prove which request created the binding. Never claim it by matching paths or repeat registration. |
+| Deployment or lost apply reply | Reopen with `open_for_recovery(&id, &checkpoint)` and handle the reconciled outcome. For pending work review recovery on the original binding. Never replay apply. |
+| Play | Resume observation with the saved Backline binding ID and session. A held game excludes ordinary idle review. |
+
+This version selects signed runtimes only. Development selection needs
+trusted producer evidence and a distinct Backline runtime identity. Keep
+the signed catalog floor intact across worktree changes.
+
 ## Direct switch for both games
 
 Remove legacy WuWa and ZZZ placement in the same supported build that

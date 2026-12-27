@@ -1,5 +1,6 @@
-//! One cooperative manager per fresh registration. Never infer authority
-//! from equivalent paths, an existing receipt or a caller's product list.
+//! One private registry and lock for cooperative game registrations. Native
+//! provider authority cannot be constructed from an external manager ID.
+mod registration;
 use crate::revision::revision;
 use crate::{
     backline::*,
@@ -7,6 +8,7 @@ use crate::{
     native::{self, Checkpoint},
 };
 use cap_fs_ext::MetadataExt;
+pub(crate) use registration::Start;
 use serde::{Deserialize, Serialize};
 use std::{
     env,
@@ -15,26 +17,79 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub(super) struct Registry {
+/// Exact game root and runtime environment, including the selected Proton user.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Location {
+    pub game: Game,
+    pub root: PathBuf,
+    pub environment: Environment,
+}
+
+impl From<&Target> for Location {
+    fn from(target: &Target) -> Self {
+        Self {
+            game: target.game,
+            root: target.root.clone(),
+            environment: target.environment.clone(),
+        }
+    }
+}
+
+pub(crate) fn binaries(location: &Location) -> Result<PathBuf> {
+    let files = location.game.description()?.at(&location.root)?;
+    let client = files.executable(prelude::Entry::Client);
+    Ok(client.parent().ok_or(Error::Record)?.to_owned())
+}
+
+pub(crate) fn occupied(bin: &Path) -> Result<bool> {
+    for file in ["d3d12.dll", "dxgi.dll", "version.dll"] {
+        match bin.join(file).symlink_metadata() {
+            Ok(_) => return Ok(true),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => (),
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Ok(false)
+}
+
+// Keep existing external records and approved revisions byte-compatible.
+// The native variant has a distinct wire shape, even for the ID "overtone".
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub(crate) enum Authority {
+    Manager(String),
+    Native { provider: String },
+}
+
+impl Authority {
+    pub fn manager_id(&self) -> Result<&str> {
+        match self {
+            Self::Manager(id) => Ok(id),
+            Self::Native { .. } => Err(Error::Blocked),
+        }
+    }
+}
+
+pub(crate) struct Registry {
     pub store: Deployment,
-    pub manager: String,
-    pub(super) path: PathBuf,
+    pub authority: Authority,
+    path: PathBuf,
     _lock: File,
 }
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Record {
+pub(crate) struct Record {
     pub format: u32,
     pub id: String,
-    pub manager: String,
+    pub manager: Authority,
     pub selection: Target,
     pub pending: Option<(String, Checkpoint)>,
 }
 
 impl Record {
-    /// The CLI manages exactly one Overtone runtime reference. The external
-    /// manager is checked separately and never provided as a native owner.
+    /// One runtime provider. Manager IDs are never product references.
     pub fn current(&self) -> Selection {
         Selection {
             id: self.id.clone(),
@@ -58,6 +113,19 @@ fn regular(path: &Path) -> Result<File> {
 
 impl Registry {
     pub fn open(store: Deployment, manager: String) -> Result<Self> {
+        Self::open_as(store, Authority::Manager(manager))
+    }
+
+    pub fn provider() -> Result<Self> {
+        Self::open_as(
+            Deployment::open_user()?,
+            Authority::Native {
+                provider: native::PROVIDER.to_owned(),
+            },
+        )
+    }
+
+    fn open_as(store: Deployment, authority: Authority) -> Result<Self> {
         #[cfg(windows)]
         let parent = env::var_os("LOCALAPPDATA").map(PathBuf::from);
         #[cfg(not(windows))]
@@ -94,7 +162,7 @@ impl Registry {
         })?;
         Ok(Self {
             store,
-            manager,
+            authority,
             path,
             _lock: lock,
         })
@@ -115,24 +183,40 @@ impl Registry {
     }
 
     // Only use the validated ID returned by Backline to construct filenames.
-    pub(super) fn binding_path(&self, id: &str) -> PathBuf {
-        self.path.join(format!("{id}.json"))
+    fn suffix(&self) -> &str {
+        match self.authority {
+            Authority::Manager(_) => "json",
+            Authority::Native { .. } => "provider",
+        }
+    }
+
+    fn binding_path(&self, id: &str) -> PathBuf {
+        self.path.join(format!("{id}.{}", self.suffix()))
+    }
+
+    pub fn ids(&self) -> Result<Vec<String>> {
+        let mut ids = Vec::new();
+        for entry in fs::read_dir(&self.path)? {
+            let path = entry?.path();
+            if path.extension().is_some_and(|e| e == self.suffix()) {
+                ids.push(
+                    path.file_stem()
+                        .and_then(|s| s.to_str())
+                        .ok_or(Error::Record)?
+                        .to_owned(),
+                );
+            }
+        }
+        ids.sort();
+        Ok(ids)
     }
 
     // Only on RecoveryRequired. A normal lookup must never be replaced
     // with an unguarded path search or an imported product identity.
-    pub fn pending_id(&self, loc: &super::Location) -> Result<String> {
+    pub fn pending_id(&self, loc: &Location) -> Result<String> {
         let mut found = None;
-        for entry in fs::read_dir(&self.path)? {
-            let path = entry?.path();
-            if path.extension().is_none_or(|e| e != "json") {
-                continue;
-            }
-            let id = path
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .ok_or(Error::Record)?;
-            let Ok((_, record, _)) = self.binding(id) else {
+        for id in self.ids()? {
+            let Ok((_, record, _)) = self.binding(&id) else {
                 continue;
             };
             if record.pending.is_some()
@@ -148,7 +232,7 @@ impl Registry {
         }
         found.ok_or(Error::RecoveryRequired)
     }
-    pub fn binding(&self, id: &str) -> Result<(Installation, Record, Status)> {
+    pub fn owned(&self, id: &str) -> Result<(Installation, Record)> {
         let install = self.store.target(id)?;
         let record: Record = self
             .read_checked(&self.binding_path(install.id()))?
@@ -156,7 +240,7 @@ impl Registry {
         if record.format != 1 || record.id != id {
             return Err(Error::Record);
         }
-        if record.manager != self.manager {
+        if record.manager != self.authority {
             return Err(Error::Blocked);
         }
         if self
@@ -165,6 +249,11 @@ impl Registry {
         {
             return Err(Error::RecoveryRequired);
         }
+        Ok((install, record))
+    }
+
+    pub fn binding(&self, id: &str) -> Result<(Installation, Record, Status)> {
+        let (install, record) = self.owned(id)?;
         let status = install.status(&Snapshot::capture())?;
         if status.bindings != [id] || status.placement != record.selection.placement {
             return Err(Error::Blocked);
@@ -172,10 +261,10 @@ impl Registry {
         Ok((install, record, status))
     }
 
-    pub(super) fn new_record(&self, install: &Installation, selection: &Target) -> Record {
+    pub(crate) fn new_record(&self, install: &Installation, selection: &Target) -> Record {
         Record {
             format: 1,
-            manager: self.manager.clone(),
+            manager: self.authority.clone(),
             id: install.id().to_owned(),
             selection: selection.clone(),
             pending: None,
@@ -186,7 +275,7 @@ impl Registry {
         self.write_checked(&self.binding_path(&record.id), record, fresh)
     }
 
-    pub(super) fn read_checked<T: serde::de::DeserializeOwned + Serialize>(
+    pub(crate) fn read_checked<T: serde::de::DeserializeOwned + Serialize>(
         &self,
         path: &Path,
     ) -> Result<Option<T>> {
@@ -207,7 +296,7 @@ impl Registry {
         Ok(Some(record))
     }
 
-    pub(super) fn write_checked(
+    pub(crate) fn write_checked(
         &self,
         path: &Path,
         record: &impl Serialize,
@@ -229,7 +318,7 @@ impl Registry {
         self.sync()
     }
 
-    pub(super) fn sync(&self) -> Result<()> {
+    pub(crate) fn sync(&self) -> Result<()> {
         #[cfg(unix)]
         File::open(&self.path)?.sync_all()?;
         Ok(())
