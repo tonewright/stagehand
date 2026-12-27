@@ -49,6 +49,28 @@ drift before removal. Neither adapter reached a trapped writer. The manual
 Play reservation was cancelled before dispatch. The separate Stagehand
 fixture covers observation across processes.
 
+### Current manual Play caller
+
+The Windows trial paired Stagehand `4b2cb31` with Backline `28035ef` and
+Prelude `d9ef142`. Overtone IO retained its own Prelude `e6a5991`. The
+unmodified Overtone `0425108a0` export passed the three joint product
+cases. Its runtime host failed to compile because it still requested
+layouts, Proxy migration, rollback trials and the previous Play API.
+
+The disposable adaptation reused the Standalone caller changes and nine
+legacy writer assertions above. It kept the newer host's option checks,
+launcher evidence, consent, journal and restart logic. It replaced the
+two Play paths with one `ExternalPlayReview` and used the unchanged
+Repair revision to bind the reviewed installation. Only the test host
+processes ran. The launcher file and game clients were inert.
+
+All three joint cases passed again. Each adapter passed five signed
+runtime cases and four manual Play phases. Those phases started and
+resumed a saved observation, then repeated with a deliberately lost
+dispatch reply in a separate store. Recovery refused the wrong binding,
+stale revision and unconfirmed idle. The original hold remained until
+explicit reconciliation. Neither adapter invoked a trapped writer.
+
 The export cannot establish that [shipping callers](OVERTONE.md#direct-switch-for-both-games)
 have switched. Exercise those callers directly in Overtone, including
 known unresolved prior work, and keep the refusal and recovery tests there.
