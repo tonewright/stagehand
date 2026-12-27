@@ -8,7 +8,8 @@ use crate::{
 };
 use std::collections::BTreeMap;
 
-#[derive(Debug, Clone, Copy, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Runtime {
     pub game: Game,
     pub layout: RuntimeLayout,
@@ -60,7 +61,7 @@ pub struct Staged {
     pub runtime: Option<backline::Release>,
 }
 
-fn match_runtime(
+pub(super) fn match_runtime(
     row: &release::Release,
     target: Runtime,
     result: &backline::Release,
@@ -86,7 +87,7 @@ fn match_runtime(
     Ok(())
 }
 
-fn stamp(catalog: &backline::AcceptedCatalog) -> Stamp {
+pub(super) fn stamp(catalog: &backline::AcceptedCatalog) -> Stamp {
     Stamp {
         sequence: catalog.sequence(),
         digest: catalog.digest().to_owned(),
@@ -96,7 +97,7 @@ fn stamp(catalog: &backline::AcceptedCatalog) -> Stamp {
 impl Bin {
     // Even a refused resolve can advance Backline's floor. Never substitute
     // an empty snapshot for a read failure or ignore conflicting older floors.
-    fn observe_locked(
+    pub(super) fn observe_locked(
         &self,
         store: &Deployment,
         floors: &[Stamp],
@@ -128,7 +129,11 @@ impl Bin {
         self.resolve_locked(request, store)
     }
 
-    fn resolve_locked(&self, request: &Request, store: Option<&Deployment>) -> Result<Acquisition> {
+    pub(super) fn resolve_locked(
+        &self,
+        request: &Request,
+        store: Option<&Deployment>,
+    ) -> Result<Acquisition> {
         if let Some(store) = store {
             self.observe_locked(store, &request.floors)?;
         }
@@ -136,6 +141,7 @@ impl Bin {
         let index = self.catalog(&state, &request.floors)?;
         let mut installed = request.installed.clone();
         let mut pinned = request.pinned.clone();
+        state.constrain(request, &index, &mut installed, &mut pinned)?;
         if let Some(active) = &state.active {
             if request.priority.contains(&Product::Mcp) {
                 if let Some(existing) = installed.get(&Product::Mcp)
@@ -260,6 +266,15 @@ impl Bin {
             return Err(Error::Stale);
         }
         let release = runtime.version().to_owned();
+        if self.idle()?.suite.is_some_and(|record| {
+            record
+                .current
+                .runtime
+                .as_ref()
+                .is_some_and(|selected| selected.version != release)
+        }) {
+            return Err(Error::Stale);
+        }
         let (operation, previous) = match request.installed.get(&Product::Runtime) {
             None => (
                 Operation::Install {

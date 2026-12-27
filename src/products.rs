@@ -1,6 +1,7 @@
-//! Shared verified acquisition and standalone MCP placement in a private bin.
+//! Shared verified acquisition and coordinated product changes in a private bin.
 //! No CLI mutation surface. This pilot requires a trusted, cooperating caller and store.
 mod acquisition;
+mod transaction;
 use crate::{
     digest, identity,
     release::{self, Catalog, Contracts, Product, Stamp},
@@ -15,6 +16,9 @@ use std::{
     path::{Path, PathBuf},
 };
 use tempfile::NamedTempFile;
+pub use transaction::{
+    Inventory, Platform, ProductSet, RuntimeBuild, SetAction, SetPlan, SetStatus,
+};
 
 #[cfg(not(test))]
 fn verify(bytes: &[u8], signature: &str, floors: &[Stamp]) -> Result<Catalog> {
@@ -44,6 +48,8 @@ pub enum Error {
     Stale,
     #[error("recover the interrupted replacement first")]
     Recovery,
+    #[error("product or game activity must be resolved first")]
+    Active,
     #[error("platform signature not trusted")]
     Untrusted,
     #[error("other products still depend on this server")]
@@ -96,6 +102,8 @@ struct State {
     previous: Option<Saved>,
     #[serde(deserialize_with = "Deserialize::deserialize")]
     pending: Option<Pending>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    suite: Option<transaction::Record>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
@@ -122,6 +130,7 @@ pub struct Inspection {
     pub active: Option<Build>,
     pub previous: Option<Build>,
     pub recovery_required: bool,
+    pub products: Option<SetStatus>,
     pub stamp: Option<Stamp>,
 }
 
@@ -203,6 +212,7 @@ impl Bin {
             active: None,
             previous: None,
             pending: None,
+            suite: None,
         })?;
         Ok(bin)
     }
@@ -242,7 +252,8 @@ impl Bin {
         if let Some(floor) = &state.floor {
             Stamp::reconcile([floor])?;
         }
-        if state.format != 1
+        let format = if state.suite.is_some() { 2 } else { 1 };
+        if state.format != format
             || state.directory != self.directory
             || identity(&self.root)? != self.directory
             || state.generation == u64::MAX
@@ -253,6 +264,7 @@ impl Bin {
         {
             return Err(Error::Conflict);
         }
+        state.check_set()?;
         Ok(state)
     }
 
@@ -269,7 +281,7 @@ impl Bin {
 
     fn idle(&self) -> Result<State> {
         let state = self.state()?;
-        if state.pending.is_some() {
+        if state.recovery_required() {
             return Err(Error::Recovery);
         }
         self.check_active(&state)?;
@@ -294,7 +306,7 @@ impl Bin {
 
     fn accept_locked(&self, bytes: &[u8], signature: &str, other: &[Stamp]) -> Result<Stamp> {
         let mut state = self.state()?;
-        if state.pending.is_some() {
+        if state.recovery_required() {
             return Err(Error::Recovery);
         }
         let mut floors = other.to_vec();
@@ -349,18 +361,22 @@ impl Bin {
 
     pub fn inspect(&self) -> Result<Inspection> {
         let state = self.state()?;
-        if state.pending.is_none() {
+        if !state.recovery_required() {
             self.check_active(&state)?;
         }
         Ok(Inspection {
+            products: state.suite.as_ref().map(SetStatus::from),
+            recovery_required: state.recovery_required(),
             active: state.active,
             previous: state.previous.map(|saved| saved.build),
-            recovery_required: state.pending.is_some(),
             stamp: state.floor,
         })
     }
 
     fn review(&self, state: &State, action: Action, context: &Context) -> Result<Plan> {
+        if state.suite.is_some() {
+            return Err(Error::Shared);
+        }
         let next = match action {
             Action::Remove => {
                 if !context.remaining.is_empty() {
@@ -509,6 +525,9 @@ impl Bin {
 
     fn finish(&self) -> Result<Outcome> {
         let mut state = self.state()?;
+        if state.suite.as_ref().is_some_and(|s| s.pending.is_some()) {
+            return Err(Error::Recovery);
+        }
         let Some(pending) = state.pending.take() else {
             return Ok(Outcome::Unchanged);
         };
@@ -571,3 +590,5 @@ impl Bin {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod transaction_tests;

@@ -6,7 +6,7 @@ use ring::{
 };
 use std::sync::LazyLock;
 
-static KEY: LazyLock<Ed25519KeyPair> = LazyLock::new(|| {
+pub(super) static KEY: LazyLock<Ed25519KeyPair> = LazyLock::new(|| {
     let bytes = Ed25519KeyPair::generate_pkcs8(&SystemRandom::new()).unwrap();
     Ed25519KeyPair::from_pkcs8(bytes.as_ref()).unwrap()
 });
@@ -20,7 +20,7 @@ pub(super) fn verify(bytes: &[u8], signature: &str, floors: &[Stamp]) -> Result<
     )?)
 }
 
-fn fixture() -> (tempfile::TempDir, Bin, Context) {
+pub(super) fn fixture() -> (tempfile::TempDir, Bin, Context) {
     let target = Path::new(env!("CARGO_MANIFEST_DIR")).join("target");
     fs::create_dir_all(&target).unwrap();
     let dir = tempfile::tempdir_in(target).unwrap();

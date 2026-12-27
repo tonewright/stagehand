@@ -47,8 +47,8 @@ A pending record requires recovery before any new set can be prepared.
    current version and layout against the receipt and returns a normal game
    review. An absent release leads to Install. An existing release leads to
    Ensure. Review blockers and persist the approved [native checkpoint](ONE-WAY-IN.md)
-   before applying. This path refuses to split a set containing installers. Coordinated activation and Timbre setup still
-   require the product host and its recovery protocol.
+   before applying. This path refuses to split a set containing installers.
+   For a coordinated change use the product transaction below.
 
 Run `cargo test --locked --lib products::tests` for the inert package,
 cancellation, trust and recovery cases. The opt-in
@@ -63,6 +63,52 @@ the signed Standalone fixture through Backline. The separate
 `cargo test --locked --test parity signed_native -- --ignored` exercises
 Stagehand's checkpoint, shared-user refusal, repair, aggregate removal review,
 original restoration and borrowed settings on WuWa. No setup executable runs.
+
+## Coordinated product changes
+
+[The transaction API](../src/products/transaction.rs) uses the same updater
+lock as acquisition. The first coordinated change upgrades the private bin
+record to format 2. A format 1 reader refuses it. An old standalone MCP call
+cannot change one member of a managed set. Never open an existing product
+directory as a new bin or infer adoption from an executable name.
+
+1. Supply a trusted `Platform` with an inventory lease covering the operation.
+   Its inspection identifies the installation, revision of external consumers,
+   current Timbre release, library stamps and remaining references. Refuse
+   busy or unknown activity and unresolved setup. Include any relevant
+   change in host evidence in the revision, excluding the version field
+   reported separately. An absent installation still has a stable destination.
+2. After `stage_set`, call `plan_set` with `SetAction::Activate` and the
+   acquisition revision. Review the exact before and after products and
+   target. Refresh observations and pass the placement revision to `apply_set`.
+   Every selected version must agree on shared contracts. A library stamp
+   newer than a reader blocks the change. The new products own any library
+   migration. A runtime selection refers to Backline's verified cache.
+   A game still requires its own approved deployment. The same product
+   release can serve different compatible game layouts.
+3. Stagehand rechecks the signed bytes, platform trust, inventory and floor,
+   writes the pending set, replaces the server and invokes the Timbre adapter
+   last. The adapter receives the verified installer path and identity. It
+   must control setup exit and independently identify the installed app.
+   Starting a process proves nothing. Neither a filename nor a setup digest
+   qualifies an installed deployment writer.
+4. After an interruption inspect the pending revision, match it with the
+   saved approval and use `recover_set`. Recovery never launches setup.
+   A settled old app allows undo of the verified MCP swap. A settled new
+   app and exact server allow commit. A busy installer, an unknown version,
+   changed destination or foreign file keeps recovery pending. All consumers
+   must honor the shared lock and pending state. There is no system-wide
+   atomic rename across an external setup and a server.
+5. `Rollback` requires the previous complete set, identical membership,
+   cached packages, fresh signed eligibility and compatible library stamps.
+   `Remove` is the final product phase only, after the host has finished game
+   and integration cleanup and verified that no consumers remain. It retains
+   backups and Backline's cache. An upgrade never invokes removal.
+
+Run `cargo test --locked --lib products::transaction_tests` for install,
+upgrade, offline rollback, preservation, refusal and lost replies. The
+adapter in these tests installs only an inert version marker. No system
+installer is started.
 
 ## Standalone MCP placement
 
@@ -79,12 +125,12 @@ Ordinary update selection uses the installed numeric versions as lower bounds wh
 
 The tests also exercise contention between two Stagehand processes, copied and hard-linked records, and interrupted removal when another file has appeared at the destination. Recovery retains the journal and both files in that case.
 
-The record tracks only transactions in this new bin. It is not a general inventory of installed products. There is no adoption, multi-file commit or shared rollback across products. This prototype assumes cooperative writers and a trusted parent and state directory. It does not defend against hostile concurrent path swaps, test power loss or claim durable directory flushes. Locks against existing product implementations, held executable replacement, real ACL denial, full disks, cleanup of orphaned staging files and cache eviction remain unverified.
+The record tracks only transactions in this new bin. Discovery and adoption of pre-existing product installations remain separate work. This prototype assumes cooperative writers and a trusted parent and state directory. It does not defend against hostile concurrent path swaps, test power loss or claim durable directory flushes. Locks against existing product implementations, held executable replacement, real ACL denial, full disks, cleanup of orphaned staging files and cache eviction remain unverified.
 
 ## Integration sequence
 
 - Agree on one product priority for incompatible newest combinations and automatic-update policy inputs. Compare frozen setup, CLI and Timbre requests. Require signed per-machine command majors and mandatory operations before host-dependent setup. Add generated public payload pins, sizes and archive member metadata from their owner.
 - Share the catalog verifier below both consumers where practical. Runtime eligibility is checked after compatible selection. An incomplete newest candidate stops acquisition. A read-only Backline eligibility check would allow selection among complete candidates within the same catalog.
-- Bundle the platform verifier and helper. Version request, reply and recovery formats together. Test newer-record refusal before replacing the installed helper. Extend the shared acquisition lock to a coordinated placement journal, failure injection, progress, rollback compatibility with library stamps and process preflight before switching any contract. The products retain library migration.
+- Bundle the platform verifier and helper. Version request, reply and recovery formats together. Test newer-record refusal before replacing the installed helper. Integrate the platform adapter with a verified installation identity, process preflight, progress and an authoritative settled setup result. Validate older app removal and blocked or cancelled setup before retiring the legacy path.
 - Prove directory ownership and Play handoff as described in [game parity](PARITY.md). Never activate a second game writer. Keep the current installer and uninstaller until all callers can switch together.
 - `removal::review` checks all supplied game bindings, preserves shared users in the proposed actions and requires explicit Blender and client checks for full removal. The host must enumerate every installation, including unrelated directories that cannot be inferred from a single binding. A successful preflight grants no authority to remove files. Recheck all observations and recompute remaining actions after each binding change. Still needed are bundled Blender and client adapters, inventory discovery, ordered restoration and explicit remaining-file reports. Preserve nested libraries, archives, link targets, shared dependencies and recovery state. Silent mode must report failures. No upgrade invokes full uninstall. Exercise setup hook exit behavior with the application absent before switching it.
