@@ -49,6 +49,13 @@ fn verified(vector: &Value, index: usize, trust: &DevelopmentTrust) -> Developme
     build
         .verify_output(DevelopmentRole::Schema, text(inputs, "schema").as_bytes())
         .unwrap();
+    build
+}
+
+fn reject_edits(vector: &Value, index: usize, trust: &DevelopmentTrust, build: &DevelopmentBuild) {
+    let entry = &vector["builds"][index];
+    let inputs = &vector["inputs"];
+    let runtime = text(inputs, "runtime").as_bytes();
     assert!(
         build
             .verify_output(DevelopmentRole::Schema, runtime)
@@ -66,10 +73,10 @@ fn verified(vector: &Value, index: usize, trust: &DevelopmentTrust) -> Developme
     changed_source.push(b'\n');
     assert!(build.verify_provenance(&changed_source).is_err());
     // A parse/serialize round trip can change key order. Preserve the signed bytes.
-    let mut changed = bytes.to_vec();
+    let signature = hex::decode(text(entry, "signature")).unwrap();
+    let mut changed = text(entry, "manifest").as_bytes().to_vec();
     changed.push(b'\n');
     assert!(DevelopmentBuild::verify(trust, &changed, &signature).is_err());
-    build
 }
 
 #[path = "development_cycle.rs"]
@@ -109,6 +116,8 @@ fn read_only_producer_exchange() {
         let (vector, trust) = vector(game);
         let first = verified(&vector, 0, &trust);
         let next = verified(&vector, 1, &trust);
+        reject_edits(&vector, 0, &trust, &first);
+        reject_edits(&vector, 1, &trust, &next);
         assert_eq!(first.game(), game);
         assert_eq!(next.game(), game);
         assert_eq!(first.source_digest(), next.source_digest());

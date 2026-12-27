@@ -125,10 +125,20 @@ fn cycle(game: Game, signed: &Path) {
             current: first.id().as_str().into(),
         }),
     });
-    let select = |build: &DevelopmentBuild| {
+    // Only the simulated producer can publish. Authorization must never
+    // move the pointer to the build a caller wants.
+    let publish = |build: &DevelopmentBuild| {
         reader.enrolled.lock().unwrap().current = build.id().as_str().into();
+    };
+    // The vectors stand in for the immutable producer objects. Reopen
+    // each under independent pins, even when both builds have equal bytes.
+    let renew = |index| {
+        let pins = reader.enrolled.lock().unwrap().trust.clone();
+        let build = verified(&vector, index, &pins);
         build.authorize(reader.clone()).unwrap()
     };
+    let a = || renew(0);
+    let b = || renew(1);
     let revoke = || reader.enrolled.lock().unwrap().current.clear();
     let outputs = tempfile::tempdir_in(&root).unwrap();
     let inputs = &vector["inputs"];
@@ -141,36 +151,42 @@ fn cycle(game: Game, signed: &Path) {
     )
     .unwrap();
 
-    let a = select(&first);
-    bin.check_development(&req, &store, &a, reader.as_ref())
+    bin.check_development(&req, &store, &first, reader.as_ref())
         .unwrap();
     assert_eq!(
-        source.stage_development(&a, outputs.path()).unwrap(),
-        *a.id()
+        source.stage_development(&a(), outputs.path()).unwrap(),
+        *first.id()
     );
     fs::write(&output, b"edited").unwrap();
-    assert!(source.stage_development(&a, outputs.path()).is_err());
+    assert!(source.stage_development(&a(), outputs.path()).is_err());
     fs::write(&output, runtime).unwrap();
-    let choose = SelectDevelopment(&a);
-    let saved = checkpoint(&bin, &host, choose);
+    let saved = checkpoint(&bin, &host, SelectDevelopment(&a()));
+    // Exercise a revoked handle deliberately, including Backline's last check.
+    let revoked = a();
     revoke();
-    assert!(source.stage_development(&a, outputs.path()).is_err());
+    assert!(source.stage_development(&revoked, outputs.path()).is_err());
     assert!(
-        bin.apply_runtime_change(&req, &host, choose, &saved, |_| panic!())
-            .is_err()
+        bin.apply_runtime_change(
+            &req,
+            &host,
+            SelectDevelopment(&revoked),
+            &saved,
+            |_| panic!()
+        )
+        .is_err()
     );
+    drop(revoked);
     assert_eq!(
         install.status(&Snapshot::capture()).unwrap().origin(),
         Some(RuntimeOrigin::Signed("26.1224.0".into()))
     );
-    let a = select(&first);
-    let choose = SelectDevelopment(&a);
-    let scoped = store.with_development(&a);
+    publish(&first);
+    let scoped = store.with_development(&a());
     let raw = plan(
         &scoped,
         &selection,
         Operation::SelectDevelopment {
-            build: a.id().clone(),
+            build: first.id().clone(),
         },
     )
     .unwrap();
@@ -186,7 +202,7 @@ fn cycle(game: Game, signed: &Path) {
     let bytes = fs::read(&record).unwrap();
     fs::remove_file(&record).unwrap();
     assert!(
-        bin.apply_runtime_change(&req, &host, choose, &saved, |_| panic!())
+        bin.apply_runtime_change(&req, &host, SelectDevelopment(&a()), &saved, |_| panic!())
             .is_err()
     );
     fs::write(&record, bytes).unwrap();
@@ -194,18 +210,30 @@ fn cycle(game: Game, signed: &Path) {
     let mut newer = selected.stamp.clone();
     newer.sequence += 1;
     stale.floors.push(newer);
-    assert!(bin.review_runtime_change(&stale, &host, choose).is_err());
+    assert!(
+        bin.review_runtime_change(&stale, &host, SelectDevelopment(&a()))
+            .is_err()
+    );
     let mut changed = request(game);
     changed.pinned.insert("settings".into(), 4);
-    assert!(bin.review_runtime_change(&changed, &host, choose).is_err());
+    assert!(
+        bin.review_runtime_change(&changed, &host, SelectDevelopment(&a()))
+            .is_err()
+    );
     changed.pinned.insert("settings".into(), 3);
     assert!(
-        bin.apply_runtime_change(&changed, &host, choose, &saved, |_| panic!())
-            .is_err()
+        bin.apply_runtime_change(
+            &changed,
+            &host,
+            SelectDevelopment(&a()),
+            &saved,
+            |_| panic!()
+        )
+        .is_err()
     );
     assert!(
         native::apply(
-            &store.with_development(&a),
+            &store.with_development(&a()),
             &selection,
             &saved,
             |_| panic!()
@@ -215,13 +243,14 @@ fn cycle(game: Game, signed: &Path) {
     // Lose the producer after a real file replacement. Backline must undo
     // using the journal. Reopen through the ordinary provider registry.
     let mut wrote = false;
-    let interrupted = bin.apply_runtime_change(&req, &host, choose, &saved, |step| {
-        if step.completed == 1 {
-            wrote = true;
-            revoke();
-        }
-        true
-    });
+    let interrupted =
+        bin.apply_runtime_change(&req, &host, SelectDevelopment(&a()), &saved, |step| {
+            if step.completed == 1 {
+                wrote = true;
+                revoke();
+            }
+            true
+        });
     assert!(wrote);
     assert!(matches!(
         interrupted,
@@ -234,14 +263,13 @@ fn cycle(game: Game, signed: &Path) {
     assert_eq!(outcome, Outcome::Unchanged);
     assert!(install.pending_deployment().unwrap().is_none());
 
-    let a = select(&first);
-    let choose = SelectDevelopment(&a);
-    let saved = checkpoint(&bin, &binding(id), choose);
-    let apply = |change, saved: &native::Checkpoint| {
+    publish(&first);
+    let saved = checkpoint(&bin, &binding(id), SelectDevelopment(&a()));
+    let apply = |change: products::RuntimeChange<'_>, saved: &native::Checkpoint| {
         bin.apply_runtime_change(&req, &binding(id), change, saved, |_| true)
             .unwrap()
     };
-    assert_eq!(apply(choose, &saved), Outcome::Committed);
+    assert_eq!(apply(SelectDevelopment(&a()), &saved), Outcome::Committed);
     assert!(
         bin.review_runtime(&req, &store, &selected.revision, &selection)
             .is_err()
@@ -249,33 +277,32 @@ fn cycle(game: Game, signed: &Path) {
     assert!(install.prepare_current("26.1224.0").is_err());
     assert!(install.plan(Intent::Repair).is_err());
     assert_eq!(fs::read(&dll).unwrap(), runtime);
-    let b = select(&second);
+    publish(&second);
+    assert!(first.authorize(reader.clone()).is_err());
     assert_eq!(
-        source.stage_development(&b, outputs.path()).unwrap(),
-        *b.id()
+        source.stage_development(&b(), outputs.path()).unwrap(),
+        *second.id()
     );
     drop(outputs);
     assert!(
-        bin.review_runtime_change(&req, &host, RepairDevelopment(&b))
+        bin.review_runtime_change(&req, &host, RepairDevelopment(&b()))
             .is_err()
     );
     assert!(
-        bin.apply_runtime_change(&req, &host, SelectDevelopment(&b), &saved, |_| panic!())
+        bin.apply_runtime_change(&req, &host, SelectDevelopment(&b()), &saved, |_| panic!())
             .is_err()
     );
     // An identity-only switch must commit once even though neither file changes.
     {
-        let build = &b;
         let prior = install.status(&Snapshot::capture()).unwrap();
-        let change = SelectDevelopment(build);
-        let saved = checkpoint(&bin, &host, change);
+        let saved = checkpoint(&bin, &host, SelectDevelopment(&b()));
         let evidence = serde_json::to_value(&saved).unwrap();
         assert_eq!(evidence["origins"]["before"], json!(prior.origin()));
         assert_eq!(
             evidence["origins"]["after"],
-            json!(RuntimeOrigin::Development(build.id().clone()))
+            json!(RuntimeOrigin::Development(second.id().clone()))
         );
-        assert_eq!(apply(change, &saved), Outcome::Committed);
+        assert_eq!(apply(SelectDevelopment(&b()), &saved), Outcome::Committed);
         let (_, readback) = native::Bindings::open_user()
             .unwrap()
             .bindings_for_recovery(id, &saved)
@@ -283,20 +310,17 @@ fn cycle(game: Game, signed: &Path) {
         assert_eq!(readback, Outcome::Committed);
         let status = install.status(&Snapshot::capture()).unwrap();
         assert_eq!(status.generation, prior.generation + 1);
-        assert_eq!(status.development.as_ref(), Some(build.id()));
+        assert_eq!(status.development.as_ref(), Some(second.id()));
         assert_eq!(fs::read(&dll).unwrap(), runtime);
         assert!(
-            bin.apply_runtime_change(&req, &host, change, &saved, |_| panic!())
+            bin.apply_runtime_change(&req, &host, SelectDevelopment(&b()), &saved, |_| panic!())
                 .is_err()
         );
     }
-    let repair = RepairDevelopment(&b);
     fs::remove_file(&dll).unwrap();
-    assert_eq!(
-        apply(repair, &checkpoint(&bin, &host, repair)),
-        Outcome::Committed
-    );
-    play(&bin, &host, &second, &reader);
+    let saved = checkpoint(&bin, &host, RepairDevelopment(&b()));
+    assert_eq!(apply(RepairDevelopment(&b()), &saved), Outcome::Committed);
+    play(&bin, &host, &second, &reader, b);
     assert_eq!(
         store.accepted_catalog().unwrap().unwrap().digest(),
         floor.digest()
@@ -429,10 +453,9 @@ fn cycle(game: Game, signed: &Path) {
         assert!(!dll.exists());
     };
     remove();
-    let a = select(&first);
-    let choose = SelectDevelopment(&a);
-    let initial = checkpoint(&bin, &host, choose);
-    bin.apply_runtime_change(&req, &host, choose, &initial, |_| true)
+    publish(&first);
+    let initial = checkpoint(&bin, &host, SelectDevelopment(&a()));
+    bin.apply_runtime_change(&req, &host, SelectDevelopment(&a()), &initial, |_| true)
         .unwrap();
     revoke();
     remove();
@@ -442,7 +465,13 @@ fn cycle(game: Game, signed: &Path) {
     );
 }
 
-fn play(bin: &Bin, host: &native::Binding, build: &DevelopmentBuild, reader: &Arc<Host>) {
+fn play(
+    bin: &Bin,
+    host: &native::Binding,
+    build: &DevelopmentBuild,
+    reader: &Arc<Host>,
+    renew: impl Fn() -> DevelopmentBuild,
+) {
     let store = home::store();
     let id = host.id();
     let selection = host.selection();
@@ -451,18 +480,25 @@ fn play(bin: &Bin, host: &native::Binding, build: &DevelopmentBuild, reader: &Ar
     let install = store.target(id).unwrap();
     #[cfg(target_os = "linux")]
     let root = home::root();
-    let authorize = || {
+    let publish = || {
         reader.enrolled.lock().unwrap().current = build.id().as_str().into();
-        build.authorize(reader.clone()).unwrap()
     };
-    let b = authorize();
-    let repair = RepairDevelopment(&b);
-    let ready = bin.review_runtime_change(&req, host, repair).unwrap();
+    let authorize = || {
+        let fresh = renew();
+        assert_eq!(fresh.id(), build.id());
+        bin.check_development(&req, &store, &fresh, reader.as_ref())
+            .unwrap();
+        fresh
+    };
+    // Each simulated host operation opens its own scoped installation.
+    let scoped = || store.with_development(&authorize()).target(id).unwrap();
+    let ready = bin
+        .review_runtime_change(&req, host, RepairDevelopment(&authorize()))
+        .unwrap();
     assert!(!ready.deployment.as_ref().unwrap().changed);
     let peers = native::Bindings::open_user().unwrap().bindings().unwrap();
-    let scoped = store.with_development(&b).target(id).unwrap();
-    assert!(install.prepare_development(b.id()).is_err());
-    let hold = scoped.prepare_development(b.id()).unwrap();
+    assert!(install.prepare_development(build.id()).is_err());
+    let hold = scoped().prepare_development(build.id()).unwrap();
     assert_held(host, Activity::Prepared, ready.directory_identity);
     for peer in peers.iter().filter(|b| b.id() != id) {
         let registry = native::Bindings::open_user().unwrap();
@@ -470,7 +506,10 @@ fn play(bin: &Bin, host: &native::Binding, build: &DevelopmentBuild, reader: &Ar
         assert_eq!(status.id, peer.id());
         assert_eq!(status.activity, Activity::Idle);
     }
-    assert!(bin.review_runtime_change(&req, host, repair).is_err());
+    assert!(
+        bin.review_runtime_change(&req, host, RepairDevelopment(&authorize()))
+            .is_err()
+    );
     assert!(install.begin_dispatch(&hold.token).is_err());
     let files = game
         .description()
@@ -498,17 +537,19 @@ fn play(bin: &Bin, host: &native::Binding, build: &DevelopmentBuild, reader: &Ar
         launch.arg("-force-d3d12")
     };
     assert!(install.begin_launch(&hold.token, launch.clone()).is_err());
+    let revoked = scoped();
     reader.enrolled.lock().unwrap().current.clear();
-    assert!(scoped.begin_launch(&hold.token, launch.clone()).is_err());
+    assert!(build.authorize(reader.clone()).is_err());
+    assert!(revoked.begin_launch(&hold.token, launch.clone()).is_err());
+    drop(revoked);
     install.cancel(&hold.token).unwrap();
-    let b = authorize();
-    let scoped = store.with_development(&b).target(id).unwrap();
-    let hold = scoped.prepare_development(b.id()).unwrap();
-    let bound = scoped.begin_launch(&hold.token, launch.clone()).unwrap();
+    publish();
+    let hold = scoped().prepare_development(build.id()).unwrap();
+    let bound = scoped().begin_launch(&hold.token, launch.clone()).unwrap();
     let dispatch = bound.binding().to_owned();
     drop(bound); // No start. Reopen with just the saved ID and dispatch.
     assert_held(host, Activity::Unknown, ready.directory_identity);
-    assert!(scoped.begin_launch(&hold.token, launch).is_err());
+    assert!(scoped().begin_launch(&hold.token, launch).is_err());
     // Missing client invalidates registration status, but the saved dispatch
     // is still observable and an empty scan cannot clear the hold.
     let away = client.with_extension("away");
@@ -528,20 +569,22 @@ fn play(bin: &Bin, host: &native::Binding, build: &DevelopmentBuild, reader: &Ar
     #[cfg(windows)]
     if game == Game::Wuwa {
         let options = ["-krqlv=sd".into()];
-        let play = scoped.review_development_play(&options).unwrap();
+        let play = scoped().review_development_play(&options).unwrap();
         assert_eq!(play.deployment_revision, ready.deployment.unwrap().revision);
-        let hold = scoped.prepare_development_play(&play).unwrap();
+        let hold = scoped().prepare_development_play(&play).unwrap();
         assert!(install.begin_external_play(&hold.token, &options).is_err());
+        let revoked = scoped();
         reader.enrolled.lock().unwrap().current.clear();
-        assert!(scoped.begin_external_play(&hold.token, &options).is_err());
+        assert!(build.authorize(reader.clone()).is_err());
+        assert!(revoked.begin_external_play(&hold.token, &options).is_err());
+        drop(revoked);
         install.cancel(&hold.token).unwrap();
-        let b = authorize();
-        let scoped = store.with_development(&b).target(id).unwrap();
-        let play = scoped.review_development_play(&options).unwrap();
-        let hold = scoped.prepare_development_play(&play).unwrap();
-        let sent = scoped.begin_external_play(&hold.token, &options).unwrap();
+        publish();
+        let play = scoped().review_development_play(&options).unwrap();
+        let hold = scoped().prepare_development_play(&play).unwrap();
+        let sent = scoped().begin_external_play(&hold.token, &options).unwrap();
         assert_held(host, Activity::Unknown, ready.directory_identity);
-        assert!(scoped.begin_external_play(&hold.token, &options).is_err());
+        assert!(scoped().begin_external_play(&hold.token, &options).is_err());
         observe(id, &sent.session);
     }
 }

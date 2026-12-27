@@ -193,6 +193,9 @@ product compatibility and grants no runtime authority.
    Pass those bytes directly to Backline and verify both payloads by role.
    The producer and host must check that the snapshot covers the reviewed
    checkout, local edits, dependencies, toolchain and build arguments.
+   Record additional material inputs in the provenance document. Keep
+   the v1 manifest unchanged. A source digest cannot establish trust in
+   an external compiler or cache.
 4. Supply a runtime-only `products::Request` with priority `[Product::Runtime]`,
    `runtime: Some(Runtime { game })`, current consumer pins and trusted
    floors. Leave `installed` empty. The product bin checks compatibility
@@ -220,9 +223,12 @@ reusing a pooled checkout, even at the same path.
 ### Select, repair and play
 
 1. Attach the fresh host reader with `build.authorize(reader.clone())?`.
-   Use the returned build for this operation. Discard all scoped handles
-   before releasing the host locks. Repeat verification after consent or
-   restart. A successful evidence check alone grants no permission.
+   Use the returned build for one operation. Drop it, its scoped
+   `Deployment` and every scoped `Installation` before releasing either
+   lock. Repeat the evidence checks under fresh locks after consent or
+   restart and separately for Play review, reservation and consumption.
+   Only the producer publishes a new current ID. A successful evidence
+   check alone grants no permission.
 2. Stage through `store.source(game).stage_development(&authorized, object)`
    using the enrolled object directory. The pinned compiler must already
    be cached or supplied from a verified source. Never copy a producer file
