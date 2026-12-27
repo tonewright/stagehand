@@ -310,7 +310,12 @@ fn cycle(game: Game, signed: &Path) {
         assert_eq!(readback, Outcome::Committed);
         let status = install.status(&Snapshot::capture()).unwrap();
         assert_eq!(status.generation, prior.generation + 1);
+        assert_eq!(
+            status.last_revision.as_deref(),
+            evidence["deployment"].as_str()
+        );
         assert_eq!(status.development.as_ref(), Some(second.id()));
+        assert!(install.pending_deployment().unwrap().is_none());
         assert_eq!(fs::read(&dll).unwrap(), runtime);
         assert!(
             bin.apply_runtime_change(&req, &host, SelectDevelopment(&b()), &saved, |_| panic!())
@@ -378,9 +383,40 @@ fn cycle(game: Game, signed: &Path) {
         .open_for_recovery(id, &saved)
         .unwrap();
     assert_eq!(outcome, Outcome::RecoveryRequired);
-    // Keep the correct revision but substitute a different signed destination
-    // throughout a copy of the saved approval. Only the original can recover.
-    let mut other = serde_json::to_value(&saved).unwrap();
+    // Keep the approved revision. Neither a missing origin pair nor a
+    // different prior build with identical files can explain this journal.
+    let pending = || serde_json::to_value(install.pending_deployment().unwrap().unwrap()).unwrap();
+    let original = pending();
+    let evidence = serde_json::to_value(&saved).unwrap();
+    assert_eq!(original["revision"], evidence["deployment"]);
+    assert_eq!(original["origins"], evidence["origins"]);
+    let refuse = |altered: Value| {
+        let invalid = serde_json::from_value(altered).unwrap();
+        let registry = native::Bindings::open_user().unwrap();
+        assert!(registry.open_for_recovery(id, &invalid).is_err());
+        assert!(registry.bindings_for_recovery(id, &invalid).is_err());
+        drop(registry);
+        assert!(native::recover(&store, reopened.selection(), &invalid).is_err());
+        assert_eq!(pending(), original);
+    };
+    let mut missing = evidence.clone();
+    missing.as_object_mut().unwrap().remove("origins");
+    refuse(missing);
+    for (side, replacement) in [
+        (
+            "before",
+            json!(RuntimeOrigin::Development(first.id().clone())),
+        ),
+        ("after", json!(RuntimeOrigin::Signed("99.1.0".into()))),
+    ] {
+        for value in [Value::Null, replacement] {
+            let mut altered = evidence.clone();
+            altered["origins"][side] = value;
+            refuse(altered);
+        }
+    }
+    // Even an internally consistent substitute must match the journal.
+    let mut other = evidence;
     other["operation"]["release"] = json!("99.1.0");
     other["release"] = json!("99.1.0");
     other["origins"]["after"] = json!(RuntimeOrigin::Signed("99.1.0".into()));
@@ -395,14 +431,7 @@ fn cycle(game: Game, signed: &Path) {
         native::recover(&store, reopened.selection(), &other),
         Err(Error::Stale)
     ));
-    assert!(
-        install
-            .pending_deployment()
-            .unwrap()
-            .unwrap()
-            .origins
-            .is_some()
-    );
+    assert_eq!(pending(), original);
     native::recover(&store, reopened.selection(), &saved).unwrap();
     assert_eq!(
         native::Bindings::open_user()
