@@ -445,6 +445,18 @@ fn signed_cycle() {
     lab.apply(&lab.approve(install(Proxy)));
     let proxy = game::inspect(store, current).unwrap().inspection;
     assert_eq!(proxy.slots.iter().filter(|s| s.owned).count(), 5);
+    assert!(game::plan(store, current, Operation::install(VERSION)).is_err());
+    let keep = game::plan(
+        store,
+        current,
+        Operation::Ensure {
+            release: VERSION.into(),
+        },
+    )
+    .unwrap();
+    let preview = keep.deployment.unwrap();
+    assert_eq!(preview.layout, Some(Proxy));
+    assert!(!preview.changed);
     assert!(game::plan(store, current, MIGRATE).is_err());
     lab.stage(&MIGRATE);
     let saved = lab.approve(MIGRATE);
@@ -652,12 +664,30 @@ fn signed_fresh_standalone_borrows_support() {
     for name in [COMPILER, SCHEMA] {
         fs::copy(signed().join(name), lab.bin.join(name)).unwrap();
     }
-    lab.stage(&install(Standalone));
+    lab.stage(&Operation::install(VERSION));
     fs::write(lab.bin.join("dxgi.dll"), b"foreign").unwrap();
     let blocked = game::plan(&lab.store, &lab.current, install(Standalone)).unwrap();
     assert!(native::checkpoint(&blocked).is_err());
     fs::remove_file(lab.bin.join("dxgi.dll")).unwrap();
-    lab.apply(&lab.approve(install(Standalone)));
+    let request: Operation = serde_json::from_value(serde_json::json!({
+        "action":"install", "release": VERSION
+    }))
+    .unwrap();
+    let reviewed = game::plan(&lab.store, &lab.current, request.clone()).unwrap();
+    assert_eq!(reviewed.deployment.unwrap().layout, Some(Standalone));
+    game::recheck(
+        &lab.store,
+        &lab.current,
+        install(Standalone),
+        &reviewed.revision,
+    )
+    .unwrap();
+    lab.apply(&lab.approve(request));
+    assert_eq!(
+        fs::read(lab.bin.join("d3d12.dll")).unwrap(),
+        fs::read(signed().join("overtone-d3d12-runtime.dll")).unwrap()
+    );
+    assert!(!lab.bin.join("version.dll").exists() && !lab.bin.join("dxgi.dll").exists());
     assert!(game::plan(&lab.store, &lab.current, Operation::RollbackLayout).is_err());
     lab.apply(&lab.approve(remove()));
     for name in [COMPILER, SCHEMA] {

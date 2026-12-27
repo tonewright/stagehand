@@ -26,7 +26,14 @@ Backline `1cd93c0` includes the native changes from `1a88cee` and custody
 checks from `bb902ad`. Prelude
 remains at `40008b6`. Both Git pins can be populated locally before an
 offline build. Upgrade every writer before creating a format 2 receipt.
-Proxy remains the default. Standalone requires an explicit selection.
+For a fresh Stagehand game-local install, `Operation::install(release)` and
+the JSON `install` request with no layout select Standalone. Stagehand
+sends an explicit layout to Backline and includes it in the reviewed revision.
+Unsupported choices fail. Explicit Proxy remains available where supported.
+For existing receipts use `Ensure` to preserve the layout. Never reorder
+Backline's layout list to change the product default. Backline uses its
+first entry to interpret older receipts that predate a recorded layout.
+The ownership transfer still uses a signed Proxy baseline before migration.
 
 1. Use `discover_guarded` and compare the candidate's directory identity and
    binding IDs with the review. Register only a clean fixture or reopen an
@@ -72,7 +79,8 @@ the detached signed `index.toml`, `index.toml.sig`, compiler, schema,
 `overtone-d3d12.dll`, `overtone-d3d12-runtime.dll`, `overtone-dxgi.dll`
 and `overtone-start.dll` in the ignored `target/copy-review/signed` import.
 Run `cargo test --locked --test native_wuwa signed_ -- --ignored` for the
-native cases. The Windows transfer cases also need the helper and snapshot
+native cases. On Windows run `cargo test --locked --test parity signed_zzz -- --ignored`
+for the same default and removal on the ZZZ layout. The Windows transfer cases also need the helper and snapshot
 described in [HANDOFF.md](HANDOFF.md#fixture-evidence).
 Use an eligible catalog for the fixture version. Never bypass expiry or
 signature checks. These tests never load the modules or launch a game.

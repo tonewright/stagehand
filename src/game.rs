@@ -26,12 +26,19 @@ pub struct Selection {
     pub users: BTreeMap<String, BTreeSet<String>>,
 }
 
+// Product policy only. Backline validates support and interprets legacy receipts
+// using its original defaults. Never use this choice for an update or handoff.
+fn install_layout() -> RuntimeLayout {
+    RuntimeLayout::Standalone
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Operation {
     Inspect,
     Install {
         release: String,
+        #[serde(default = "install_layout")]
         layout: RuntimeLayout,
     },
     MigrateLayout {
@@ -52,6 +59,15 @@ pub enum Operation {
 }
 
 impl Operation {
+    /// ONE-WAY-IN for a fresh game-local install. The review always includes
+    /// the concrete layout. Unsupported targets fail without trying Proxy.
+    pub fn install(release: impl Into<String>) -> Self {
+        Self::Install {
+            release: release.into(),
+            layout: install_layout(),
+        }
+    }
+
     pub(crate) fn intent(&self) -> Option<Intent> {
         Some(match self {
             Self::Inspect => return None,

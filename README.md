@@ -2,6 +2,8 @@
 
 A shared Rust library and small JSON helper for Overtone and Timbre setup, updates, rollback, recovery and removal. Development only. Use inert disposable layouts. No live installation has been migrated.
 
+See [How Overtone uses the three libraries](docs/OVERTONE.md) for the intended product integration, current gaps and installation defaults.
+
 ## Build and test
 
 Use Rust 1.95 and Cargo. The lockfile pins Backline and its Prelude dependency. No product checkout, installed app or signing credentials are required. The current Git revisions are local to the upstream development branches. Until they are published, a cold Cargo cache needs access to those exact commits. In this workspace the populated Windows cache is under `target/cargo-home` and the Linux cache under `target/lscratch/cargo`. Set `CARGO_HOME` to the corresponding absolute path for offline builds.
@@ -40,7 +42,7 @@ Each physical result keeps its verified Steam routes in `steam`. Save the chosen
 
 For registered native or Proton fixtures, `game::inspect`, `plan` and `recheck` take a caller-opened Backline store and a selection. The matching CLI command is `review` with version 1, an absolute existing fixture `store`, `selection` (Backline id, target, owner and users by binding ID), `operation` and optional previous `revision`. Backline may create lock files in its store. These calls never register, stage, write settings, start a process or change a game or library. Successful review can report blockers. There is no game apply command.
 
-The operation's `action` accepts `inspect`, `ensure` with release, `migrate` with release and explicit addons array, `repair` or `retire` with product. Explicit layout reviews use `install` with release and layout, `migrate_layout` with layout or `rollback_layout`. For example, `{"action":"migrate_layout","layout":"standalone"}` previews a change to an owned WuWa Proxy installation. Check the returned bindings, blockers and ordered steps. Ready explicit WuWa previews include both file inventories under `deployment.local`.
+The operation's `action` accepts `inspect`, `ensure` with release, `migrate` with release and explicit addons array, `repair` or `retire` with product. A fresh game-local `install` with a release defaults to ONE-WAY-IN (`standalone`). The library equivalent is `Operation::install(release)`. A supported layout may be selected explicitly. Use `ensure` for an existing layout, `migrate_layout` with a layout for an explicit switch or `rollback_layout` to return to the saved layout. For example, `{"action":"migrate_layout","layout":"standalone"}` previews a change to an owned WuWa Proxy installation. Check the returned bindings, blockers and ordered steps. Ready explicit WuWa previews include both file inventories under `deployment.local`.
 
 WuWa uses `Deployment::open_user()` in an isolated test process with a shared local home for both owners. See [the fixture harness](tests/fixtures/home.rs). A custody refusal can include `next_step`. For `review_retirement`, use the read-only `retirement` command with version 1, the existing fixture `store` and the old binding's `id`. This inspects a displaced registration. It never removes files, quarantines a receipt or registers the replacement.
 

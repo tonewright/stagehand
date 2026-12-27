@@ -42,6 +42,36 @@ fn idle() -> Snapshot {
 }
 
 #[test]
+fn fresh_install_defaults_to_one_way_in_only() {
+    use serde_json::json;
+    let request = json!({"action":"install","release":"26.1224.0"});
+    let implicit: Operation = serde_json::from_value(request.clone()).unwrap();
+    for op in [implicit, Operation::install("26.1224.0")] {
+        assert_eq!(
+            serde_json::to_value(op).unwrap(),
+            json!({"action":"install","release":"26.1224.0","layout":"standalone"})
+        );
+    }
+    for game in [Game::Wuwa, Game::Zzz] {
+        assert!(
+            game.runtime_layouts(Placement::GameLocal)
+                .contains(&RuntimeLayout::Standalone)
+        );
+    }
+    let mut explicit = request;
+    explicit["layout"] = json!("proxy");
+    let proxy: Operation = serde_json::from_value(explicit.clone()).unwrap();
+    assert_eq!(serde_json::to_value(proxy).unwrap(), explicit);
+    for invalid in [
+        json!({"action":"migrate_layout"}),
+        json!({"action":"ensure","release":"26.1224.0","layout":"standalone"}),
+        json!({"action":"install","release":"26.1224.0","layout":null}),
+    ] {
+        assert!(serde_json::from_value::<Operation>(invalid).is_err());
+    }
+}
+
+#[test]
 fn recorded_first_no_reselection_or_ambiguous_parent() {
     for game in [Game::Wuwa, Game::Zzz] {
         let d = scratch();
@@ -313,6 +343,51 @@ fn retire() -> Operation {
     Operation::Retire {
         product: "timbre".into(),
     }
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "requires detached signed import in target/copy-review/signed"]
+fn signed_zzz_uses_the_same_fresh_install_default() {
+    let d = scratch();
+    let (store, selection, bin) = registered(d.path(), Game::Zzz);
+    let import = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/copy-review/signed");
+    let install = Operation::install("26.1224.0");
+    let Operation::Install { release, layout } = &install else {
+        unreachable!()
+    };
+    let source = store.source(selection.target.game, Some(*layout)).unwrap();
+    let resolved = source.resolve(release, &import).unwrap();
+    assert_eq!(source.stage(release, &import).unwrap(), resolved);
+    let review = plan(&store, &selection, install).unwrap();
+    assert!(review.blockers.is_empty());
+    let preview = review.deployment.unwrap();
+    assert_eq!(preview.layout, Some(RuntimeLayout::Standalone));
+    let target = store.target(&selection.id).unwrap();
+    target
+        .apply(
+            Intent::Install {
+                release: resolved.version().into(),
+                layout: RuntimeLayout::Standalone,
+            },
+            &preview.revision,
+        )
+        .unwrap();
+    assert_eq!(
+        fs::read(bin.join("d3d12.dll")).unwrap(),
+        fs::read(import.join("overtone-d3d12-runtime.dll")).unwrap()
+    );
+    assert!(!bin.join("version.dll").exists() && !bin.join("dxgi.dll").exists());
+    let removal = plan(&store, &selection, retire()).unwrap();
+    assert!(removal.blockers.is_empty());
+    target
+        .apply(Intent::Remove, &removal.deployment.unwrap().revision)
+        .unwrap();
+    assert_eq!(fs::read_dir(bin).unwrap().count(), 1);
+    assert_eq!(
+        fs::read(selection.target.library.join("profile")).unwrap(),
+        b"save"
+    );
 }
 
 #[cfg(windows)]
