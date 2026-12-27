@@ -238,18 +238,23 @@ fn signed_local_cycle(game: Game, products: &Bin) {
     let current = inspect(&store, &selection).unwrap();
     assert_eq!(current.status.layout, Some(RuntimeLayout::Standalone));
     assert!(current.status.rollback_release.is_none());
-    let keep = approval(Operation::Ensure {
+    let ensure = Operation::Ensure {
         release: "26.1224.0".into(),
-    });
+    };
+    let keep = approval(ensure.clone());
     assert_eq!(
         native::apply(&store, &selection, &keep, |_| true).unwrap(),
         Outcome::Unchanged
     );
     assert!(plan(&store, &selection, Operation::RollbackLayout).is_err());
     fs::remove_file(&schema).unwrap();
-    let missing = plan(&store, &selection, Operation::Repair).unwrap();
-    assert!(matches!(missing.disposition, Disposition::Blocked));
-    assert!(native::checkpoint(&missing).is_err());
+    for action in [Operation::Repair, ensure] {
+        let missing = plan(&store, &selection, action).unwrap();
+        assert!(matches!(missing.disposition, Disposition::Blocked));
+        assert!(native::checkpoint(&missing).is_err());
+    }
+    assert!(native::apply(&store, &selection, &keep, |_| panic!()).is_err());
+    assert!(!schema.exists());
     fs::copy(import.join("overtone.settings.json"), &schema).unwrap();
     fs::remove_file(bin.join("d3d12.dll")).unwrap();
     let repair = approval(Operation::Repair);
@@ -290,6 +295,30 @@ fn signed_local_cycle(game: Game, products: &Bin) {
         fs::read(import.join("overtone.settings.json")).unwrap()
     );
     assert_eq!(fs::read_dir(bin).unwrap().count(), 3);
+    // A second retirement should preserve the absence of a borrowed file.
+    let reinstall = approval(Operation::install("26.1224.0"));
+    native::apply(&store, &selection, &reinstall, |_| true).unwrap();
+    fs::remove_file(&schema).unwrap();
+    let absent = removal::review(&store, &retirement).unwrap();
+    let revision = absent
+        .revision
+        .expect("missing borrowed settings must not block removal");
+    let removal::Target::Reviewed { review } = &absent.targets[0] else {
+        panic!("expected game review")
+    };
+    let saved = native::checkpoint(review).unwrap();
+    fs::write(&schema, b"foreign").unwrap();
+    assert!(removal::recheck(&store, &retirement, &revision).is_err());
+    assert!(native::apply(&store, &selection, &saved, |_| panic!()).is_err());
+    assert_eq!(fs::read(&schema).unwrap(), b"foreign");
+    fs::remove_file(&schema).unwrap();
+    removal::recheck(&store, &retirement, &revision).unwrap();
+    assert_eq!(
+        native::apply(&store, &selection, &saved, |_| true).unwrap(),
+        Outcome::Committed
+    );
+    assert!(!schema.exists());
+    assert_eq!(fs::read(&compiler).unwrap(), b"game original");
     assert_eq!(
         fs::read(selection.target.library.join("archive.zip")).unwrap(),
         b"archive"

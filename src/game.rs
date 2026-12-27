@@ -292,22 +292,28 @@ pub fn plan(store: &Deployment, selection: &Selection, operation: Operation) -> 
                 blockers.push(Blocker::SharedBinding);
             }
         }
-        // A missing borrowed dependency is still someone else's file.
-        // Recreating it could turn a later retirement into a deletion.
-        let repair_missing = |slot: &Occupant| {
-            matches!(operation, Operation::Repair)
-                && slot.sha256.is_none()
-                && preview
-                    .local
-                    .as_ref()
-                    .is_some_and(|local| !local.before.borrowed.contains(&slot.name))
+        // Repair may replace missing owned files. Final removal can leave
+        // a missing borrowed dependency absent, but must never recreate it.
+        let allowed_missing = |slot: &Occupant| {
+            let Some(local) = &preview.local else {
+                return false;
+            };
+            if slot.sha256.is_some() || local.before.files.contains_key(slot.name) {
+                return false;
+            }
+            let borrowed = local.before.borrowed.contains(&slot.name);
+            match operation {
+                Operation::Repair => !borrowed,
+                Operation::Retire { .. } => borrowed && !local.after.files.contains_key(slot.name),
+                _ => false,
+            }
         };
         if !preview.ready()
             || !inspection.conflicts.is_empty()
             || inspection
                 .slots
                 .iter()
-                .any(|slot| slot.drifted && !repair_missing(slot))
+                .any(|slot| slot.drifted && !allowed_missing(slot))
         {
             blockers.push(Blocker::Conflict)
         }

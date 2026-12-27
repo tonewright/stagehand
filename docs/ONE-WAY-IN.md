@@ -59,6 +59,9 @@ The ownership transfer still uses a signed Proxy baseline before migration.
    format 1 Backline Proxy receipt can migrate. Ordinary `Migrate` concerns
    legacy file adoption and cannot authorize this switch. Fresh Standalone
    has no rollback history. Only missing managed files qualify for repair.
+   A missing required borrowed file blocks repair and Ensure. Final removal
+   can proceed if the receipt identifies the file as borrowed and both
+   inventories show it absent. If the file reappears, review removal again.
 4. After approval, persist the serialized `native::checkpoint(&review)`
    result durably in trusted product state. Keep one outstanding change per
    directory. Stagehand rechecks the full review and checkpoint before
