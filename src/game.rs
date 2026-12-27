@@ -25,28 +25,14 @@ pub struct Selection {
     pub users: BTreeMap<String, BTreeSet<String>>,
 }
 
-// Product policy only. Backline validates support and interprets legacy receipts
-// using its original defaults. Never use this choice for an update.
-pub(crate) fn install_layout() -> RuntimeLayout {
-    RuntimeLayout::Standalone
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Operation {
     Inspect,
-    Install {
-        release: String,
-        #[serde(default = "install_layout")]
-        layout: RuntimeLayout,
-    },
-    Ensure {
-        release: String,
-    },
+    Install { release: String },
+    Ensure { release: String },
     Repair,
-    Retire {
-        product: String,
-    },
+    Retire { product: String },
 }
 
 impl Operation {
@@ -55,16 +41,14 @@ impl Operation {
     pub fn install(release: impl Into<String>) -> Self {
         Self::Install {
             release: release.into(),
-            layout: install_layout(),
         }
     }
 
     pub(crate) fn intent(&self) -> Option<Intent> {
         Some(match self {
             Self::Inspect => return None,
-            Self::Install { release, layout } => Intent::Install {
+            Self::Install { release } => Intent::Install {
                 release: release.clone(),
-                layout: *layout,
             },
             Self::Ensure { release } => Intent::Ensure {
                 release: release.clone(),
@@ -100,7 +84,7 @@ pub enum Disposition {
 pub struct Review {
     pub selection: Selection,
     pub directory_identity: [u64; 2],
-    pub supported_layouts: &'static [RuntimeLayout],
+    pub supports_standalone: bool,
     pub operation: Operation,
     pub status: Status,
     pub inspection: Inspection,
@@ -116,7 +100,7 @@ pub struct Preview {
     pub bindings: Vec<String>,
     pub changed: bool,
     pub layout: Option<RuntimeLayout>,
-    pub local: Option<LayoutPreview>,
+    pub local: Option<DeploymentPreview>,
     pub steps: Vec<Step>,
     pub original_compiler: Option<String>,
     pub revision: String,
@@ -295,10 +279,10 @@ pub fn plan(store: &Deployment, selection: &Selection, operation: Operation) -> 
     let mut review = Review {
         selection: selection.clone(),
         directory_identity: registered.directory_identity,
-        supported_layouts: registered
+        supports_standalone: registered
             .target
             .game
-            .runtime_layouts(registered.target.placement),
+            .supports_standalone(registered.target.placement),
         operation,
         status,
         inspection,

@@ -14,8 +14,9 @@ must route all game writes through Stagehand and one Backline user store.
    Stop on known competing work, uncertain ownership or an unresolved transfer.
    Backline no longer checks Overtone's private store.
 2. Select signed bytes with [products](PRODUCTS.md). Use `Runtime::fresh`
-   for a new binding and retain the recorded release and layout as input for
-   updates. Use `Bin::review_runtime` to connect acquisition to the game
+   for a new binding. For updates supply the game and recorded release,
+   then verify the receipt and returned Standalone layout. Requests with
+   a layout field are rejected. Use `Bin::review_runtime` to connect acquisition to the game
    preview. The lower-level `native::stage` accepts a signed local import.
 3. Review `Operation::install(release)` on a clean runtime slot, `Ensure`
    on an existing receipt, `Repair` for missing owned files or `Retire`
@@ -50,7 +51,7 @@ The host must surface any prior work it knows about before registration.
 
 Backline rejects layout-less WuWa deployments and interprets old
 layout-less ZZZ receipts as Standalone. A supported v1 ZZZ receipt keeps
-its format through repair. Stagehand requires a complete `LayoutPreview`
+its format through repair. Stagehand requires a complete `DeploymentPreview`
 for every native write. A missing preview stops execution.
 Recreate approvals from a new review. The checkpoint now records expected
 owned files explicitly. Do not convert an old approval or discard pending

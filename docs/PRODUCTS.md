@@ -20,9 +20,10 @@ A pending record requires recovery before any new set can be prepared.
    products in priority order, current contracts and installed versions.
    A managed MCP version comes from the bin. If it stays in place, its
    current signed row must match the installed bytes and constrains the set.
-   Use `Runtime::fresh(game)` only for new installs. For updates supply the
-   layout on the owner's receipt. Omit the runtime target for a development
-   runtime staying in place.
+   Use `Runtime { game }` or `Runtime::fresh(game)`. For updates supply the
+   recorded version under `installed`. Layout is verified from the signed
+   selection and receipt. Omit the runtime target for a development runtime
+   staying in place.
 3. Resolution can advance Backline's catalog. Stagehand gives Backline the
    exact signed bytes and signature in private scratch, compares the version,
    layout, names, URLs, lengths and digests, and leaves the extracted compiler

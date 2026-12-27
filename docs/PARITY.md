@@ -8,7 +8,7 @@ Compared Overtone at checkout 9aa5c0061 (WuWa table 15 and ZZZ table 11), Backli
 - WuWa starts Wuthering Waves.exe and deploys beside Client/Binaries/Win64/Client-Win64-Shipping.exe. Legacy install wrote dxcompiler.dll, overtone.settings.json, d3d12.dll, dxgi.dll and version.dll. ReShade moved to dxgi.reshade.dll and returned to dxgi.dll on removal. OptiScaler moved from d3d12.dll to winmm.dll and stayed there.
 - ZZZ starts ZenlessZoneZero.exe in the root. Legacy install wrote dxcompiler.dll, overtone.settings.json and the runtime as d3d12.dll. No dxgi.dll or version.dll.
 - Both saved the earlier compiler under overtone-chain/kept/game. Replacing the deployed compiler with a simulated game patch before legacy removal left the patch in place and removed the saved older compiler. A synthetic compiler cannot prove restoration against the actual pinned DXC digest.
-- The independent fixtures in tests/parity.rs recreate these occupants. Backline inspection sees the files as unowned, reports the WuWa chain and refuses an exclusively held compiler. A patch invalidates review. See the [subsequent signed copy test](COPY-TEST.md) for staging, migration and restoration on the game layouts.
+- The independent fixtures in tests/parity.rs recreate these occupants. Backline inspection sees the files as unowned, reports the WuWa chain and refuses an exclusively held compiler. A patch invalidates review. See the [subsequent signed copy test](COPY-TEST.md) for staging, refusal of unowned files and restoration.
 
 ## Coordination before adoption
 
@@ -34,7 +34,8 @@ Compared Overtone at checkout 9aa5c0061 (WuWa table 15 and ZZZ table 11), Backli
 
 ## Standalone host check
 
-The Windows trial used Stagehand `26a6eec`, Backline `936ccff` and a
+The Windows trial passed on Stagehand `26a6eec` with Backline `936ccff`
+and Stagehand `ca36b08` with Backline `9027df0`. Both used a
 disposable export of Overtone `4a0f3b79b`. Only the export was adapted.
 The trial removed custody lookups, layout switching and the rollback trial
 from the shared host. Current Play checked a ready unchanged Repair preview

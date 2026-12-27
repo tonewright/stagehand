@@ -48,23 +48,23 @@ fn idle() -> Snapshot {
 }
 
 #[test]
-fn fresh_install_defaults_to_one_way_in_only() {
+fn only_game_and_release_select_standalone() {
     use serde_json::json;
     let request = json!({"action":"install","release":"26.1224.0"});
     let implicit: Operation = serde_json::from_value(request.clone()).unwrap();
     for op in [implicit, Operation::install("26.1224.0")] {
-        assert_eq!(
-            serde_json::to_value(op).unwrap(),
-            json!({"action":"install","release":"26.1224.0","layout":"standalone"})
-        );
+        assert_eq!(serde_json::to_value(op).unwrap(), request);
     }
     for game in [Game::Wuwa, Game::Zzz] {
-        assert_eq!(
-            game.runtime_layouts(Placement::GameLocal),
-            &[RuntimeLayout::Standalone]
-        );
+        assert!(game.supports_standalone(Placement::GameLocal));
+        let target = stagehand::products::Runtime::fresh(game);
+        let mut input = serde_json::to_value(target).unwrap();
+        assert_eq!(input, json!({"game": game}));
+        input["layout"] = json!("standalone");
+        assert!(serde_json::from_value::<stagehand::products::Runtime>(input).is_err());
     }
     for invalid in [
+        json!({"action":"install","release":"26.1224.0","layout":"standalone"}),
         json!({"action":"install","release":"26.1224.0","layout":"proxy"}),
         json!({"action":"migrate_layout","layout":"standalone"}),
         json!({"action":"rollback_layout"}),
@@ -73,6 +73,18 @@ fn fresh_install_defaults_to_one_way_in_only() {
         json!({"action":"install","release":"26.1224.0","layout":null}),
     ] {
         assert!(serde_json::from_value::<Operation>(invalid).is_err());
+    }
+}
+
+#[test]
+fn guarded_game_discovery_requires_the_shared_store() {
+    let dir = scratch();
+    let private = Deployment::open(dir.path().join("private")).unwrap();
+    for game in [Game::Wuwa, Game::Zzz] {
+        assert!(matches!(
+            stagehand::discovery::discover_guarded(&private, game, &Sources::default()),
+            Err(Error::SharedStoreRequired)
+        ));
     }
 }
 
@@ -361,10 +373,10 @@ fn signed_zzz_uses_the_same_fresh_install_default() {
     let (store, selection, bin) = registered(d.path(), Game::Zzz);
     let import = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/copy-review/signed");
     let install = Operation::install("26.1224.0");
-    let Operation::Install { release, layout } = &install else {
+    let Operation::Install { release } = &install else {
         unreachable!()
     };
-    let source = store.source(selection.target.game, Some(*layout)).unwrap();
+    let source = store.source(selection.target.game);
     use stagehand::{
         products::{self, Bin, Request, Runtime},
         release::{self, Product, Stamp},
@@ -439,7 +451,6 @@ fn signed_zzz_uses_the_same_fresh_install_default() {
         .apply(
             Intent::Install {
                 release: resolved.version().into(),
-                layout: RuntimeLayout::Standalone,
             },
             &preview.revision,
         )
@@ -538,7 +549,10 @@ fn only_backline_deploys_the_demo_and_shared_users_prevent_removal() {
     let d = scratch();
     let (store, mut s, bin) = registered(d.path(), Game::Example);
     let install = store.target(&s.id).unwrap();
-    store.stage(Game::Example, "demo-1", d.path()).unwrap();
+    store
+        .source(Game::Example)
+        .stage("demo-1", d.path())
+        .unwrap();
     let ensure = Intent::Ensure {
         release: "demo-1".into(),
     };
@@ -601,7 +615,10 @@ fn removal_checks_all_games_and_only_the_requested_scope() {
     second.root = d.path().join("two");
     let other_bin = layout(Game::Example, &second.root);
     let (_, second, _) = bind(store.clone(), second, other_bin.clone());
-    store.stage(Game::Example, "demo-1", d.path()).unwrap();
+    store
+        .source(Game::Example)
+        .stage("demo-1", d.path())
+        .unwrap();
     for game in [&first, &second] {
         let install = store.target(&game.id).unwrap();
         install
@@ -719,7 +736,10 @@ fn cli_rechecks_review_and_refuses_newer_requests() {
     missing["store"] = json!(dir.path().join("absent"));
     assert!(invoke(&missing).get("error").is_some());
     assert!(!dir.path().join("absent").exists());
-    store.stage(Game::Example, "demo-1", dir.path()).unwrap();
+    store
+        .source(Game::Example)
+        .stage("demo-1", dir.path())
+        .unwrap();
     let mut removal = json!({"version":1,"command":"review_removal","store":dir.path().join("state"),
         "request":{"product":"timbre","scope":{"kind":"everything","blender":"busy","clients":"absent"},"games":[s]}});
     let blocked = invoke(&removal);

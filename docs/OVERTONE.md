@@ -14,8 +14,7 @@ call Stagehand. They should never write game files behind Backline's back.
 ## How much Stagehand knows about games
 
 The shared transaction code takes a game identity and a verified binding.
-It selects Standalone for both games and asks Backline which targets
-support it. One product bin can serve multiple games. Each directory has
+It asks Backline whether the target supports Standalone. One product bin can serve multiple games. Each directory has
 a separate receipt and recovery checkpoint.
 
 The discovery adapter uses Backline's `discovery_hints()` to filter launcher
@@ -36,7 +35,7 @@ define allowed deployment destinations and capabilities.
    validates support and the signed payload. Show the plan and recheck the
    approved revision before applying it through the owner. Never guess a
    layout from a filename.
-3. **Update.** Use Ensure with the recorded layout. Stop on unsupported
+3. **Update.** Verify the Standalone receipt before Ensure. Stop on unsupported
    prior state. Never change layout or start a legacy writer.
 4. **Play.** Reuse the current deployment when it is ready. Backline holds
    the installation during launch and observation. Prelude can start the
@@ -55,8 +54,10 @@ bytes to `stage_set`, then review and apply the product set. Reconcile any
 pending product change before touching a game. Resolve again for the runtime
 alone against each receipt and pass that fresh revision to `review_runtime`.
 The original acquisition revision expires when the product set changes.
-Keep the requested game, observed release and layout from the
-same fresh inventory. Request a separate `game::plan` for repair.
+Use `Runtime { game }` and `Operation::install(release)`. Omit layout
+from both requests. Verify `Review::supports_standalone`, the observed
+release and the returned layout against the same fresh inventory.
+Regenerate approvals after the API change. Request a separate `game::plan` for repair.
 Use `removal::review` across the full inventory before retirement. Recheck all observations after user interaction.
 
 Use [native](../src/native.rs) to save the approved checkpoint, apply through
@@ -109,7 +110,7 @@ Use the `stagehand::backline` re-export for a single Backline-owned
 Windows WuWa GameLocal binding with one product owner and current signed
 Standalone. Never fall back to another route.
 
-1. Check `target.supports_external_current()` for availability. Hold the
+1. Check `target.supports_external_play()` for availability. Hold the
    authoritative reference lease and verify registration, absence of competing work,
    launcher path, identity and hash, installation, user, route, tools,
    pending updates and current options.
@@ -117,7 +118,7 @@ Standalone. Never fall back to another route.
    `native::checkpoint` and an unchanged deployment. An `Ensure` preview
    has a different purpose and cannot supply this revision. Never apply
    a repair as part of Play.
-2. Drop Backline read guards. Call `Installation::review_external_current`
+2. Drop Backline read guards. Call `Installation::review_external_play`
    with all graphics options and exactly one verified tier. Match its
    `preflight` to the fresh route, release and generation to the receipt,
    and `deployment_revision` to the Backline repair preview's revision.
@@ -125,9 +126,9 @@ Standalone. Never fall back to another route.
    `ImplicitUnconfirmed`, get explicit consent to an unknown renderer.
    Even a DX12 request cannot establish the active renderer.
 3. Recheck consent and observations, release read guards and call
-   `prepare_external_current`. Refresh host evidence while reserved without
+   `prepare_external_play`. Refresh host evidence while reserved without
    nesting another Backline review. Cancel a known unused reservation on
-   a host change. Pass fresh options to `begin_external_current` once.
+   a host change. Pass fresh options to `begin_external_play` once.
 4. Save the binding ID and `dispatch.session` privately. Start polling
    `observe_with_snapshot` before inviting one manual Play. On restart,
    reopen that binding and resume the same session. Running may only be

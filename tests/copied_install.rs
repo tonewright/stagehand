@@ -72,8 +72,11 @@ impl Case {
         }
         let store = home::store();
         let signed = lab.join("signed");
-        let resolved = store.resolve(game, version, &signed).unwrap();
-        assert_eq!(store.stage(game, version, &signed).unwrap(), resolved);
+        let resolved = store.source(game).resolve(version, &signed).unwrap();
+        assert_eq!(
+            store.source(game).stage(version, &signed).unwrap(),
+            resolved
+        );
         let install = store.register(target.clone()).unwrap();
         let id = install.id().to_owned();
         let selection = Selection {
@@ -106,7 +109,6 @@ impl Case {
         );
         let intent = Intent::Install {
             release: version.into(),
-            layout: RuntimeLayout::Standalone,
         };
         assert!(matches!(
             self.install.apply(intent, &plan.revision),
@@ -219,7 +221,6 @@ fn copied_slots_refuse_unowned_files_and_restore_fresh_install() {
         let fresh = Case::new(game, &lab, &removed, version);
         let intent = Intent::Install {
             release: version.clone(),
-            layout: RuntimeLayout::Standalone,
         };
         let approved = fresh.install.plan(intent).unwrap();
         assert!(approved.ready());

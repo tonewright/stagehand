@@ -521,14 +521,12 @@ impl Bin {
             if acquisition::stamp(&observed) != *index.stamp() {
                 return Err(Error::Stale);
             }
-            let source = store
-                .source(target.game, Some(target.layout))?
-                .at_catalog(&observed);
+            let source = store.source(target.game).at_catalog(&observed);
             if !source.missing(&rt.version)?.is_empty() {
                 return Err(Error::Conflict);
             }
             let runtime = source.stage(&rt.version, Path::new(""))?;
-            acquisition::match_runtime(row, target, &runtime)?;
+            acquisition::match_runtime(row, &runtime)?;
         }
         Ok(())
     }

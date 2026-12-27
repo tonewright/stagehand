@@ -5,7 +5,7 @@
 //! Never accept a checkpoint or an ownership claim from an untrusted request.
 use crate::{
     backline::{
-        Action, Activity, Deployment, Error, Installation, LayoutImage, Placement, Progress,
+        Action, Activity, Deployment, Error, FileInventory, Installation, Placement, Progress,
         Result, RuntimeLayout, Snapshot, Status,
     },
     game::{self, Operation, Owner, Review, Selection},
@@ -39,11 +39,10 @@ fn exclusive(selection: &Selection, status: &Status) -> Result<()> {
         return Err(Error::Held(status.activity));
     }
     if selection.target.placement != Placement::GameLocal
-        || selection
+        || !selection
             .target
             .game
-            .runtime_layouts(selection.target.placement)
-            .is_empty()
+            .supports_standalone(selection.target.placement)
         || status.placement != Placement::GameLocal
         || selection.owner != Owner::Backline
         || status.id != selection.id
@@ -66,8 +65,10 @@ type Choice<'a> = (RuntimeLayout, &'a str);
 fn desired<'a>(status: &'a Status, operation: &'a Operation) -> Result<Option<Choice<'a>>> {
     let current = status.layout.zip(status.release.as_deref());
     Ok(match (operation, current) {
-        (Operation::Install { layout, release }, None) if status.release.is_none() => {
-            Some((*layout, release))
+        (Operation::Install { release }, None)
+            if status.release.is_none() && status.layout.is_none() =>
+        {
+            Some((RuntimeLayout::Standalone, release))
         }
         (Operation::Ensure { release }, Some((layout, _))) => Some((layout, release)),
         (Operation::Repair, Some(_)) => current,
@@ -91,7 +92,7 @@ pub fn stage(
     let Some((layout, version)) = desired(status, operation)? else {
         return Err(Error::Setup("removal requires no package"));
     };
-    let source = store.source(current.target.game, Some(layout))?;
+    let source = store.source(current.target.game);
     let resolved = source.resolve(version, import)?;
     let catalog = store.accepted_catalog()?.ok_or(Error::Stale)?;
     let source = source.at_catalog(&catalog);
@@ -135,7 +136,7 @@ fn observed(review: &Review) -> Files {
         .collect()
 }
 
-fn inventory(image: &LayoutImage) -> Files {
+fn inventory(image: &FileInventory) -> Files {
     image
         .files
         .iter()

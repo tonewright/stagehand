@@ -171,7 +171,7 @@ fn kuro_local_files_invalidate_external_upgrade_and_prevent_activation() {
     let base = dir.path();
     let store = open(base);
     for version in [A, B] {
-        store.stage(GAME, version, base).unwrap();
+        store.source(GAME).stage(version, base).unwrap();
     }
     change(base, &selection, ensure(A), &[Blocker::RegistrationOnly]);
     let first = verify_selection(base, &selection, A);
@@ -267,7 +267,7 @@ fn upgrade_rollback_repair_then_retire_preserves_the_original_and_the_damaged_co
     let base = dir.path();
     let store = open(base);
     for version in [A, B] {
-        store.stage(GAME, version, base).unwrap();
+        store.source(GAME).stage(version, base).unwrap();
     }
     change(base, &selection, ensure(A), &[Blocker::RegistrationOnly]);
     let first = verify_selection(base, &selection, A);
@@ -343,7 +343,7 @@ fn local_borrowed_file_cannot_be_upgraded_or_deleted() {
     fs::write(&slot, A).unwrap();
     let store = open(base);
     for version in [A, B] {
-        store.stage(GAME, version, base).unwrap();
+        store.source(GAME).stage(version, base).unwrap();
     }
     let install = store.target(&selection.id).unwrap();
     assert_eq!(
@@ -367,7 +367,7 @@ fn detach_one_prefix_keep_the_other_until_final_retirement() {
     let (dir, mut selection) = fixture(Placement::ManagedExternal);
     let base = dir.path();
     let store = open(base);
-    store.stage(GAME, A, base).unwrap();
+    store.source(GAME).stage(A, base).unwrap();
     change(base, &selection, ensure(A), &[Blocker::RegistrationOnly]);
     let runtime = verify_selection(base, &selection, A);
     let primary = store.target(&selection.id).unwrap();
@@ -440,14 +440,16 @@ fn interrupted_upgrade_reopens_at_a_before_retrying_b() {
     let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     let (dir, selection) = fixture(Placement::ManagedExternal);
     let base = dir.path();
-    open(base).stage(GAME, A, base).unwrap();
+    open(base).source(GAME).stage(A, base).unwrap();
     change(base, &selection, ensure(A), &[Blocker::RegistrationOnly]);
     let old = verify_selection(base, &selection, A);
     assert!(matches!(
-        open(base).stage_with_progress(GAME, B, base, |_| false),
+        open(base)
+            .source(GAME)
+            .stage_with_progress(B, base, |_| false),
         Err(Error::Cancelled)
     ));
-    open(base).stage(GAME, B, base).unwrap();
+    open(base).source(GAME).stage(B, base).unwrap();
     let update_until = |point: &str, code| {
         let review = game::plan(
             &open(base),

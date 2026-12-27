@@ -86,7 +86,7 @@ impl Pilot {
         let store = Deployment::open(state.join("backline"))?;
         let directory = identity(&target.root)?;
         let install = store.register(target)?;
-        store.stage(Game::Example, "demo-1", &base)?;
+        store.source(Game::Example).stage("demo-1", &base)?;
         install
             .plan(Intent::Ensure {
                 release: "demo-1".into(),

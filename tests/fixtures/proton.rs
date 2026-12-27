@@ -229,7 +229,7 @@ fn cooperating_client() {
     owner.review(&id, Operation::Inspect).unwrap();
     let store = Deployment::open(base.join("state/backline")).unwrap();
     let install = store.target(&id).unwrap();
-    store.stage(Game::Example, "demo-2", &base).unwrap();
+    store.source(Game::Example).stage("demo-2", &base).unwrap();
     handoff::delayed(&base, &owner, &install, "demo-1");
     for version in ["demo-2", "demo-1"] {
         let release = version.to_string();

@@ -12,16 +12,12 @@ use std::collections::BTreeMap;
 #[serde(deny_unknown_fields)]
 pub struct Runtime {
     pub game: Game,
-    pub layout: RuntimeLayout,
 }
 
 impl Runtime {
-    /// For an update, supply the recorded layout instead.
+    /// For updates, also supply the installed release from the receipt.
     pub fn fresh(game: Game) -> Self {
-        Self {
-            game,
-            layout: crate::game::install_layout(),
-        }
+        Self { game }
     }
 }
 
@@ -61,12 +57,8 @@ pub struct Staged {
     pub runtime: Option<backline::Release>,
 }
 
-pub(super) fn match_runtime(
-    row: &release::Release,
-    target: Runtime,
-    result: &backline::Release,
-) -> Result<()> {
-    if result.layout() != Some(target.layout) || result.version() != row.version {
+pub(super) fn match_runtime(row: &release::Release, result: &backline::Release) -> Result<()> {
+    if result.layout() != Some(RuntimeLayout::Standalone) || result.version() != row.version {
         return Err(Error::Stale);
     }
     for file in result.artifacts() {
@@ -184,7 +176,7 @@ impl Bin {
             if row.product == Product::Runtime {
                 let target = request.runtime.ok_or(Error::Conflict)?;
                 let store = store.ok_or(Error::Conflict)?;
-                let source = store.source(target.game, Some(target.layout))?;
+                let source = store.source(target.game);
                 let temp = tempfile::tempdir_in(&self.root)?;
                 let (bytes, signature) = index.signed();
                 fs::write(temp.path().join("index.toml"), bytes)?;
@@ -200,7 +192,7 @@ impl Bin {
                     return Err(Error::Stale);
                 }
                 let source = source.at_catalog(&observed);
-                match_runtime(row, target, &resolved)?;
+                match_runtime(row, &resolved)?;
                 plan.missing_runtime = source.missing(&row.version)?;
                 if !plan
                     .missing_runtime
@@ -277,13 +269,7 @@ impl Bin {
             return Err(Error::Stale);
         }
         let (operation, previous) = match request.installed.get(&Product::Runtime) {
-            None => (
-                Operation::Install {
-                    release,
-                    layout: target.layout,
-                },
-                None,
-            ),
+            None => (Operation::install(release), None),
             Some(Installed::Release { version }) => {
                 (Operation::Ensure { release }, Some(version.as_str()))
             }
@@ -291,7 +277,7 @@ impl Bin {
         };
         let review = game::plan(store, current, operation)?;
         if review.status.release.as_deref() != previous
-            || review.status.layout != previous.map(|_| target.layout)
+            || review.status.layout != previous.map(|_| RuntimeLayout::Standalone)
             || self
                 .observe_locked(store, &request.floors)?
                 .as_ref()
@@ -396,9 +382,7 @@ impl Bin {
             if stamp(&observed) != plan.stamp {
                 return Err(Error::Stale);
             }
-            let source = store
-                .source(target.game, Some(target.layout))?
-                .at_catalog(&observed);
+            let source = store.source(target.game).at_catalog(&observed);
             if source.stage(expected.version(), import)? != *expected {
                 return Err(Error::Stale);
             }

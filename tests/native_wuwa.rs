@@ -217,12 +217,12 @@ fn signed_manual_play_on_fresh_standalone_holds_until_resolved() {
         assert_eq!(activity, Activity::Unknown);
         assert!(reopened.status(&snapshot).unwrap().hold_revision.is_some());
         assert!(reopened.plan(Intent::Remove).is_err());
-        assert!(reopened.review_external_current(&options).is_err());
+        assert!(reopened.review_external_play(&options).is_err());
         return;
     }
     let lab = Lab::new();
     let target = lab.store.target(&lab.current.id).unwrap();
-    assert!(lab.current.target.supports_external_current());
+    assert!(lab.current.target.supports_external_play());
     let settings = target.settings(Edit::Paths).unwrap();
     target.configure(settings.edit, &settings.revision).unwrap();
     let fresh = Operation::install(VERSION);
@@ -234,7 +234,7 @@ fn signed_manual_play_on_fresh_standalone_holds_until_resolved() {
     let preview = ready.deployment.unwrap();
     assert!(!preview.changed);
     let route = target.preflight_external(&options).unwrap();
-    let play = target.review_external_current(&options).unwrap();
+    let play = target.review_external_play(&options).unwrap();
     assert_eq!(play.preflight, route);
     assert_eq!(Some(&play.release), ready.status.release.as_ref());
     assert_eq!(play.deployment_revision, preview.revision);
@@ -244,26 +244,20 @@ fn signed_manual_play_on_fresh_standalone_holds_until_resolved() {
         GraphicsSelection::ImplicitUnconfirmed
     );
     assert!(target.preflight(&options).is_err());
-    let hold = target.prepare_external_current(&play).unwrap();
+    let hold = target.prepare_external_play(&play).unwrap();
     assert!(
         target
-            .begin_external_current(&hold.token, &["-dx12".into(), "-krqlv=sd".into()])
+            .begin_external_play(&hold.token, &["-dx12".into(), "-krqlv=sd".into()])
             .is_err()
     );
     // The test controls the sole dispatcher and did not ask for a start.
     target.cancel(&hold.token).unwrap();
 
-    let next = target.review_external_current(&options).unwrap();
+    let next = target.review_external_play(&options).unwrap();
     assert_eq!(next, play);
-    let hold = target.prepare_external_current(&next).unwrap();
-    let sent = target
-        .begin_external_current(&hold.token, &options)
-        .unwrap();
-    assert!(
-        target
-            .begin_external_current(&hold.token, &options)
-            .is_err()
-    );
+    let hold = target.prepare_external_play(&next).unwrap();
+    let sent = target.begin_external_play(&hold.token, &options).unwrap();
+    assert!(target.begin_external_play(&hold.token, &options).is_err());
     fs::write(
         saved,
         serde_json::to_vec(&(&lab.current.id, &sent.session)).unwrap(),
@@ -451,7 +445,7 @@ fn registration_and_shared_use_do_not_authorize_deployment() {
     }
     let lab = Lab::new();
     let review = game::inspect(&lab.store, &lab.current).unwrap();
-    assert_eq!(review.supported_layouts, &[Standalone]);
+    assert!(review.supports_standalone);
     assert!(native::checkpoint(&review).is_err());
     let mut shared = lab.current.clone();
     shared
