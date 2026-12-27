@@ -66,11 +66,47 @@ inventory before retirement. Recheck all observations after user interaction.
 
 Use [native](../src/native.rs) to save the approved checkpoint, apply through
 Backline and reconcile an interrupted response. This requires an exclusive
-Overtone binding with a complete preview. Backline `dc16156` supplies both
+Overtone binding with a complete preview. Backline `2783c42` supplies both
 inventories for ready explicit WuWa and ZZZ deployments. Existing layout-less
 operations without a complete preview stay blocked. Check `uses_overtone_custody()`
 before planning under a read guard. Only the WuWa adapter handles the ownership
 exchange. There is no Proxy migration or layout rollback for ZZZ.
+
+## Manual Kuro Play for an existing binding
+
+Use the `stagehand::backline` re-export. Choose the route from the receipt
+before asking for consent. A migrated binding with a saved Proxy rollback
+uses the [migration trial](HANDOFF.md). A fresh, explicit Windows WuWa
+Standalone binding with no rollback can use the following current Play
+flow without opening a transfer session. Stop on any refusal.
+
+1. Check `target.supports_external_current()` for availability. Hold the
+   authoritative reference lease and verify writer exclusion, launcher
+   identity, installation, user, tools, pending updates and current options.
+   Review `Operation::Repair` through Stagehand. Require a valid
+   `native::checkpoint` and an unchanged deployment. Never apply a repair
+   as part of Play.
+2. Call `Installation::review_external_current` with the complete graphics
+   and tier choices. Match its release and generation to the receipt and
+   its `deployment_revision` to the Backline repair preview's revision.
+   Bind the entire result and host evidence to one-use consent. Explain
+   that implicit graphics leave the renderer unknown.
+3. Recheck consent and observations, release read guards and call
+   `prepare_external_current`. Refresh host evidence while reserved without
+   nesting another Backline review. Cancel a known unused reservation on
+   a host change. Pass fresh options to `begin_external_current` once.
+4. Persist the session privately and start `observe_with_snapshot` before
+   inviting one manual Play. Never issue a second start. On a lost reply,
+   inspect the hold. A timeout, wrapper exit or empty initial survey leaves
+   it unresolved. Only reconcile an abandoned hold by its exact revision
+   after independently confirming all delayed starts have stopped.
+
+The [Windows signed fixture](../tests/native_wuwa.rs) exercises changed
+options, token reuse and a delayed start with no client. Run
+`cargo test --locked --test native_wuwa signed_manual_play -- --ignored`
+with the [detached import](ONE-WAY-IN.md#reproduction). It starts no game
+or launcher. ZZZ still needs shared exclusion of legacy writers before
+shipping deployment can switch owners.
 
 ## Joint Overtone and Timbre cutover
 

@@ -25,7 +25,7 @@ the Kuro comparison, HDR10 risk and graphics-tool limitations.
 
 ## Native Backline deployment
 
-Backline `dc16156` includes the native changes from `1a88cee` and custody
+Backline `2783c42` includes the native changes from `1a88cee` and custody
 checks from `bb902ad`. Prelude
 is pinned at `d9ef142`. Both Git pins can be populated locally before an
 offline build. Upgrade every writer before creating a format 2 receipt.
@@ -173,7 +173,7 @@ The [Windows transfer tests](HANDOFF.md) cover the following interfaces.
 | Owner | Interface exercised | Remaining work |
 | --- | --- | --- |
 | Overtone `3f02cb492` | Reviewed v1 handoff, separate delegation case and [writer qualification](QUALIFICATION.md). | Supply trusted published writers and coordinate the installed inventory. |
-| Backline `dc16156` | Native signed layouts, shared custody locks, reviewed replacement registration and revision-bound recovery. | Qualify the physical binding and shared user store before live deployment. |
+| Backline `2783c42` | Native signed layouts, shared custody locks, reviewed replacement registration and revision-bound recovery. | Qualify the physical binding and shared user store before live deployment. |
 | Prelude `d9ef142` | Kuro parent discovery, directory identity and activity through Backline. | Keep an independently started Kuro session observable. No change to dispatch is needed for this comparison. Process visibility cannot confirm runtime initialization. |
 
 For a future launcher-owned start, keep WuWa preflight and use Backline's

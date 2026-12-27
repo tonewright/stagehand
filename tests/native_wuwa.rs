@@ -210,6 +210,71 @@ impl Lab {
     }
 }
 
+#[cfg(windows)]
+#[test]
+#[ignore = "requires detached signed WuWa import in target/copy-review/signed"]
+fn signed_manual_play_on_fresh_standalone_holds_until_resolved() {
+    use stagehand::backline::{Activity, Edit, GraphicsSelection};
+    if home::spawned() {
+        return;
+    }
+    let lab = Lab::new();
+    let target = lab.store.target(&lab.current.id).unwrap();
+    assert!(lab.current.target.supports_external_current());
+    let settings = target.settings(Edit::Paths).unwrap();
+    target.configure(settings.edit, &settings.revision).unwrap();
+    let fresh = Operation::install(VERSION);
+    lab.stage(&fresh);
+    lab.apply(&lab.approve(fresh));
+
+    let ready = game::plan(&lab.store, &lab.current, Operation::Repair).unwrap();
+    native::checkpoint(&ready).unwrap();
+    let preview = ready.deployment.unwrap();
+    assert!(!preview.changed && ready.status.rollback_release.is_none());
+    let options = ["-krqlv=sd".into()];
+    let play = target.review_external_current(&options).unwrap();
+    assert_eq!(play.deployment_revision, preview.revision);
+    assert_eq!(play.generation, ready.status.generation);
+    assert_eq!(
+        play.preflight.graphics,
+        GraphicsSelection::ImplicitUnconfirmed
+    );
+    assert!(target.preflight(&options).is_err());
+    let hold = target.prepare_external_current(&play).unwrap();
+    assert!(
+        target
+            .begin_external_current(&hold.token, &["-dx12".into(), "-krqlv=sd".into()])
+            .is_err()
+    );
+    // The test controls the sole dispatcher and did not ask for a start.
+    target.cancel(&hold.token).unwrap();
+
+    let next = target.review_external_current(&options).unwrap();
+    let hold = target.prepare_external_current(&next).unwrap();
+    let sent = target
+        .begin_external_current(&hold.token, &options)
+        .unwrap();
+    assert!(
+        target
+            .begin_external_current(&hold.token, &options)
+            .is_err()
+    );
+    let reopened = home::store().target(&lab.current.id).unwrap();
+    // No launcher or client runs. An empty first poll cannot release the hold.
+    let (activity, snapshot) = reopened.observe_with_snapshot(&sent.session).unwrap();
+    assert_eq!(activity, Activity::Unknown);
+    let status = reopened.status(&snapshot).unwrap();
+    assert_eq!(status.generation, next.generation);
+    assert!(reopened.plan(Intent::Remove).is_err());
+    assert!(reopened.review_external_current(&options).is_err());
+    // Only the inert host can establish that no delayed starts remain.
+    reopened
+        .reconcile_cancelled(&status.hold_revision.unwrap())
+        .unwrap();
+    lab.apply(&lab.approve(remove()));
+    lab.preserved();
+}
+
 #[test]
 fn replaced_directory_requires_separate_retirement_and_registration_reviews() {
     use serde_json::{Value, json};
