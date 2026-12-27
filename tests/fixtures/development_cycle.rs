@@ -212,6 +212,31 @@ fn cycle(game: Game, signed: &Path) {
         )
         .is_err()
     );
+    // Lose the producer after a real file replacement. Backline must undo
+    // using the journal. Reopen through the ordinary provider registry.
+    let mut wrote = false;
+    let interrupted = bin.apply_runtime_change(&req, &host, choose, &saved, |step| {
+        if step.completed == 1 {
+            wrote = true;
+            revoke();
+        }
+        true
+    });
+    assert!(wrote);
+    assert!(matches!(
+        interrupted,
+        Err(products::Error::Deployment(Error::Blocked))
+    ));
+    let (_, outcome) = native::Bindings::open_user()
+        .unwrap()
+        .open_for_recovery(id, &saved)
+        .unwrap();
+    assert_eq!(outcome, Outcome::Unchanged);
+    assert!(install.pending_deployment().unwrap().is_none());
+
+    let a = select(&first);
+    let choose = SelectDevelopment(&a);
+    let saved = checkpoint(&bin, &binding(id), choose);
     let apply = |change, saved: &native::Checkpoint| {
         bin.apply_runtime_change(&req, &binding(id), change, saved, |_| true)
             .unwrap()
@@ -271,91 +296,11 @@ fn cycle(game: Game, signed: &Path) {
         apply(repair, &checkpoint(&bin, &host, repair)),
         Outcome::Committed
     );
-    let ready = bin.review_runtime_change(&req, &host, repair).unwrap();
-    assert!(!ready.deployment.as_ref().unwrap().changed);
-    let scoped = store.with_development(&b).target(id).unwrap();
-    assert!(install.prepare_development(b.id()).is_err());
-    let hold = scoped.prepare_development(b.id()).unwrap();
-    assert!(bin.review_runtime_change(&req, &host, repair).is_err());
-    assert!(install.begin_dispatch(&hold.token).is_err());
-    let files = game
-        .description()
-        .unwrap()
-        .at(&selection.target.root)
-        .unwrap();
-    #[cfg(windows)]
-    let launch = prelude::Launch::windows(files);
-    #[cfg(target_os = "linux")]
-    let launch = {
-        let Environment::Proton { prefix, .. } = &selection.target.environment else {
-            unreachable!()
-        };
-        fs::write(root.join("proton"), b"inert").unwrap();
-        prelude::Launch::umu(
-            files,
-            prelude::Prefix::open(prefix).unwrap(),
-            prelude::Umu::new(std::env::current_exe().unwrap(), &root),
-        )
-    };
-    let launch = if game == Game::Wuwa {
-        launch.arg("-dx12").arg("-krqlv=sd")
-    } else {
-        launch.arg("-force-d3d12")
-    };
-    assert!(install.begin_launch(&hold.token, launch.clone()).is_err());
-    revoke();
-    assert!(scoped.begin_launch(&hold.token, launch.clone()).is_err());
-    install.cancel(&hold.token).unwrap();
-    let b = select(&second);
-    let scoped = store.with_development(&b).target(id).unwrap();
-    let hold = scoped.prepare_development(b.id()).unwrap();
-    let bound = scoped.begin_launch(&hold.token, launch.clone()).unwrap();
-    let dispatch = bound.binding().to_owned();
-    drop(bound); // No start. Reopen with just the saved ID and dispatch.
-    assert!(scoped.begin_launch(&hold.token, launch).is_err());
-    let reopened = home::store().target(id).unwrap();
-    reopened.observe_with_snapshot(&dispatch).unwrap();
-    reopened
-        .reconcile_cancelled(
-            &reopened
-                .status(&Snapshot::capture())
-                .unwrap()
-                .hold_revision
-                .unwrap(),
-        )
-        .unwrap();
-    #[cfg(windows)]
-    if game == Game::Wuwa {
-        let options = ["-krqlv=sd".into()];
-        let play = scoped.review_development_play(&options).unwrap();
-        assert_eq!(play.deployment_revision, ready.deployment.unwrap().revision);
-        let hold = scoped.prepare_development_play(&play).unwrap();
-        assert!(install.begin_external_play(&hold.token, &options).is_err());
-        revoke();
-        assert!(scoped.begin_external_play(&hold.token, &options).is_err());
-        install.cancel(&hold.token).unwrap();
-        let b = select(&second);
-        let scoped = store.with_development(&b).target(id).unwrap();
-        let play = scoped.review_development_play(&options).unwrap();
-        let hold = scoped.prepare_development_play(&play).unwrap();
-        let sent = scoped.begin_external_play(&hold.token, &options).unwrap();
-        assert!(scoped.begin_external_play(&hold.token, &options).is_err());
-        install.observe_with_snapshot(&sent.session).unwrap();
-        install
-            .reconcile_cancelled(
-                &install
-                    .status(&Snapshot::capture())
-                    .unwrap()
-                    .hold_revision
-                    .unwrap(),
-            )
-            .unwrap();
-    }
+    play(&bin, &host, &second, &reader);
     assert_eq!(
         store.accepted_catalog().unwrap().unwrap().digest(),
         floor.digest()
     );
-    drop(scoped);
     revoke();
     let acquisition = bin.resolve_set(&req, Some(&store)).unwrap().revision;
     let back = ReturnToSigned {
@@ -402,6 +347,16 @@ fn cycle(game: Game, signed: &Path) {
     native::recover(&store, reopened.selection(), &saved).unwrap();
     assert_eq!(fs::read(&dll).unwrap(), runtime);
     let bin = open();
+    assert!(matches!(
+        bin.review_runtime_change(
+            &req,
+            &binding(id),
+            ReturnToSigned {
+                acquisition: "stale"
+            },
+        ),
+        Err(products::Error::Stale)
+    ));
     let fresh = checkpoint(&bin, &binding(id), back);
     assert_eq!(
         bin.apply_runtime_change(&req, &host, back, &fresh, |_| true)
@@ -412,6 +367,9 @@ fn cycle(game: Game, signed: &Path) {
         install.status(&Snapshot::capture()).unwrap().origin(),
         Some(RuntimeOrigin::Signed("26.1224.0".into()))
     );
+    // The signed Play path is usable again without a producer or a new binding.
+    let hold = install.prepare_current("26.1224.0").unwrap();
+    install.cancel(&hold.token).unwrap();
     let remove = || {
         let review = plan(
             &store,
@@ -438,4 +396,93 @@ fn cycle(game: Game, signed: &Path) {
         fs::read(selection.target.library.join("archive.zip")).unwrap(),
         b"archive"
     );
+}
+
+fn play(bin: &Bin, host: &native::Binding, build: &DevelopmentBuild, reader: &Arc<Host>) {
+    let store = home::store();
+    let id = host.id();
+    let selection = host.selection();
+    let game = host.target().game;
+    let req = request(game);
+    let install = store.target(id).unwrap();
+    #[cfg(target_os = "linux")]
+    let root = home::root();
+    let authorize = || {
+        reader.enrolled.lock().unwrap().current = build.id().as_str().into();
+        build.authorize(reader.clone()).unwrap()
+    };
+    let b = authorize();
+    let repair = RepairDevelopment(&b);
+    let ready = bin.review_runtime_change(&req, host, repair).unwrap();
+    assert!(!ready.deployment.as_ref().unwrap().changed);
+    let scoped = store.with_development(&b).target(id).unwrap();
+    assert!(install.prepare_development(b.id()).is_err());
+    let hold = scoped.prepare_development(b.id()).unwrap();
+    assert!(bin.review_runtime_change(&req, host, repair).is_err());
+    assert!(install.begin_dispatch(&hold.token).is_err());
+    let files = game
+        .description()
+        .unwrap()
+        .at(&selection.target.root)
+        .unwrap();
+    #[cfg(windows)]
+    let launch = prelude::Launch::windows(files);
+    #[cfg(target_os = "linux")]
+    let launch = {
+        let Environment::Proton { prefix, .. } = &selection.target.environment else {
+            unreachable!()
+        };
+        fs::write(root.join("proton"), b"inert").unwrap();
+        prelude::Launch::umu(
+            files,
+            prelude::Prefix::open(prefix).unwrap(),
+            prelude::Umu::new(std::env::current_exe().unwrap(), &root),
+        )
+    };
+    let launch = if game == Game::Wuwa {
+        launch.arg("-dx12").arg("-krqlv=sd")
+    } else {
+        launch.arg("-force-d3d12")
+    };
+    assert!(install.begin_launch(&hold.token, launch.clone()).is_err());
+    reader.enrolled.lock().unwrap().current.clear();
+    assert!(scoped.begin_launch(&hold.token, launch.clone()).is_err());
+    install.cancel(&hold.token).unwrap();
+    let b = authorize();
+    let scoped = store.with_development(&b).target(id).unwrap();
+    let hold = scoped.prepare_development(b.id()).unwrap();
+    let bound = scoped.begin_launch(&hold.token, launch.clone()).unwrap();
+    let dispatch = bound.binding().to_owned();
+    drop(bound); // No start. Reopen with just the saved ID and dispatch.
+    assert!(scoped.begin_launch(&hold.token, launch).is_err());
+    observe(id, &dispatch);
+    #[cfg(windows)]
+    if game == Game::Wuwa {
+        let options = ["-krqlv=sd".into()];
+        let play = scoped.review_development_play(&options).unwrap();
+        assert_eq!(play.deployment_revision, ready.deployment.unwrap().revision);
+        let hold = scoped.prepare_development_play(&play).unwrap();
+        assert!(install.begin_external_play(&hold.token, &options).is_err());
+        reader.enrolled.lock().unwrap().current.clear();
+        assert!(scoped.begin_external_play(&hold.token, &options).is_err());
+        install.cancel(&hold.token).unwrap();
+        let b = authorize();
+        let scoped = store.with_development(&b).target(id).unwrap();
+        let play = scoped.review_development_play(&options).unwrap();
+        let hold = scoped.prepare_development_play(&play).unwrap();
+        let sent = scoped.begin_external_play(&hold.token, &options).unwrap();
+        assert!(scoped.begin_external_play(&hold.token, &options).is_err());
+        observe(id, &sent.session);
+    }
+}
+
+fn observe(id: &str, session: &str) {
+    // No process was started. Reopen on the plain store to observe and
+    // reconcile the exact abandoned hold without consulting the producer.
+    let reopened = home::store().target(id).unwrap();
+    reopened.observe_with_snapshot(session).unwrap();
+    let status = reopened.status(&Snapshot::capture()).unwrap();
+    reopened
+        .reconcile_cancelled(&status.hold_revision.unwrap())
+        .unwrap();
 }
