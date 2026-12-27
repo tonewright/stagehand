@@ -422,20 +422,42 @@ fn signed_local_cycle(game: Game, products: &Bin) {
         assert_eq!(repaired["format"], 1);
         assert!(repaired["current"].get("layout").is_none());
     }
+    let signed_schema = fs::read(&schema).unwrap();
     fs::remove_file(&schema).unwrap();
-    let absent = removal::review(&store, &retirement).unwrap();
-    let revision = absent
-        .revision
-        .expect("missing borrowed settings must not block removal");
-    let removal::Target::Reviewed { review } = &absent.targets[0] else {
-        panic!("expected game review")
+    let review_absence = || {
+        let absent = removal::review(&store, &retirement).unwrap();
+        let revision = absent
+            .revision
+            .expect("missing borrowed settings must not block removal");
+        let removal::Target::Reviewed { review } = &absent.targets[0] else {
+            panic!("expected game review")
+        };
+        let local = review.deployment.as_ref().unwrap().local.as_ref().unwrap();
+        let name = "overtone.settings.json";
+        assert!(local.before.borrowed.contains(&name));
+        assert!(!local.before.files.contains_key(name));
+        assert!(!local.after.files.contains_key(name));
+        assert!(local.after.borrowed.is_empty());
+        (revision, native::checkpoint(review).unwrap())
     };
-    let saved = native::checkpoint(review).unwrap();
-    fs::write(&schema, b"foreign").unwrap();
-    assert!(removal::recheck(&store, &retirement, &revision).is_err());
-    assert!(native::apply(&store, &selection, &saved, |_| panic!()).is_err());
-    assert_eq!(fs::read(&schema).unwrap(), b"foreign");
-    fs::remove_file(&schema).unwrap();
+    // The approval covers absence, even if the exact signed bytes return.
+    let installed = inspect(&store, &selection).unwrap().revision;
+    for bytes in [b"foreign".as_slice(), signed_schema.as_slice()] {
+        let (revision, saved) = review_absence();
+        fs::write(&schema, bytes).unwrap();
+        assert!(matches!(
+            removal::recheck(&store, &retirement, &revision),
+            Err(Error::Stale)
+        ));
+        assert!(matches!(
+            native::apply(&store, &selection, &saved, |_| panic!()),
+            Err(Error::Stale)
+        ));
+        assert_eq!(fs::read(&schema).unwrap(), bytes);
+        fs::remove_file(&schema).unwrap();
+        assert_eq!(inspect(&store, &selection).unwrap().revision, installed);
+    }
+    let (revision, saved) = review_absence();
     removal::recheck(&store, &retirement, &revision).unwrap();
     assert_eq!(
         native::apply(&store, &selection, &saved, |_| true).unwrap(),

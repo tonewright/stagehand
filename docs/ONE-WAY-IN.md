@@ -38,7 +38,9 @@ must route all game writes through Stagehand and one Backline user store.
 6. Detach users and bindings before final removal. Track ownership from
    the approved placements and retained owned files. Disabled tools can
    appear in both inventories without becoming owned. Leave borrowed files
-   alone, even when missing. Restore saved originals.
+   alone, even when missing. If a borrowed file returns after review, stop
+   and review removal again, even if its hash matches the signed release.
+   Restore saved originals.
    Keep the library, archives and recovery evidence.
 
 ## Unsupported state

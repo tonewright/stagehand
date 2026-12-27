@@ -34,8 +34,8 @@ Compared Overtone at checkout 9aa5c0061 (WuWa table 15 and ZZZ table 11), Backli
 
 ## Standalone host check
 
-The Windows trial passed on Stagehand `26a6eec` with Backline `936ccff`
-and Stagehand `ca36b08` with Backline `9027df0`. Both used a
+The Windows trial passed on Stagehand `26a6eec` with Backline `936ccff`,
+`ca36b08` with `9027df0` and `60ab264` with `28035ef`. Each used a
 disposable export of Overtone `4a0f3b79b`. Only the export was adapted.
 The trial removed custody lookups, layout switching and the rollback trial
 from the shared host. Current Play checked a ready unchanged Repair preview
