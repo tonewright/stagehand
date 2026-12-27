@@ -9,18 +9,6 @@ use crate::{
 use serde_json::{Value, json};
 
 impl Registry {
-    pub(super) fn register(
-        &self,
-        selection: &Target,
-        revision: &str,
-    ) -> Result<(Installation, Record)> {
-        let install = self.store.register_reviewed(selection.clone(), revision)?;
-        let record = self.new_record(&install, selection);
-        self.save(&record, true)
-            .map_err(|_| Error::RegistrationUncertain)?;
-        Ok((install, record))
-    }
-
     pub(super) fn commit(
         &self,
         record: &mut Record,
@@ -84,8 +72,8 @@ impl Registry {
                 {
                     return Ok(response);
                 }
-                let (install, _) = self.register(selection, &plan.revision)?;
-                return Ok(json!({"target":install.id()}));
+                let record = self.register_fresh(selection.clone(), plan.revision)?;
+                return Ok(json!({"target":record.id}));
             }
             Change::Deploy { target, .. }
             | Change::Paths { target }

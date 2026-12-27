@@ -145,22 +145,23 @@ impl Bindings {
 
     pub fn review_registration_recovery(&self, target: &Target) -> Result<RegistrationRecovery> {
         let start = self.interrupted(target)?;
-        self.0.settle_start(&start, false)?;
+        let binding_id = self.0.review_start(&start)?;
         Ok(RegistrationRecovery {
             target: target.clone(),
-            revision: revision(&start)?,
-            binding_id: start.id,
+            revision: revision(&(&start, &binding_id))?,
+            binding_id,
         })
     }
 
     /// Never calls register, edits preferences or deploys runtime files.
     pub fn recover_registration(&self, target: &Target, approved: &str) -> Result<Option<Binding>> {
         let start = self.interrupted(target)?;
-        if revision(&start)? != approved {
+        let binding_id = self.0.review_start(&start)?;
+        if revision(&(&start, &binding_id))? != approved {
             return Err(Error::Stale);
         }
         self.0
-            .settle_start(&start, true)?
+            .settle_start(&start, binding_id.is_some())?
             .map(|record| self.open_binding(&record.id))
             .transpose()
     }

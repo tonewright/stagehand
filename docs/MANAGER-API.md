@@ -138,7 +138,7 @@ individually checked writes. It is not atomic across the profile and game.
 | `registered` | The manager has a binding without a runtime. Check `paths_pending`. Review installation again only if still wanted. This also follows a successful removal. |
 | `installed` | Check `status.release`, `status.generation`, inspection and drift before declaring success. This state reports a receipt, not launch readiness. |
 | `recovery_required` | Review the pending operation and checkpoint. Other writes are refused. |
-| `registration_uncertain` | Stop. A binding appeared but the exact returned ID was never recorded. Preserve both stores for operator review. |
+| `registration_uncertain` | Stop. The binding does not match the saved ID or a legacy checkpoint lacks the ID. Preserve both stores for operator review. |
 
 ```python
 state = game.status()
@@ -161,26 +161,29 @@ Never clear a hold, retry a lost write or bypass a refusal through another write
 
 ### Fresh-registration boundary
 
-Backline v0.1.0 provides the exact deployment and settings reviews only
+Backline provides the exact deployment and settings reviews only
 after registration. Before consent Stagehand limits the proposed effects
 to the signed destinations and requested preferences. After registration
 it checks the actual Backline review against those effects before editing
 the profile or deploying. A Backline-only conflict can leave a manager-owned
 registration for a later review. A completed preference edit survives a failed deployment.
 
-Before calling Backline, Stagehand saves the exact selection and a unique
-registration checkpoint. `clear_unbound` discards that checkpoint only if
-the same physical slot remains empty of bindings. `finish_registration`
+Stagehand reserves a unique ID through Backline and saves it with the
+approved selection before asking Backline to register. A reservation alone
+grants no ownership. `clear_unbound` cancels only the saved reservation
+and clears the checkpoint only if the physical slot is still vacant.
+`finish_registration`
 publishes manager ownership only for the exact saved ID and matching,
 idle, single, never-deployed registration. Neither recovery writes game
 files or changes preferences. Review the installation again to continue.
 Use the original root and prefix. A path alias to a reserved directory
 cannot bypass recovery or authorize a new registration.
 
-Backline generates the ID inside its registration call. If the process
-dies after Backline commits but before Stagehand records that ID, even
-an identical empty registration could belong to another caller. This is
-the `registration_uncertain` case. No path-based adoption or replay is safe.
+If Backline commits and the response is lost, the saved ID still identifies
+the binding. The recovery approval covers the observed outcome. An approval
+to clear a vacant slot cannot publish a binding that appeared later.
+Older checkpoints with no saved ID cannot prove who registered the game.
+Never replay registration or adopt a binding by path.
 
 ## Rust and other languages
 

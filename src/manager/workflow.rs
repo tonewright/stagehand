@@ -180,7 +180,7 @@ enum Next {
         paths: Option<Paths>,
     },
     Recover(String, String, native::Outcome),
-    FinishRegistration(Box<Start>),
+    FinishRegistration(Box<Start>, bool),
 }
 
 impl Registry {
@@ -222,13 +222,13 @@ impl Registry {
         match self.locate(loc) {
             Err(Error::RecoveryRequired) => {
                 let start = self.start_at(loc)?.ok_or(Error::RecoveryRequired)?;
-                let state = match self.settle_start(&start, false) {
-                    Ok(_) => "recovery_required",
-                    Err(Error::RegistrationUncertain) => "registration_uncertain",
+                let (state, target) = match self.review_start(&start) {
+                    Ok(id) => ("recovery_required", id),
+                    Err(Error::RegistrationUncertain) => ("registration_uncertain", None),
                     Err(e) => return Err(e),
                 };
                 Ok(
-                    json!({"state":state,"operation":{"action":"register"},"target":start.id,"selection":start.selection,"checkpoint":revision(&start)?}),
+                    json!({"state":state,"operation":{"action":"register"},"target":target,"selection":start.selection,"checkpoint":revision(&start)?}),
                 )
             }
             Err(Error::Blocked) => Ok(json!({"state":"unmanaged"})),
@@ -302,7 +302,8 @@ impl Registry {
         if matches!(task, Task::Recover {})
             && let Some(start) = self.start_at(loc)?
         {
-            let effect = if self.settle_start(&start, false)?.is_some() {
+            let target = self.review_start(&start)?;
+            let effect = if target.is_some() {
                 "finish_registration"
             } else {
                 "clear_unbound"
@@ -310,8 +311,8 @@ impl Registry {
             return Ok(Draft {
                 ready: true,
                 changed: true,
-                preview: json!({"target":start.id,"selection":start.selection,"checkpoint":revision(&start)?,"operation":{"action":"register"},"effect":effect}),
-                next: Next::FinishRegistration(Box::new(start)),
+                preview: json!({"target":target,"selection":start.selection,"checkpoint":revision(&start)?,"operation":{"action":"register"},"effect":effect}),
+                next: Next::FinishRegistration(Box::new(start), target.is_some()),
             });
         }
         let bound = self.locate(loc)?;
@@ -499,11 +500,9 @@ impl Registry {
             return Ok(json!({"changed":false,"target":plan.preview["target"]}));
         }
         let (mut record, paths, deployment) = match next {
-            Next::FinishRegistration(start) => {
-                self.settle_start(&start, true)?;
-                return Ok(
-                    json!({"changed":true,"target":start.id,"registered":start.id.is_some()}),
-                );
+            Next::FinishRegistration(start, bound) => {
+                let target = self.settle_start(&start, bound)?.map(|record| record.id);
+                return Ok(json!({"changed":true,"target":target,"registered":target.is_some()}));
             }
             Next::Recover(id, inner, expected) => {
                 let mut result = self.recover(&id, &inner, Some(expected))?;

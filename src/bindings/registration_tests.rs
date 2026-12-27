@@ -24,7 +24,6 @@ fn target_fixture(game: Game) -> Target {
         environment: Environment::Windows,
         #[cfg(target_os = "linux")]
         environment: prefix::prefix(&base, "prefix"),
-
         library,
         placement: Placement::GameLocal,
     }
@@ -73,10 +72,19 @@ fn provider_registration_boundaries() {
         assert!(matches!(review(), Err(Error::RegistrationUncertain)));
         assert!(open().open_binding(other.id()).is_err());
         other.unregister().unwrap();
-        let mut start = start;
-        Registry::provider().unwrap().bind(&mut start).unwrap();
+        let vacant = review().unwrap();
+        open()
+            .recover_registration(&target, &vacant.revision)
+            .unwrap();
+        let start = reserve();
+        let vacant = review().unwrap();
+        Registry::provider().unwrap().bind(&start).unwrap();
+        assert!(matches!(
+            open().recover_registration(&target, &vacant.revision),
+            Err(Error::Stale)
+        ));
         let finish = review().unwrap();
-        let id = start.id.unwrap();
+        let id = start.reservation.unwrap();
         assert_eq!(finish.binding_id.as_ref(), Some(&id));
         assert!(open().open_binding(&id).is_err());
         assert!(matches!(
@@ -149,8 +157,10 @@ fn registration_boundaries() {
         unrelated.unregister().unwrap();
         recover().unwrap().apply().unwrap();
 
-        let mut start = reserve();
-        open().bind(&mut start).unwrap();
+        let start = reserve();
+        let clear = recover().unwrap();
+        open().bind(&start).unwrap();
+        assert!(matches!(clear.apply(), Err(Error::Stale)));
         assert_eq!(manager.status().unwrap()["operation"]["action"], "register");
         assert!(matches!(
             manager.plan(Task::Configure {}),
@@ -162,9 +172,86 @@ fn registration_boundaries() {
             manager.run(Task::Recover {}, |_| false),
             Err(Error::Cancelled)
         ));
-        assert_eq!(plan.apply().unwrap()["target"], start.id.unwrap());
+        assert_eq!(plan.apply().unwrap()["target"], start.reservation.unwrap());
         assert_eq!(manager.status().unwrap()["state"], "registered");
         assert!(plan.apply().is_err());
         assert_eq!(rival.status().unwrap()["state"], "unmanaged");
+    }
+}
+
+#[test]
+fn superseded_reservation_does_not_cancel_its_successor() {
+    if home::spawned() {
+        return;
+    }
+    for game in [Game::Wuwa, Game::Zzz] {
+        let target = target_fixture(game);
+        let registry = Registry::provider().unwrap();
+        let store = &registry.store;
+        let approval = registry.registration(&target).unwrap().0.revision;
+        let saved = registry.reserve(target.clone(), approval.clone()).unwrap();
+        let other = store.reserve_registration(&target, &approval).unwrap();
+        assert!(matches!(registry.bind(&saved), Err(Error::Stale)));
+        assert!(registry.review_start(&saved).unwrap().is_none());
+        assert!(registry.settle_start(&saved, false).unwrap().is_none());
+        let installed = store
+            .register_reserved(target.clone(), &approval, &other)
+            .unwrap();
+        assert_eq!(installed.id(), other);
+        assert!(registry.owned(&other).is_err());
+        installed.unregister().unwrap();
+        assert!(matches!(
+            registry.reserve(target, approval),
+            Err(Error::Stale)
+        ));
+    }
+}
+
+#[test]
+fn legacy_checkpoint_needs_the_returned_id() {
+    if home::spawned() {
+        return;
+    }
+    for game in [Game::Wuwa, Game::Zzz] {
+        let target = target_fixture(game);
+        let registry = Registry::open(home::store(), "one".into()).unwrap();
+        let plan = registry.registration(&target).unwrap().0;
+        let path = registry.start_path(game, &target.root).unwrap();
+        // Keep the original field order and checksum for pre-reservation files.
+        #[derive(Serialize)]
+        struct Legacy<'a> {
+            manager: &'a str,
+            selection: &'a Target,
+            approval: &'a str,
+            identity: [u64; 2],
+            nonce: [u8; 16],
+            id: Option<String>,
+        }
+        let mut old = Legacy {
+            manager: "one",
+            selection: &target,
+            approval: &plan.revision,
+            identity: plan.directory_identity,
+            nonce: [1; 16],
+            id: None,
+        };
+        registry.write_checked(&path, &old, true).unwrap();
+        let reopen = || registry.start_for(game, &target.root).unwrap().unwrap();
+        assert_eq!(registry.review_start(&reopen()).unwrap(), None);
+        let install = registry
+            .store
+            .register_reviewed(target.clone(), &plan.revision)
+            .unwrap();
+        assert!(matches!(
+            registry.review_start(&reopen()),
+            Err(Error::RegistrationUncertain)
+        ));
+        old.id = Some(install.id().to_owned());
+        registry.write_checked(&path, &old, false).unwrap();
+        assert_eq!(registry.review_start(&reopen()).unwrap(), old.id);
+        assert_eq!(
+            registry.settle_start(&reopen(), true).unwrap().unwrap().id,
+            install.id()
+        );
     }
 }

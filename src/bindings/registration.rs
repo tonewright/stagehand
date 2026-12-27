@@ -1,5 +1,5 @@
-//! Write ahead of the first irreversible boundary. An empty-slot approval
-//! cannot identify a later binding. Only Backline's returned ID can do that.
+//! Persist Backline's reserved ID before registration. A lost reply can
+//! publish only this exact, still unused binding, never another at its path.
 use super::{Authority, Location, Record, Registry};
 use crate::{backline::*, revision};
 use serde::{Deserialize, Serialize};
@@ -15,8 +15,21 @@ pub(crate) struct Start {
     pub selection: Target,
     approval: String,
     identity: [u64; 2],
-    nonce: [u8; 16],
-    pub id: Option<String>,
+    // Older checkpoints used a nonce and recorded the ID only after commit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    nonce: Option<[u8; 16]>,
+    id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reservation: Option<String>,
+}
+
+impl Start {
+    fn binding_id(&self) -> Result<&str> {
+        match (&self.reservation, &self.id) {
+            (Some(id), None) | (None, Some(id)) => Ok(id),
+            _ => Err(Error::RegistrationUncertain),
+        }
+    }
 }
 
 impl Registry {
@@ -46,7 +59,7 @@ impl Registry {
         Ok((plan, guard))
     }
 
-    // An unbound checkpoint has no Backline ID yet. A different path
+    // A reservation does not exclude other writers. A different path
     // spelling must not let another caller register the same client slot.
     // Only the original request may resolve the checkpoint via start_at.
     pub(crate) fn check_vacant(&self, guard: &LookupGuard) -> Result<()> {
@@ -105,69 +118,107 @@ impl Registry {
         if approval != plan.revision {
             return Err(Error::Stale);
         }
+        drop(guard);
+        let reservation = self.store.reserve_registration(&selection, &approval)?;
         let start = Start {
             manager: self.authority.clone(),
             selection,
             approval,
             identity: plan.directory_identity,
-            nonce: ring::rand::generate(&ring::rand::SystemRandom::new())
-                .map_err(|_| Error::Record)?
-                .expose(),
+            nonce: None,
             id: None,
+            reservation: Some(reservation),
         };
         let path = self.start_path(start.selection.game, &start.selection.root)?;
         self.write_checked(&path, &start, true)?;
-        drop(guard);
         Ok(start)
     }
 
-    fn bind(&self, start: &mut Start) -> Result<()> {
-        let path = self.start_path(start.selection.game, &start.selection.root)?;
-        let install = self
-            .store
-            .register_reviewed(start.selection.clone(), &start.approval)?;
-        start.id = Some(install.id().to_owned());
-        self.write_checked(&path, start, false)
-            .map_err(|_| Error::RegistrationUncertain)
+    fn bind(&self, start: &Start) -> Result<()> {
+        let id = start.reservation.as_deref().ok_or(Error::Record)?;
+        self.store
+            .register_reserved(start.selection.clone(), &start.approval, id)?;
+        Ok(())
     }
 
     pub(crate) fn register_fresh(&self, selection: Target, approval: String) -> Result<Record> {
-        let mut start = self.reserve(selection, approval)?;
-        self.bind(&mut start)?;
-        self.settle_start(&start, true)?.ok_or(Error::Stale)
+        let start = self.reserve(selection, approval)?;
+        self.bind(&start)?;
+        self.publish(&start, true)
     }
 
-    // Before publication, review only. On apply repeat every check under a
-    // fresh guard. Both outcomes touch only the private manager registry.
-    pub(crate) fn settle_start(&self, start: &Start, apply: bool) -> Result<Option<Record>> {
-        let target = &start.selection;
-        let path = self.start_path(target.game, &target.root)?;
-        let clear = || -> Result<()> {
-            if apply {
-                fs::remove_file(&path)?;
-                self.sync()?;
-            }
-            Ok(())
-        };
-        let Some(id) = &start.id else {
-            let guard = self.store.lookup_guarded(target.game, &target.root)?;
-            if !guard.bindings().is_empty() {
-                return Err(Error::RegistrationUncertain);
-            }
-            if guard.directory_identity() != Some(start.identity) {
+    fn lookup(&self, start: &Start) -> Result<LookupGuard> {
+        let guard = self
+            .store
+            .lookup_guarded(start.selection.game, &start.selection.root)?;
+        if guard.directory_identity() != Some(start.identity) {
+            return Err(Error::Stale);
+        }
+        Ok(guard)
+    }
+
+    pub(crate) fn review_start(&self, start: &Start) -> Result<Option<String>> {
+        let guard = self.lookup(start)?;
+        if guard.bindings().is_empty() {
+            // A legacy saved ID is evidence of a committed binding.
+            if start.id.is_some() {
                 return Err(Error::Stale);
             }
-            clear()?;
             return Ok(None);
-        };
+        }
+        if guard.bindings() != [start.binding_id()?] {
+            return Err(Error::RegistrationUncertain);
+        }
+        drop(guard);
+        Ok(Some(self.publish(start, false)?.id))
+    }
+
+    fn clear(&self, start: &Start) -> Result<()> {
+        fs::remove_file(self.start_path(start.selection.game, &start.selection.root)?)?;
+        self.sync()
+    }
+
+    // Only perform the reviewed effect. In particular a late registration
+    // must not turn an approved cancellation into publication.
+    pub(crate) fn settle_start(&self, start: &Start, bound: bool) -> Result<Option<Record>> {
+        if bound {
+            return self.publish(start, true).map(Some);
+        }
+        if let Some(id) = &start.reservation {
+            if !self.lookup(start)?.bindings().is_empty() {
+                return Err(Error::Stale);
+            }
+            match self.store.cancel_registration(id, &start.approval) {
+                // Superseded, already cancelled or consumed before publication.
+                Ok(()) | Err(Error::Stale) => (),
+                Err(e) => return Err(e),
+            }
+        }
+        let guard = self.lookup(start)?;
+        if start.id.is_some() || !guard.bindings().is_empty() {
+            return Err(Error::Stale);
+        }
+        self.clear(start)?;
+        Ok(None)
+    }
+
+    fn publish(&self, start: &Start, apply: bool) -> Result<Record> {
+        let target = &start.selection;
+        let id = start.binding_id()?;
         let install = self.store.target(id)?;
         let guard = install.read_guard()?;
         let actual = guard.registration()?;
         let status = install.status(&Snapshot::capture())?;
-        if actual.id != *id
+        if actual.id != id
             || actual.target != *target
             || actual.directory_identity != start.identity
-            || actual.bindings != [id.as_str()]
+            || actual.bindings != [id]
+            || actual.view != status.view
+            || status.bindings != actual.bindings
+            || status.id != id
+            || status.placement != target.placement
+            || status.runtime.is_some()
+            || status.layout.is_some()
             || status.generation != 0
             || status.release.is_some()
             || status.last_revision.is_some()
@@ -188,8 +239,10 @@ impl Registry {
             self.save(&record, true)?;
         }
         guard.check()?;
-        clear()?;
-        Ok(Some(record))
+        if apply {
+            self.clear(start)?;
+        }
+        Ok(record)
     }
 }
 

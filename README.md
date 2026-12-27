@@ -11,9 +11,11 @@ The Rust library, JSON helper and dependency-free Python client share one workfl
 
 ## Build and test
 
-Use Rust 1.95 and Cargo. Stagehand pins the released commits for
-[Backline v0.1.0](https://github.com/tonewright/backline/releases/tag/v0.1.0)
-and [Prelude v0.1.0](https://github.com/tonewright/prelude/releases/tag/v0.1.0).
+Use Rust 1.95 and Cargo. This local branch needs Backline `62ebbe5` for
+reserved registration IDs and [Prelude v0.1.0](https://github.com/tonewright/prelude/releases/tag/v0.1.0).
+The Backline commit must already be in the local Cargo Git cache for offline builds.
+Use the same Backline pin for all writers sharing the store. Older builds
+do not honor reservations.
 Import `stagehand::backline::prelude` to share the same launch types.
 Tests use disposable layouts and need no product checkout
 or signing credentials.

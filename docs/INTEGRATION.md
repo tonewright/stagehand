@@ -152,10 +152,11 @@ beside Backline, under LocalAppData on Windows or XDG state on Linux. Keep
 both together. A local file lock serializes cooperating managers. No request
 can supply a store, an owner, a product inventory or a checkpoint. Do not
 share the selected directory with another writer, including a product host.
-If a high-level installation was interrupted, check
-[workflow status](MANAGER-API.md#after-an-interruption) first.
-For a separate low-level registration, use guarded discovery and inspect
-the ID. A missing manager record requires operator review. Never adopt it.
+If installation or a separate registration was interrupted, check
+[workflow status](MANAGER-API.md#after-an-interruption) with the original
+manager, game, root and environment. Review the `recover` task for a pending
+registration. After a lost reply to a completed registration, use guarded
+discovery and inspect the ID. Never adopt an unverified registration.
 
 For uncertain deployment replies, reopen with `inspect`. A saved Standalone
 `checkpoint` is the outer approval revision. Send `recover` with `target`

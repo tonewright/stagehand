@@ -104,13 +104,34 @@ The registry coordinates cooperating callers in one user account.
 | Interruption | Resume from saved evidence |
 | --- | --- |
 | Registration | Inspect `pending_registrations()`, review with `review_registration_recovery(&target)` and pass its fresh revision to `recover_registration`. An untouched reservation returns `None`. A saved exact, unused ID can finish publication. A completed registration is visible via `bindings()`. |
-| Backline registered before Stagehand saved the ID | Preserve `RegistrationUncertain`. Backline v0.1.0 cannot prove which request created the binding. Never claim it by matching paths or repeat registration. |
+| Lost registration reply | Stagehand saves Backline's reserved ID before commit. Recovery verifies that exact binding or clears the unused reservation after a fresh vacancy check. A different ID or a legacy checkpoint missing its ID with a binding present means `RegistrationUncertain`. Preserve the evidence. Never adopt by path or replay registration. |
 | Deployment or lost apply reply | Reopen with `open_for_recovery(&id, &checkpoint)` and handle the reconciled outcome. For pending work review recovery on the original binding. Never replay apply. |
 | Play | Resume observation with the saved Backline binding ID and session. A held game excludes ordinary idle review. |
 
 This version selects signed runtimes only. Development selection needs
 trusted producer evidence and a distinct Backline runtime identity. Keep
 the signed catalog floor intact across worktree changes.
+
+### Proposed development contract
+
+Backline's `HOST-BUILDS.md` at `27c2c98` describes the design. No local
+build can be selected through this API yet. `Installed::Development`
+only constrains product compatibility.
+
+For GameLocal, compare the active origin on status and both file inventories.
+An empty slot, a signed version and an authenticated build ID are distinct.
+The absence of a signed version alone cannot establish vacancy. Signed-only
+manager and runner calls must refuse a development binding. Overtone supplies
+authenticated build evidence and current enrollment. Backline verifies the
+evidence, maps artifact roles to slots and owns every deployment write.
+
+Bind the exact prior and expected origins to native checkpoints and host
+approvals. A change of checkout or build generation needs a reviewed commit
+even with identical files. Recheck authority before writes and at both Play
+reservation and consumption. Repair stays on the exact build. Preserve
+recovery and removal without the checkout. Return to signed through a fresh
+eligible selection with both catalog floors rechecked. Never replay a lost
+reply or fall back to another origin.
 
 ## Direct switch for both games
 
