@@ -4,9 +4,10 @@ use stagehand::{
     backline::{self, Deployment, Game, Snapshot},
     discovery::{self, Sources},
     game::{self, Operation, Selection},
-    release::{Catalog, Contracts, Error as IndexError, Product, Stamp},
+    release::{Catalog, Contracts, Error as IndexError, Installed, Product, Stamp},
 };
 use std::{
+    collections::BTreeMap,
     io::{self, Read},
     path::PathBuf,
     process::ExitCode,
@@ -26,6 +27,8 @@ enum Request {
         priority: Vec<Product>,
         machine: String,
         pinned: Contracts,
+        #[serde(default)]
+        installed: BTreeMap<Product, Installed>,
         floors: Vec<Stamp>,
     },
     Discover {
@@ -104,6 +107,7 @@ fn run() -> backline::Result<Value> {
             priority,
             machine,
             pinned,
+            installed,
             floors,
         } => {
             let bytes = bounded(directory.join("index.toml"), 16 * 1024 * 1024)?;
@@ -115,7 +119,7 @@ fn run() -> backline::Result<Value> {
             )
             .map_err(rejected)?;
             // Return the authenticated floor even when no product set is eligible.
-            let set = match catalog.select(&priority, &machine, &pinned) {
+            let set = match catalog.select_update(&priority, &machine, &pinned, &installed) {
                 Ok(set) => Some(set),
                 Err(IndexError::Incompatible) => None,
                 Err(e) => return Err(rejected(e)),

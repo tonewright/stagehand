@@ -62,6 +62,8 @@ To preview selection, put the original index.toml and detached hex index.toml.si
 
 The result contains the authenticated stamp and either the selected rows or null when the set is incompatible. The command performs no downloads or writes. It cannot advance a durable floor or authorize installation.
 
+For an update use `Catalog::select_update` or include `installed` in the same request. For example, with the priority above, `"installed":{"runtime":{"kind":"development","contracts":{"profile":2}},"mcp":{"kind":"release","version":"26.1226.10"}}` keeps the development runtime, requires agreement on its contracts and prevents MCP downgrade. Timbre is treated as a fresh install. An all-development set can return an empty list. The host must supply complete observations for the selected installation and use `pinned` for other products staying in place. These inputs confer no writer trust.
+
 ## Product pilot
 
 The [MCP transaction library](src/mcp.rs) exercises a fresh private bin, signed cache, setup, upgrade, rollback, recovery and retirement. It keeps backups and refuses shared removal. See [product boundaries and next steps](docs/PRODUCTS.md) before using the disposable fixtures. Full product setup and uninstall remain unimplemented.

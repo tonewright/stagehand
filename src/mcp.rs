@@ -350,7 +350,19 @@ impl Bin {
                         })
                         .ok_or(release::Error::Incompatible)?
                 } else {
-                    index.select(&[Product::Mcp], MACHINE, &context.pinned)?[0]
+                    let installed = state
+                        .active
+                        .iter()
+                        .map(|build| {
+                            (
+                                Product::Mcp,
+                                release::Installed::Release {
+                                    version: build.version.clone(),
+                                },
+                            )
+                        })
+                        .collect();
+                    index.select_update(&[Product::Mcp], MACHINE, &context.pinned, &installed)?[0]
                 };
                 let file = row.installer(MACHINE).ok_or(release::Error::Incompatible)?;
                 if file.size > LIMIT {

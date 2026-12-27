@@ -107,6 +107,77 @@ fn newest_compatible_whole_set_checks_every_pair() {
 }
 
 #[test]
+fn update_search_preserves_local_builds_and_backtracks_before_downgrading() {
+    use Product::*;
+    let rows = [
+        row("runtime", 12, "link=1"),
+        row("runtime", 11, "link=2"),
+        row("mcp", 9, "link=1"),
+        row("mcp", 10, "link=2"),
+        row("timbre", 42, "profile=1"),
+    ]
+    .concat();
+    let catalog = read(&document(&rows), &[]).unwrap();
+    let select = |installed: &BTreeMap<Product, Installed>| {
+        catalog.select_update(
+            &[Runtime, Timbre, Mcp],
+            "windows-x86_64",
+            &Contracts::new(),
+            installed,
+        )
+    };
+    let mut installed = BTreeMap::from([
+        (
+            Mcp,
+            Installed::Release {
+                version: "26.1226.10".into(),
+            },
+        ),
+        (
+            Timbre,
+            Installed::Development {
+                contracts: [("profile".into(), 2)].into(),
+            },
+        ),
+    ]);
+    let set = select(&installed).unwrap();
+    assert_eq!(
+        set.iter()
+            .map(|r| (r.product, r.version.as_str()))
+            .collect::<Vec<_>>(),
+        [(Runtime, "26.1226.11"), (Mcp, "26.1226.10")]
+    );
+    installed.insert(
+        Runtime,
+        Installed::Release {
+            version: "26.1226.12".into(),
+        },
+    );
+    assert_eq!(select(&installed).unwrap_err(), Error::Incompatible);
+    installed.insert(
+        Runtime,
+        Installed::Development {
+            contracts: [("link".into(), 1)].into(),
+        },
+    );
+    assert_eq!(select(&installed).unwrap_err(), Error::Incompatible);
+    installed.insert(
+        Mcp,
+        Installed::Development {
+            contracts: [("link".into(), 1)].into(),
+        },
+    );
+    assert!(select(&installed).unwrap().is_empty());
+    installed.insert(
+        Mcp,
+        Installed::Development {
+            contracts: [("profile".into(), 3)].into(),
+        },
+    );
+    assert_eq!(select(&installed).unwrap_err(), Error::Incompatible);
+}
+
+#[test]
 fn refusal_advances_floor_and_neither_store_can_go_back() {
     let text = document(&row("runtime", 1, "")).replace("commit=", "withdrawn=true\ncommit=");
     let refused = read(&text, &[]).unwrap();

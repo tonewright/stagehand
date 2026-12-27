@@ -35,6 +35,15 @@ pub enum Product {
     Timbre,
 }
 
+/// Trusted observations for the products requested in an update. A missing
+/// entry means fresh setup. A development build stays in place.
+#[derive(Debug, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Installed {
+    Release { version: String },
+    Development { contracts: Contracts },
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct Artifact {
     pub name: String,
@@ -326,15 +335,48 @@ impl Catalog {
         machine: &str,
         pinned: &Contracts,
     ) -> Result<Vec<&Release>, Error> {
+        self.select_update(priority, machine, pinned, &BTreeMap::new())
+    }
+
+    /// Keep development builds and constrain the search before backtracking.
+    /// An older signed row can only be chosen by an explicit rollback.
+    pub fn select_update(
+        &self,
+        priority: &[Product],
+        machine: &str,
+        pinned: &Contracts,
+        installed: &BTreeMap<Product, Installed>,
+    ) -> Result<Vec<&Release>, Error> {
         self.current()?;
         if priority.is_empty()
             || machine.is_empty()
             || priority.iter().collect::<BTreeSet<_>>().len() != priority.len()
+            || installed.keys().any(|key| !priority.contains(key))
         {
             return Err(Error::Incompatible);
         }
+        let mut pinned = pinned.clone();
+        let mut requested = Vec::new();
+        for &product in priority {
+            let minimum = match installed.get(&product) {
+                Some(Installed::Development { contracts }) => {
+                    for (name, &number) in contracts {
+                        if pinned
+                            .insert(name.clone(), number)
+                            .is_some_and(|n| n != number)
+                        {
+                            return Err(Error::Incompatible);
+                        }
+                    }
+                    continue;
+                }
+                Some(Installed::Release { version: text }) => version(text)?,
+                None => [0; 3],
+            };
+            requested.push((product, minimum));
+        }
         let mut chosen = Vec::new();
-        if self.choose(priority, machine, pinned, &mut chosen) {
+        if self.choose(&requested, machine, &pinned, &mut chosen) {
             Ok(chosen)
         } else {
             Err(Error::Incompatible)
@@ -343,12 +385,12 @@ impl Catalog {
 
     fn choose<'a>(
         &'a self,
-        priority: &[Product],
+        priority: &[(Product, [u32; 3])],
         machine: &str,
         pinned: &Contracts,
         chosen: &mut Vec<&'a Release>,
     ) -> bool {
-        let Some((product, rest)) = priority.split_first() else {
+        let Some(((product, minimum), rest)) = priority.split_first() else {
             return true;
         };
         for r in self.releases().filter(|r| r.product == *product) {
@@ -360,6 +402,7 @@ impl Catalog {
                 _ => r.installer(machine).is_some(),
             };
             if available
+                && version(&r.version).is_ok_and(|v| v >= *minimum)
                 && r.agrees(pinned)
                 && chosen.iter().all(|other| r.agrees(&other.contracts))
             {

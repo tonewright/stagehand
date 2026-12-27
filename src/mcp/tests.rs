@@ -34,8 +34,13 @@ fn fixture() -> (tempfile::TempDir, Bin, Context) {
 }
 
 fn accept(bin: &Bin, sequence: u64, withdrawn: bool) -> Result<Stamp> {
+    accept_rows(bin, sequence, |_| withdrawn)
+}
+
+fn accept_rows(bin: &Bin, sequence: u64, is_withdrawn: impl Fn(u64) -> bool) -> Result<Stamp> {
     let mut index = format!("format=1\nsequence={sequence}\nexpires=\"9999-12-31\"\n");
     for n in 1..=sequence.min(2) {
+        let withdrawn = is_withdrawn(n);
         let data = format!("build {n}");
         index.push_str(&format!(
             r#"
@@ -116,6 +121,24 @@ fn setup_offline_upgrade_rollback_and_retirement() {
     apply(&bin, &c, Remove, b"").unwrap();
     assert!(!active.exists());
     assert_eq!(fs::read(saved.join("archive")).unwrap(), b"keep");
+}
+
+#[test]
+fn newer_catalog_cannot_turn_update_into_rollback() {
+    let (_d, bin, context) = fixture();
+    accept(&bin, 1, false).unwrap();
+    apply(&bin, &context, InstallOrUpdate, b"build 1").unwrap();
+    accept(&bin, 2, false).unwrap();
+    apply(&bin, &context, InstallOrUpdate, b"build 2").unwrap();
+    // The latest compatible row is now older than the active server.
+    accept_rows(&bin, 3, |n| n == 2).unwrap();
+    assert!(matches!(
+        bin.plan(InstallOrUpdate, &context),
+        Err(Error::Release(release::Error::Incompatible))
+    ));
+    assert_eq!(fs::read(bin.root.join(ACTIVE)).unwrap(), b"build 2");
+    apply(&bin, &context, Rollback, b"").unwrap();
+    assert_eq!(fs::read(bin.root.join(ACTIVE)).unwrap(), b"build 1");
 }
 
 #[test]

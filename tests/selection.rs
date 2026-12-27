@@ -35,6 +35,14 @@ fn helper_accepts_no_caller_key_and_leaves_untrusted_input_untouched() {
     fs::write(&sig, "00".repeat(64)).unwrap();
     let mut request = json!({"command":"select","version":1,"directory":dir.path(),"floors":[],"priority":["runtime","timbre"],"pinned":{},"machine":"windows-x86_64"});
     assert_eq!(call(request.clone())["error"], "release_rejected");
+    request["installed"] = json!({
+        "runtime":{"kind":"development","contracts":{"profile":2}},
+        "timbre":{"kind":"release","version":"26.1226.10"}
+    });
+    assert_eq!(call(request.clone())["error"], "release_rejected");
+    let mut invalid = request.clone();
+    invalid["installed"]["runtime"]["trusted"] = json!(true);
+    assert_eq!(call(invalid)["error"], "record_invalid");
     assert_eq!(fs::read_to_string(index).unwrap(), text);
     assert_eq!(dir.path().read_dir().unwrap().count(), 2);
     fs::write(sig, "a".repeat(513)).unwrap();
