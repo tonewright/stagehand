@@ -207,7 +207,7 @@ fn limited(path: &Path, limit: u64) -> io::Result<(File, Vec<u8>)> {
     Ok((f, bytes))
 }
 
-fn read(path: &Path, diagnostic_only: bool) -> io::Result<(File, u64, String)> {
+pub(super) fn read(path: &Path, diagnostic_only: bool) -> io::Result<(File, u64, String)> {
     // Let Cargo replace untrusted build outputs during a diagnostic. These
     // observations can only block, never establish a writer identity.
     let mut file = if diagnostic_only {

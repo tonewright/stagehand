@@ -117,7 +117,7 @@ pub struct Checkpoint {
     borrowed: BTreeSet<String>,
 }
 
-fn observed(review: &Review) -> Files {
+pub(super) fn observed(review: &Review) -> Files {
     review
         .inspection
         .slots
@@ -238,6 +238,20 @@ pub fn reconcile(store: &Deployment, current: &Selection, saved: &Checkpoint) ->
 }
 
 impl Checkpoint {
+    #[cfg(windows)]
+    pub(super) fn migration(&self) -> Option<(&str, &Files)> {
+        if matches!(
+            self.operation,
+            Operation::MigrateLayout {
+                layout: RuntimeLayout::Standalone
+            }
+        ) {
+            Some((self.release.as_deref()?, &self.files))
+        } else {
+            None
+        }
+    }
+
     pub(super) fn recheck(&self, store: &Deployment, current: &Selection) -> Result<()> {
         let review = game::recheck(store, current, self.operation.clone(), &self.review)?;
         if revision(&checkpoint(&review)?)? != revision(self)? {

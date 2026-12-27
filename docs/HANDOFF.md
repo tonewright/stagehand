@@ -8,7 +8,7 @@ write a deployment. Exercise changes only on disposable folders.
 
 The reference contracts are Overtone's `docs/HANDED-OVER.md` and
 `docs/WRITER-IDENTITY.md` at `3f02cb492`. Backline
-`a60c13b` includes the custody and recovery implementation from
+`1cd93c0` includes the external trial API and the custody and recovery implementation from
 `bb902ad`. Prelude remains at `40008b6`. These local Git revisions
 must be available to Cargo before building offline.
 
@@ -91,7 +91,7 @@ Overtone owns its saved files and Backline owns its rollback data.
 1. Use `Transfer::inspect` and show the inventory, compiler origin, config,
    tools and status. Stop on activity, unreadable ownership, uncertain
    identity or an unknown response. For Standalone first, use
-   `Proxy::stage_for_standalone(store, release, import, effective_arguments)`
+   `Proxy::stage_for_standalone(store, release, import, binding_id, &route)`
    after product release selection. This caches both signed variants,
    checks common support hashes and validates the graphics and texture
    choices. For Proxy alone use `Proxy::stage`. Backline checks the signed catalog,
@@ -105,8 +105,9 @@ Overtone owns its saved files and Backline owns its rollback data.
    it may belong to another application. Replan with `dxcompiler.dll` in
    `leave` to preserve it. A borrowed schema can also be left in place.
    The Standalone review includes the desired file hashes, version and
-   normalized graphics and tier options. Other launcher arguments are
-   omitted. Release and claim recheck both cached variants and Backline's
+   the full external preflight and launcher evidence. Supply only graphics
+   and tier tokens. Unknowns are rejected. Release and claim recheck both
+   cached variants and Backline's
    profile and tier preflight. Reconstruct the same package on restart.
    Missing bytes or mismatched paths stop the change. Approve any profile
    correction separately. Recovery and saved return do not need a package.
@@ -149,16 +150,38 @@ qualification while Stagehand holds the builder locks. Stagehand compares
 the inputs and rechecks the full evidence itself. A refreshed snapshot
 alone cannot prevent an old program from running.
 
-After an approved layout change and separate user consent to play, call
-`begin_standalone_test(committed_revision, effective_arguments)` on the
-observed executor with the Backline selection. This is a library operation.
-It checks the completed native change, current evidence and a plannable
-Proxy rollback. It uses Backline's preflight, reservation and external
-dispatch. No client or launcher is spawned. A static inventory is insufficient.
-For a Standalone-first transfer it also matches the original reviewed
-options, release and file hashes against the current start and installation.
-The host must supply effective options again. Stagehand cannot prove Kuro
-will honor them.
+For the paired transfer, attach `with_kuro(collect_route)` after
+`open_observed`, including on restart. The trusted host supplies a fresh
+`KuroRoute` with the verified official launcher path, user, route, tier
+source, tool and update revisions, and only the selected graphics and
+texture options. Stop collection on an update, unresolved selection,
+unknown override or conflicting tool. Do not send secrets or arbitrary
+launch arguments. The host remains responsible for establishing provenance
+and excluding concurrent changes. The library hashes and identifies the
+launcher, never executes it and never forwards tokens to Kuro.
+
+Backline's `preflight_external` covers the binding, profile, tier and
+content. Stagehand compares the complete review during release, claim
+and migration, including approval and apply. Old options-only records
+remain readable for recovery. They cannot authorize a new trial.
+Rollback, removal and recovery do not need a usable launcher.
+
+After the approved Standalone migration, call
+`review_standalone_test(committed_revision)`. Show the full serialized
+Play review. It includes a fresh nonce, the committed deployment, the
+launcher and preflight, and the Backline revision for a ready Proxy
+rollback. An older deployment without a paired route also needs this
+fresh approval. Explain that the renderer is still unconfirmed. Obtain
+separate consent for this review's `revision()`. This grants no rollback
+permission. A restart requires a fresh Play review.
+
+Call `begin_standalone_test(review, approved_revision)` once. The executor
+reconstructs the review, checks custody and the installed image, and
+uses `prepare_external_trial`. It refreshes the inventory and the launcher
+again before `begin_external_trial` checks the current options and rollback
+under lock. Failure during the host refresh cancels the unused reservation.
+On a dispatch error inspect the hold. Never fall back to generic dispatch.
+Direct starts still use strict `preflight` and `prepare_current`.
 
 Keep the returned dispatch session private and poll the same installation's
 `observe_with_snapshot` while the user presses Play in Kuro. Await the

@@ -1,6 +1,6 @@
 # Windows deployment copy test
 
-**Current behavior.** With Backline `a60c13b`, a WuWa migration without
+**Current behavior.** With Backline `1cd93c0`, a WuWa migration without
 Overtone's release returns `handoff_required` even for an exact signed
 copy. The Windows [ownership tests](HANDOFF.md#fixture-evidence) exercise
 successful adoption and return using the actual v1 helper. The table

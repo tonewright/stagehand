@@ -91,7 +91,11 @@ pub struct Proxy {
 pub struct Standalone {
     pub version: String,
     pub files: Files,
-    pub options: Vec<String>,
+    // Retain the old options-only shape for journal replay, never for a new trial.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    options: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trial: Option<super::execution::KuroReview>,
 }
 
 fn files(release: &backline::Release) -> Files {
@@ -100,27 +104,6 @@ fn files(release: &backline::Release) -> Files {
         .iter()
         .map(|a| (a.destination.clone(), a.sha256.clone()))
         .collect()
-}
-
-impl Standalone {
-    fn options(arguments: &[String]) -> Result<Vec<String>> {
-        let requirements = Game::Wuwa.requirements();
-        requirements.validate(arguments)?;
-        Ok(requirements
-            .graphics
-            .iter()
-            .chain(requirements.tiers)
-            .filter(|option| arguments.iter().any(|a| a.eq_ignore_ascii_case(option)))
-            .map(|option| (*option).to_owned())
-            .collect())
-    }
-
-    pub(super) fn check_start(&self, release: &str, arguments: &[String]) -> Result<()> {
-        if self.version != release || self.options != Self::options(arguments)? {
-            return Err(Error::Stale);
-        }
-        Ok(())
-    }
 }
 
 impl Proxy {
@@ -145,9 +128,10 @@ impl Proxy {
         store: &Deployment,
         release: &str,
         import: &Path,
-        arguments: &[String],
+        binding: &str,
+        route: &super::execution::KuroRoute,
     ) -> Result<Self> {
-        let options = Standalone::options(arguments)?;
+        let trial = route.review(&store.target(binding)?)?;
         let mut package = Self::stage(store, release, import)?;
         let source = store.source(Game::Wuwa, Some(RuntimeLayout::Standalone))?;
         let next = source.stage(release, import)?;
@@ -164,7 +148,8 @@ impl Proxy {
         package.standalone = Some(Standalone {
             version: release.to_owned(),
             files,
-            options,
+            options: Vec::new(),
+            trial: Some(trial),
         });
         Ok(package)
     }
@@ -183,7 +168,8 @@ impl Proxy {
             return Err(Error::Stale);
         }
         if let Some(next) = &self.standalone {
-            store.target(binding)?.preflight(&next.options)?;
+            let trial = next.trial.as_ref().ok_or(Error::Stale)?;
+            trial.recheck(&store.target(binding)?)?;
             let source = store.source(Game::Wuwa, Some(RuntimeLayout::Standalone))?;
             if !source.missing(&next.version)?.is_empty()
                 || files(&source.stage(&next.version, Path::new(""))?) != next.files
@@ -726,8 +712,7 @@ impl Transfer<'_> {
         Ok(phase)
     }
 
-    /// Reserve only. The caller must dispatch through Backline or cancel.
-    pub fn prepare_current(&self, release: &str, arguments: &[String]) -> Result<Reservation> {
+    pub(super) fn check_current(&self, release: &str) -> Result<()> {
         let r = self.binding()?;
         let status = self.status(&r)?;
         if status.phase != Phase::Taken
@@ -738,6 +723,12 @@ impl Transfer<'_> {
         {
             return Err(Error::Stale);
         }
+        Ok(())
+    }
+
+    /// Strict direct route. Manual trials use a separate Backline reservation.
+    pub fn prepare_current(&self, release: &str, arguments: &[String]) -> Result<Reservation> {
+        self.check_current(release)?;
         let install = self.store.target(&self.selection.id)?;
         install.preflight(arguments)?;
         Ok(install.prepare_current(release)?)

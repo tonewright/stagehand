@@ -245,9 +245,19 @@ mod tests {
             "plan":{"request":{"action":"restore","leave":[]},"identity":[1,2],
                 "ready":true,"blocks":[],"notes":[],"steps":[],"recoverable":true,
                 "config_lines":false,"revision":"mock"},
-            "adoption_blocks":[],"context":"mock","generation":0
+            "adoption_blocks":[],
+            "standalone":{"version":"legacy","files":{},"options":["-dx12","-krqlv=sd"]},
+            "context":"mock","generation":0
         }))
         .unwrap();
+        // Recovery must retain the previous serialization and review digest.
+        // An old options list does not supply external trial evidence.
+        let legacy = release.standalone.as_ref().unwrap();
+        assert!(legacy.trial.is_none());
+        assert_eq!(
+            serde_json::to_string(legacy).unwrap(),
+            r#"{"version":"legacy","files":{},"options":["-dx12","-krqlv=sd"]}"#
+        );
         let proposal = Data {
             selection: selected.clone(),
             nonce: "one".into(),

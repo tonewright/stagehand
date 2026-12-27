@@ -418,7 +418,7 @@ fn ownership_roundtrip() {
         helper: &helper,
     };
     let package = if case.starts_with("adapter") {
-        adapter::pilot(&lab.store)
+        adapter::pilot(&lab)
     } else {
         Package::stage(&lab.store, VERSION, &signed()).unwrap()
     };

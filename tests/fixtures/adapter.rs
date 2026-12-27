@@ -1,5 +1,5 @@
 use super::*;
-use stagehand::wuwa::execution::{Executor, Inventory, Proposal, State, Verdict};
+use stagehand::wuwa::execution::{Executor, Inventory, KuroRoute, Proposal, State, Verdict};
 #[path = "publications.rs"]
 mod publications;
 
@@ -7,22 +7,62 @@ fn writer() -> PathBuf {
     helper().with_file_name("overtone.exe")
 }
 
-pub(super) fn pilot(store: &Deployment) -> Package {
+fn route() -> handoff::Result<KuroRoute> {
+    let dir = home::root();
+    if dir.join("update.pending").try_exists()? {
+        return Err(handoff::Error::Stale);
+    }
+    Ok(KuroRoute {
+        launcher: dir.join("Kuro/launcher.exe"),
+        user: "fixture".into(),
+        route: "manual Kuro".into(),
+        tier_source: "operator".into(),
+        tools_revision: "none".into(),
+        update_revision: "idle-1".into(),
+        options: vec!["-krqlv=uhd".into()],
+    })
+}
+
+fn test_host(selected: &Selection, inventory: &Inventory) -> Executor {
+    let inventory = inventory.clone();
+    Executor::open_observed(selected, move || Ok(inventory.clone()))
+        .unwrap()
+        .with_kuro(route)
+}
+
+fn bundles(root: &Path, uhd: &str) {
+    fs::write(
+        root.join("launcherDownloadConfig.json"),
+        serde_json::json!({"bundles":{
+            "HD":{"version":"4.0.0"}, "UHD":{"version":uhd}
+        }})
+        .to_string(),
+    )
+    .unwrap();
+}
+
+fn prepare_route(lab: &Lab) {
+    fs::create_dir(home::root().join("Kuro")).unwrap();
+    fs::write(route().unwrap().launcher, b"inert launcher").unwrap();
+    let root = &lab.current.target.root;
+    fs::create_dir_all(root.join("Client/Content/UHD")).unwrap();
+    bundles(root, "4.0.0");
+}
+
+pub(super) fn pilot(lab: &Lab) -> Package {
+    prepare_route(lab);
     Package::stage_for_standalone(
-        store,
+        &lab.store,
         VERSION,
         &signed(),
-        &[
-            "-DX12".into(),
-            "-krqlv=sd".into(),
-            "-unrelated-launcher-option".into(),
-        ],
+        &lab.current.id,
+        &route().unwrap(),
     )
     .unwrap()
 }
 
 #[test]
-fn kuro_uhd_needs_explicit_graphics_and_a_current_bundle() {
+fn kuro_uhd_external_trial_does_not_relax_direct_launch() {
     if home::spawned() {
         return;
     }
@@ -34,38 +74,49 @@ fn kuro_uhd_needs_explicit_graphics_and_a_current_bundle() {
         .configure(settings.edit, &settings.revision)
         .unwrap();
     let listing = root.join("launcherDownloadConfig.json");
-    let bundles = |uhd| {
-        fs::write(
-            &listing,
-            serde_json::json!({"bundles":{
-                "HD":{"version":"4.0.0"}, "UHD":{"version":uhd}
-            }})
-            .to_string(),
-        )
-        .unwrap();
-    };
     let explicit = ["-dx12".into(), "-krqlv=uhd".into()];
-    assert!(install.preflight(&explicit).is_err());
-    fs::create_dir_all(root.join("Client/Content/UHD")).unwrap();
-    bundles("3.9.9");
-    assert!(install.preflight(&explicit).is_err());
-    bundles("4.0.0");
-    install.preflight(&explicit).unwrap();
-    // The launcher may rely on a default. Never manufacture an argument
-    // from a previous run's observed renderer or from the installed tier.
+    use stagehand::backline::GraphicsSelection::*;
     let implicit = ["-krqlv=uhd".into()];
+    assert!(install.preflight_external(&implicit).is_err());
+    fs::create_dir_all(root.join("Client/Content/UHD")).unwrap();
+    assert!(install.preflight_external(&implicit).is_err());
+    fs::write(&listing, b"broken").unwrap();
+    assert!(install.preflight_external(&implicit).is_err());
+    bundles(root, "3.9.9");
+    assert!(install.preflight_external(&implicit).is_err());
+    bundles(root, "4.0.0");
+    install.preflight(&explicit).unwrap();
     assert!(install.preflight(&implicit).is_err());
-    assert!(matches!(
-        Package::stage_for_standalone(
-            &lab.store,
-            VERSION,
-            &lab.dir.path().join("no-import"),
-            &implicit
-        ),
-        Err(handoff::Error::Deployment(Error::Setup(
-            "check the graphics and texture tier options"
-        )))
-    ));
+    let trial = install.preflight_external(&implicit).unwrap();
+    assert_eq!(trial.graphics, ImplicitUnconfirmed);
+    assert_eq!(trial.options, implicit);
+    for dx in ["-DX12", "-d3d12"] {
+        let options = [dx.into(), "-krqlv=UHD".into()];
+        assert_eq!(
+            install.preflight_external(&options).unwrap().graphics,
+            ExplicitDx12
+        );
+    }
+    for line in [
+        "",
+        "-dx12",
+        "-dx11",
+        "-dx11 -krqlv=uhd",
+        "-d3d11 -krqlv=uhd",
+        "-dx12 -dx11 -krqlv=uhd",
+        "-dx12 -d3d12 -krqlv=uhd",
+        "-krqlv=uhd -krqlv=uhd",
+        "-krqlv=ultra",
+        "-unknown -krqlv=uhd",
+    ] {
+        let options = line
+            .split_whitespace()
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        assert!(install.preflight_external(&options).is_err(), "{line}");
+    }
+    bundles(root, "4.0.1");
+    assert_ne!(trial, install.preflight_external(&implicit).unwrap());
     assert!(!home::root().join("backline/accepted.json").exists());
 }
 
@@ -76,6 +127,12 @@ fn proxy_alone_cannot_start_a_standalone_handoff() {
         return;
     }
     let lab = Lab::new();
+    prepare_route(&lab);
+    let install = lab.store.target(&lab.current.id).unwrap();
+    let settings = install.settings(stagehand::backline::Edit::Paths).unwrap();
+    install
+        .configure(settings.edit, &settings.revision)
+        .unwrap();
     let import = lab.dir.path().join("proxy-only");
     fs::create_dir(&import).unwrap();
     for file in ["index.toml", "index.toml.sig"]
@@ -100,7 +157,8 @@ fn proxy_alone_cannot_start_a_standalone_handoff() {
             &lab.store,
             VERSION,
             &import,
-            &["-dx12".into(), "-krqlv=sd".into()]
+            &lab.current.id,
+            &route().unwrap()
         )
         .is_err()
     );
@@ -109,7 +167,11 @@ fn proxy_alone_cannot_start_a_standalone_handoff() {
             &lab.store,
             VERSION,
             &signed(),
-            &["-dx11".into(), "-krqlv=sd".into()]
+            &lab.current.id,
+            &KuroRoute {
+                options: vec!["-dx11".into(), "-krqlv=uhd".into()],
+                ..route().unwrap()
+            }
         )
         .is_err()
     );
@@ -271,6 +333,8 @@ fn failed_external_start(lab: &Lab, committed: &str) {
     };
     let active = Arc::new(AtomicBool::new(false));
     let observed = active.clone();
+    let pending = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = pending.clone();
     let host = Executor::open_observed(&lab.current, move || {
         let mut inventory = builds();
         if observed.load(Ordering::SeqCst) {
@@ -278,34 +342,69 @@ fn failed_external_start(lab: &Lab, committed: &str) {
         }
         Ok(inventory)
     })
-    .unwrap();
+    .unwrap()
+    .with_kuro(move || {
+        if count.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)) == Ok(1) {
+            return Err(handoff::Error::Stale);
+        }
+        route()
+    });
     let binding = lab.store.target(&lab.current.id).unwrap();
     let status = || binding.status(&Snapshot::capture()).unwrap();
-    let args = ["-dx12".into(), "-krqlv=sd".into()];
-    assert!(host.begin_standalone_test("other", &args).is_err());
+    assert!(host.review_standalone_test("other").is_err());
+    let play = || host.review_standalone_test(committed).unwrap();
+    let proposal = play();
+    assert!(
+        host.begin_standalone_test(proposal, "another approval")
+            .is_err()
+    );
+    let proposal = play();
+    let approval = proposal.revision().unwrap();
     active.store(true, Ordering::SeqCst);
     assert!(matches!(
-        host.begin_standalone_test(committed, &args),
+        host.begin_standalone_test(proposal, &approval),
         Err(handoff::Error::Writers)
     ));
     active.store(false, Ordering::SeqCst);
-    // Both graphics spellings are valid, but the reviewed one was -dx12.
-    assert!(matches!(
-        host.begin_standalone_test(committed, &["-d3d12".into(), "-krqlv=sd".into()]),
-        Err(handoff::Error::Stale)
+    let launcher = route().unwrap().launcher;
+    let proposal = play();
+    let approval = proposal.revision().unwrap();
+    fs::write(&launcher, b"other launcher").unwrap();
+    assert!(host.begin_standalone_test(proposal, &approval).is_err());
+    fs::write(&launcher, b"inert launcher").unwrap();
+    let root = &lab.current.target.root;
+    let proposal = play();
+    let approval = proposal.revision().unwrap();
+    bundles(root, "4.0.1");
+    assert!(host.begin_standalone_test(proposal, &approval).is_err());
+    bundles(root, "4.0.0");
+    let proposal = play();
+    let approval = proposal.revision().unwrap();
+    let object = home::root().join("backline/objects").join(digest(
+        &fs::read(signed().join("overtone-start.dll")).unwrap(),
     ));
-    assert!(
-        host.begin_standalone_test(committed, &["-dx11".into()])
-            .is_err()
-    );
+    let saved = lab.dir.path().join("saved-object");
+    fs::rename(&object, &saved).unwrap();
+    assert!(host.begin_standalone_test(proposal, &approval).is_err());
+    fs::rename(&saved, &object).unwrap();
+    let proposal = play();
+    let approval = proposal.revision().unwrap();
+    // Refresh once during review, then report an update after reservation.
+    pending.store(2, Ordering::SeqCst);
+    assert!(host.begin_standalone_test(proposal, &approval).is_err());
+    assert_eq!(pending.load(Ordering::SeqCst), 0);
     assert!(status().hold_revision.is_none());
-    let dispatch = host.begin_standalone_test(committed, &args).unwrap();
-    assert_eq!(
-        binding.observe(&dispatch.session).unwrap(),
-        Activity::Unknown
-    );
+    let proposal = play();
+    let approval = proposal.revision().unwrap();
+    let dispatch = host.begin_standalone_test(proposal, &approval).unwrap();
+    for _ in 0..3 {
+        assert_eq!(
+            binding.observe(&dispatch.session).unwrap(),
+            Activity::Unknown
+        );
+    }
     let hold = status().hold_revision.unwrap();
-    assert!(host.begin_standalone_test(committed, &args).is_err());
+    assert!(host.review_standalone_test(committed).is_err());
     assert!(host.native(Operation::RollbackLayout).is_err());
     assert!(binding.reconcile_cancelled("another hold").is_err());
     assert_eq!(status().hold_revision.as_deref(), Some(hold.as_str()));
@@ -323,10 +422,17 @@ pub(super) fn interrupt(dir: &Path) -> ! {
     );
     let selection: Selection =
         serde_json::from_slice(&fs::read("selection.json").unwrap()).unwrap();
-    let mut session = Executor::open(&selection, &builds()).unwrap();
+    let mut session = test_host(&selection, &builds());
     let saved = session.latest().unwrap().unwrap();
     assert_eq!(saved.state(), State::Approved);
-    let pkg = pilot(&home::store());
+    let pkg = Package::stage_for_standalone(
+        &home::store(),
+        VERSION,
+        &signed(),
+        &selection.id,
+        &route().unwrap(),
+    )
+    .unwrap();
     session
         .apply(saved.revision(), Some(&pkg), |p| {
             if p.completed == 1 {
@@ -357,7 +463,7 @@ pub(super) fn cycle(lab: &Lab, pkg: &Package, case: &str) {
     if adoption {
         publications::rebuild(&selected, pkg);
     }
-    let open = || Executor::open(&selected, &builds()).unwrap();
+    let open = || test_host(&selected, &builds());
     let mut session = open();
     assert!(Executor::open(&selected, &builds()).is_err());
     assert!(fs::File::options().write(true).open(writer()).is_err());
@@ -368,7 +474,14 @@ pub(super) fn cycle(lab: &Lab, pkg: &Package, case: &str) {
     let shown = serde_json::to_value(&proposal).unwrap();
     let next = &shown["change"]["overtone"]["standalone"];
     assert_eq!(next["version"], VERSION);
-    assert_eq!(next["options"], serde_json::json!(["-dx12", "-krqlv=sd"]));
+    assert_eq!(
+        next["trial"]["preflight"]["options"],
+        serde_json::json!(["-krqlv=uhd"])
+    );
+    assert_eq!(
+        next["trial"]["preflight"]["graphics"],
+        "implicit_unconfirmed"
+    );
     assert_eq!(
         next["files"]["d3d12.dll"],
         digest(&fs::read(signed().join("overtone-d3d12-runtime.dll")).unwrap())
@@ -400,6 +513,10 @@ pub(super) fn cycle(lab: &Lab, pkg: &Package, case: &str) {
             Err(handoff::Error::Deployment(Error::Setup(_)))
         ));
         fs::write(&profile, original).unwrap();
+        let marker = home::root().join("update.pending");
+        fs::write(&marker, b"update").unwrap();
+        assert!(session.apply(&id, Some(pkg), |_| panic!()).is_err());
+        fs::remove_file(marker).unwrap();
         assert_eq!(session.latest().unwrap().unwrap().state(), State::Approved);
     }
     assert!(session.release(pkg).is_err());
@@ -444,8 +561,7 @@ pub(super) fn cycle(lab: &Lab, pkg: &Package, case: &str) {
     let mut changed = builds();
     changed.directories.insert(home::root());
     assert!(
-        Executor::open(&selected, &changed)
-            .unwrap()
+        test_host(&selected, &changed)
             .apply(&fresh, Some(pkg), |_| panic!())
             .is_err()
     );
@@ -521,14 +637,20 @@ pub(super) fn cycle(lab: &Lab, pkg: &Package, case: &str) {
         );
     }
     for operation in [MIGRATE, Operation::RollbackLayout, remove()] {
-        let mut native = Executor::open(&lab.current, &builds()).unwrap();
+        let mut native = test_host(&lab.current, &builds());
         if !matches!(operation, Operation::Retire { .. }) {
             lab.stage(&operation);
         }
         let proposal = native.native(operation.clone()).unwrap();
         let id = approve(&mut native, proposal);
         drop(native);
-        let mut native = Executor::open(&lab.current, &builds()).unwrap();
+        let mut native = test_host(&lab.current, &builds());
+        if case == "adapter_copy" && matches!(operation, Operation::MigrateLayout { .. }) {
+            bundles(&lab.current.target.root, "4.0.1");
+            assert!(native.apply(&id, None, |_| panic!()).is_err());
+            assert_eq!(native.latest().unwrap().unwrap().state(), State::Approved);
+            bundles(&lab.current.target.root, "4.0.0");
+        }
         assert_eq!(native.apply(&id, None, |_| true).unwrap(), State::Completed);
         assert!(native.apply(&id, None, |_| panic!()).is_err());
         match operation {

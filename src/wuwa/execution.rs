@@ -7,6 +7,7 @@ pub use qualification::{
     Evidence, FirstEnrollment, Inventory, Output, Proof, Qualification, Role, Verdict,
 };
 mod storage;
+mod trial;
 use super::{
     handoff::{
         Back, Claim, Error, Helper, Phase, Proxy, Request, Result, Review, Transfer, Writer,
@@ -28,6 +29,7 @@ use std::{
     process::{Command, Stdio},
 };
 use storage::{Ledger, Store};
+pub use trial::{KuroReview, KuroRoute, PlayReview};
 
 fn idle() -> Result<()> {
     let game = Game::Wuwa.description()?;
@@ -151,6 +153,7 @@ pub struct Executor {
     inventory: String,
     sources: Inventory,
     refresh: Option<Box<dyn Fn() -> Result<Inventory> + Send + Sync>>,
+    kuro: Option<Box<dyn Fn() -> Result<KuroRoute> + Send + Sync>>,
     qualification: Qualification,
     writers: Writers,
 }
@@ -189,6 +192,7 @@ impl Executor {
             publications,
             sources: builds.clone(),
             refresh: None,
+            kuro: None,
             qualification,
             store,
             approvals,
@@ -218,7 +222,9 @@ impl Executor {
 
     fn propose(&self, change: Change) -> Result<Proposal> {
         self.recheck_writers()?;
-        self.approvals.load()?.available()?;
+        let ledger = self.approvals.load()?;
+        ledger.available()?;
+        self.review_route(&change, &ledger)?;
         let mut nonce = [0; 16];
         SystemRandom::new()
             .fill(&mut nonce)
@@ -312,58 +318,6 @@ impl Executor {
         Ok(())
     }
 
-    /// Authorize one external Kuro start after an explicitly approved
-    /// Standalone migration. Never spawns a process. Hand the returned
-    /// session to Backline's observe_with_snapshot before asking for Play.
-    /// A missed or failed start requires explicit hold reconciliation.
-    pub fn begin_standalone_test(
-        &self,
-        committed: &str,
-        arguments: &[String],
-    ) -> Result<backline::Dispatch> {
-        idle()?;
-        if self.refresh.is_none() {
-            return Err(Error::Writers);
-        }
-        let ledger = self.approvals.load()?;
-        let data = ledger.require(committed, State::Completed)?;
-        self.check(data)?;
-        let Change::Native { checkpoint, .. } = &data.change else {
-            return Err(Error::Stale);
-        };
-        if native::reconcile(&self.store, &self.current, checkpoint)? != Outcome::Committed {
-            return Err(Error::Stale);
-        }
-        // Check the rollback is plannable *before* reserving. Fresh installs
-        // have no saved Proxy. A preview grants no permission to roll back.
-        let undo = game::plan(&self.store, &self.current, Operation::RollbackLayout)?;
-        native::checkpoint(&undo)?;
-        let release = undo.status.release.as_deref().ok_or(Error::Stale)?;
-        if let Ok(review) = ledger.release()
-            && let Some(next) = &review.standalone
-        {
-            next.check_start(release, arguments)?;
-            let installed = undo
-                .inspection
-                .slots
-                .iter()
-                .filter_map(|s| Some((s.name.to_owned(), s.sha256.clone()?)))
-                .collect::<super::Files>();
-            if installed != next.files {
-                return Err(Error::Stale);
-            }
-        }
-        let binding = self.store.target(&self.current.id)?;
-        let reservation = self.tx().prepare_current(release, arguments)?;
-        if let Err(error) = self.recheck_writers() {
-            binding.cancel(&reservation.token)?;
-            return Err(error);
-        }
-        // A lost dispatch reply may already have consumed the token.
-        // Never retry or clear that hold automatically.
-        Ok(binding.begin_dispatch(&reservation.token)?)
-    }
-
     fn check(&self, data: &Data) -> Result<()> {
         self.recheck_writers()?;
         if self.inventory != data.inventory
@@ -380,6 +334,7 @@ impl Executor {
         let mut ledger = self.approvals.load()?;
         ledger.available()?;
         self.check(&proposal.0)?;
+        self.review_route(&proposal.0.change, &ledger)?;
         if proposal.revision()? != approved {
             return Err(Error::Stale);
         }
@@ -439,6 +394,7 @@ impl Executor {
             _ => return Err(Error::Stale),
         }
         self.recheck_writers()?;
+        self.review_route(&data.change, &ledger)?;
         ledger.set(State::Started)?;
         self.approvals.save(&ledger)?;
         let data = ledger.require(approved, State::Started)?;

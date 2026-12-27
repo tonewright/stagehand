@@ -101,7 +101,7 @@ prefixes remain unqualified. There is no automatic fallback or CLI launch.
 
 ## Integrated interfaces
 
-The normal build uses Backline a60c13b and Prelude 40008b6. The read-only
+The normal build uses Backline 1cd93c0 and Prelude 40008b6. The read-only
 activation preview lets Stagehand build the final command with the actual
 guest bundle path before reserving it. Use the same locked build for the
 workspace suite and the isolated process tests.

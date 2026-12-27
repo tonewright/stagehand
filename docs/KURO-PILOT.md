@@ -12,18 +12,23 @@ The observed Kuro crash report recorded D3D12 as the renderer and
 `-krqlv=uhd` on the command line. That command line contained neither
 `-dx12` nor `-d3d12`. Both installed texture bundles reported 4.0.0.
 Renderer evidence from a previous run cannot establish the next run's
-arguments. Backline at `a60c13b` requires one explicit D3D12 option.
-Do not silently add an option to the preflight or change launcher settings.
-Overtone finding 602 documents a client that used DX11 despite the
-launcher's DX12 preference. Finding 514 covers explicit DX11 requests.
-The absence of DX11 flags is insufficient evidence for DX12.
+arguments. Overtone findings 514 and 602 cover explicit DX11 and a
+client that used DX11 despite the launcher's DX12 preference.
+
+Backline `1cd93c0` keeps direct preflight strict. For an explicitly
+approved external Kuro trial, a known tier with no graphics override
+produces `ImplicitUnconfirmed`. A single DX12 option produces
+`ExplicitDx12`. Both require fresh evidence of the renderer in the new
+client. Never invent a flag, infer the tier from installed bundles or
+change Kuro settings. The host must verify the selected tier with the
+operator and refuse unresolved overrides or a pending update.
 
 The [Windows regression](../tests/fixtures/adapter.rs)
-`kuro_uhd_needs_explicit_graphics_and_a_current_bundle` checks this
-distinction. The implicit case stops before acquisition. An explicit
-option still fails with an absent or older UHD bundle. Matching current
-content passes with explicit D3D12. The end-to-end fixture uses explicit
-D3D12 and SD. It cannot certify Kuro's implicit selection.
+`kuro_uhd_external_trial_does_not_relax_direct_launch` checks the
+distinction. The disposable adapter uses implicit UHD with both bundles
+at 4.0.0. This test concerns the signed Backline workflow. A private
+Overtone-owned Proxy update stays with Overtone and has its own writer
+qualification and consent.
 
 ## What matters for development
 
@@ -117,7 +122,7 @@ can still leave other accessible writers unresolved.
 3. If the folder has no binding, separately review and register it with
    Backline after verifying discovery and inventory. Use
    [`Proxy::stage_for_standalone`](HANDOFF.md#order-of-operations) with
-   the effective Kuro arguments before requesting release. Verify both
+   the selected binding and current Kuro route before requesting release. Verify both
    signed variants, the runtime profile and the selected texture tier.
    For the rehearsed private build, approve Overtone `restore`, explicitly
    leaving the compiler of uncertain origin. Require recoverable saved
@@ -178,37 +183,9 @@ is needed.
 **Stagehand host** needs a protected approval surface and evidence for the
 actual execution boundary before live use. The diagnostic reports visible
 paths. It does not enforce isolation or lock arbitrary shell launches.
-**Backline** can use the [external start handoff](#backline-handoff)
-to investigate the missing graphics option.
-**Prelude** needs no new deployment operation. Manual Kuro observation
-remains a separate game test.
-
-### Backline handoff
-
-Work in Backline only. Keep changes and commits local. Use disposable
-Windows fixtures with inert files. No real launcher, game, profile, access
-changes or elevation. Read Backline's `docs/INTEGRATION.md` and
-`docs/ONE-WAY-IN.md`, Overtone findings 514 and 602, and the Kuro
-graphics observation above.
-
-At `a60c13b`, `Requirements::validate` and `Installation::preflight`
-require explicit DX12. Stagehand uses them before releasing a private
-deployment and before reserving an external start. Determine whether
-Kuro can supply verifiable explicit graphics arguments. If so, document
-the evidence and how the host should obtain it. Otherwise decide whether
-a separately reviewed external Kuro trial can safely represent an
-unconfirmed renderer. Keep an unproven route blocked if the required
-evidence or safe distinction is unavailable.
-
-Keep direct launches strict. Never infer DX12 from a preference, prior
-run or absence of a DX11 flag. Preserve the idle, ownership, path,
-profile, tier, rollback and dispatch checks. If an external trial is
-supported, report the renderer as unconfirmed until the current client
-demonstrates D3D12 initialization. A process sighting cannot prove this.
-Keep the existing hold on a missed start. Document how Stagehand should
-review the route before release and again at dispatch.
-
-Test explicit DX12, UHD without a graphics option, conflicting and DX11
-options, missing and outdated tiers, changed profile, lost dispatch and
-return to idle. Report the exact revision, API, tests and remaining live
-checks. No new deployment owner or launcher.
+**Backline** provides the external trial reservation and dispatch. See
+the [integration procedure](HANDOFF.md#manual-standalone-start).
+**Prelude** remains responsible for observation. Use the same snapshot
+for status, distinguish the wrapper from the client and verify the
+actual PID and executable separately. A process name or DLL load alone
+does not establish D3D12 initialization or a successful draw.

@@ -367,7 +367,7 @@ pub(super) fn rebuild(selected: &Selection, pkg: &Package) {
     let mut sources = builds();
     let root = home::root().join("new/target");
     sources.development.insert(root.clone());
-    let open = || Executor::open(selected, &sources).unwrap();
+    let open = || test_host(selected, &sources);
     let mut session = open();
     let review = session.release(pkg).unwrap();
     let approved = approve(&mut session, review);
