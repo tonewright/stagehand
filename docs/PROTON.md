@@ -69,6 +69,23 @@ and rejects a modified reply. This protocol assumes a cooperating test client.
 It proves file visibility and argument delivery. It supplies no evidence of
 graphics initialization or authentic game code running.
 
+## Ordinary Linux tests alongside other worktrees
+
+An inert client running in a different fixture can make a matching game
+appear busy. Keep the activity check. On a Linux host with bubblewrap,
+run the ordinary suite from the workspace root with a populated Cargo cache,
+the native Linux toolchain on PATH and Cargo output under `target`.
+
+```sh
+mkdir -p target
+bwrap --ro-bind / / --dev /dev --proc /proc --bind "$PWD/target" "$PWD/target" \
+  --tmpfs /tmp --unshare-net --unshare-pid --die-with-parent --chdir "$PWD" \
+  cargo test --offline --locked --workspace
+```
+
+This isolates process observation for tests. A real launcher must retain
+visibility of the processes using the installation.
+
 ## Run the isolated proof
 
 The normal Rust tests need no Proton installation. The ignored process tests

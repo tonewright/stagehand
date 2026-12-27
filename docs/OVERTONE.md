@@ -36,6 +36,24 @@ call Stagehand. They should never write game files behind Backline's back.
    the directory owner and preserves borrowed files and restores originals.
    Stagehand removes product files last. Keep libraries and archives.
 
+## Calls for the product host
+
+For ordinary signed runtime changes, call `products::Bin::resolve_set`,
+supply missing bytes to `stage_set`, then use `review_runtime` to show
+the deployment. Keep the requested game, observed release and layout from the
+same fresh inventory. A separate `game::plan` request is required for a
+layout migration, rollback or repair. Use `removal::review` across the full
+inventory before retirement. Recheck all observations after user interaction.
+
+Use [native](../src/native.rs) to save the approved checkpoint, apply through
+Backline and reconcile an interrupted response. This requires an exclusive
+Overtone binding with a complete preview. With Backline `41bd7bc`, WuWa
+supplies that preview. ZZZ supports signed acquisition, review and direct
+Backline fixture deployment, but its Standalone-only plans lack the two
+file inventories. Stagehand refuses a checkpoint without them. The requested
+Backline change is to expose the same inventories for ready Standalone-only
+plans, keeping layout migration disabled for those games.
+
 ## Remaining integration work
 
 - **Prelude** needs no product API. Keep runtime layouts, release trust,

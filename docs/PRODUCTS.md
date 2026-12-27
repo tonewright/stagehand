@@ -42,9 +42,12 @@ A pending record requires recovery before any new set can be prepared.
    verifies them again. Cache contents never grant permission to execute.
 5. The host must still review placement. For a standalone MCP change,
    `plan` and `apply_cached_mcp` use the actual contracts in place, a separate
-   placement approval and platform verification. For a game use the existing
-   guarded Backline deployment review. Never activate part of a set that
-   changes shared contracts. Coordinated activation and Timbre setup still
+   placement approval and platform verification. For a runtime-only change,
+   `review_runtime` refreshes the signed selection, confirms the game,
+   current version and layout against the receipt and returns a normal game
+   review. An absent release leads to Install. An existing release leads to
+   Ensure. Review blockers and persist the approved [native checkpoint](ONE-WAY-IN.md)
+   before applying. This path refuses to split a set containing installers. Coordinated activation and Timbre setup still
    require the product host and its recovery protocol.
 
 Run `cargo test --locked --lib products::tests` for the inert package,
@@ -56,7 +59,10 @@ deployment and preservation through removal. On Windows,
 `cargo test --locked --test parity signed_zzz -- --ignored` starts with
 a missing release, imports Backline's accepted catalog into an empty bin,
 checks conflicting floors and damaged evidence and installs and removes
-the signed Standalone fixture. Neither test runs a setup executable.
+the signed Standalone fixture through Backline. The separate
+`cargo test --locked --test parity signed_native -- --ignored` exercises
+Stagehand's checkpoint, shared-user refusal, repair, aggregate removal review,
+original restoration and borrowed settings on WuWa. No setup executable runs.
 
 ## Standalone MCP placement
 

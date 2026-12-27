@@ -295,13 +295,22 @@ pub fn plan(store: &Deployment, selection: &Selection, operation: Operation) -> 
                 blockers.push(Blocker::SharedBinding);
             }
         }
-        let repair_missing = matches!(operation, Operation::Repair) && preview.local.is_some();
+        // A missing borrowed dependency is still someone else's file.
+        // Recreating it could turn a later retirement into a deletion.
+        let repair_missing = |slot: &Occupant| {
+            matches!(operation, Operation::Repair)
+                && slot.sha256.is_none()
+                && preview
+                    .local
+                    .as_ref()
+                    .is_some_and(|local| !local.before.borrowed.contains(&slot.name))
+        };
         if !preview.ready()
             || !inspection.conflicts.is_empty()
             || inspection
                 .slots
                 .iter()
-                .any(|slot| slot.drifted && (!repair_missing || slot.sha256.is_some()))
+                .any(|slot| slot.drifted && !repair_missing(slot))
         {
             blockers.push(Blocker::Conflict)
         }

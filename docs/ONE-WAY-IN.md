@@ -1,7 +1,10 @@
 # WuWa ONE-WAY-IN
 
 Choose the transaction path from the registered deployment owner. Use
-[`wuwa::native`](../src/wuwa/native.rs) for Backline-owned deployments.
+[`stagehand::native`](../src/native.rs) for Backline-owned game-local
+deployments. The original `wuwa::native` path re-exports this module.
+A native checkpoint requires Backline's complete before and after inventories.
+The Overtone v1 ownership transfer and Kuro policy remain specific to WuWa.
 The [delegated pilot](../src/wuwa.rs) covers a cooperating external owner
 separately. Never try the other writer on failure. All testing here uses
 disposable targets. The game review CLI remains read-only.
@@ -47,8 +50,9 @@ The ownership transfer still uses a signed Proxy baseline before migration.
    checks its own catalog floor, contract pins, compiler and artifacts.
    Migration stages both layouts at the installed version. Rollback stages
    the current Standalone and Proxy at `status.rollback_release`. No
-   acquisition is required for removal. Cross-store catalog reconciliation
-   remains a product integration requirement.
+   acquisition is required for removal. Use [shared acquisition](PRODUCTS.md)
+   to reconcile both stores before approving the product set. Standalone
+   calls to `native::stage` only see the Backline store.
 3. Use `game::plan` with `Install`, `MigrateLayout`, `RollbackLayout`, `Ensure`,
    `Repair` or `Retire { product: "overtone" }`. Review the guarded target,
    prefix, library, steps, both inventories and original compiler. A complete

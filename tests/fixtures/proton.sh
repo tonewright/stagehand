@@ -3,7 +3,7 @@
 set -euo pipefail
 scratch="$PWD/target/linux"
 test -f target/handoff-pe/game/Backline-Example.exe
-test -x "$1"
+test -f "$1" && test -x "$1" || { echo "Expected the pilot test executable" >&2; exit 2; }
 bwrap --ro-bind /usr /usr --ro-bind /etc /etc \
   --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib64 /lib64 \
   --dev /dev --proc /proc --tmpfs /tmp --tmpfs "$scratch" \

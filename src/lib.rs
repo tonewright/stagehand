@@ -6,6 +6,7 @@ use std::{io, path::Path};
 pub use backline_deploy as backline;
 pub mod discovery;
 pub mod game;
+pub mod native;
 
 fn identity(dir: &Path) -> io::Result<[u64; 2]> {
     let dir = cap_std::fs::Dir::open_ambient_dir(dir, cap_std::ambient_authority())?;

@@ -716,6 +716,9 @@ fn signed_fresh_standalone_borrows_support() {
             |_, _| panic!(),
         )
     };
+    let runtime_review =
+        |id: &str| products.review_runtime(&selection, &lab.store, id, &lab.current);
+    assert!(runtime_review(&plan.revision).is_err());
     let staged = stage(&signed()).unwrap();
     assert_eq!(staged.runtime.as_ref().unwrap().version(), VERSION);
     assert!(
@@ -727,17 +730,30 @@ fn signed_fresh_standalone_borrows_support() {
     );
     assert_eq!(stage(Path::new("")).unwrap().runtime, staged.runtime);
     assert!(!lab.bin.join("d3d12.dll").exists());
-    drop(products);
+    assert!(runtime_review(&all.revision).is_err());
+    assert!(matches!(
+        products.review_runtime(&suite, &lab.store, &all.revision, &lab.current),
+        Err(stagehand::products::Error::Stale)
+    ));
     fs::write(lab.bin.join("dxgi.dll"), b"foreign").unwrap();
-    let blocked = game::plan(&lab.store, &lab.current, install(Standalone)).unwrap();
+    let blocked = runtime_review(&plan.revision).unwrap();
     assert!(native::checkpoint(&blocked).is_err());
     fs::remove_file(lab.bin.join("dxgi.dll")).unwrap();
     let request: Operation = serde_json::from_value(serde_json::json!({
         "action":"install", "release": VERSION
     }))
     .unwrap();
-    let reviewed = game::plan(&lab.store, &lab.current, request.clone()).unwrap();
-    assert_eq!(reviewed.deployment.unwrap().layout, Some(Standalone));
+    let reviewed = runtime_review(&plan.revision).unwrap();
+    assert_eq!(
+        reviewed.deployment.as_ref().unwrap().layout,
+        Some(Standalone)
+    );
+    assert_eq!(
+        reviewed.revision,
+        game::plan(&lab.store, &lab.current, request)
+            .unwrap()
+            .revision
+    );
     game::recheck(
         &lab.store,
         &lab.current,
@@ -745,7 +761,49 @@ fn signed_fresh_standalone_borrows_support() {
         &reviewed.revision,
     )
     .unwrap();
-    lab.apply(&lab.approve(request));
+    lab.apply(&native::checkpoint(&reviewed).unwrap());
+    assert!(runtime_review(&plan.revision).is_err());
+    let update = Request {
+        installed: [(
+            Product::Runtime,
+            stagehand::release::Installed::Release {
+                version: VERSION.into(),
+            },
+        )]
+        .into(),
+        priority: vec![Product::Runtime],
+        runtime: selection.runtime,
+        ..Default::default()
+    };
+    let refresh = products.resolve_set(&update, store).unwrap();
+    let existing = products
+        .review_runtime(&update, &lab.store, &refresh.revision, &lab.current)
+        .unwrap();
+    assert!(matches!(existing.operation, Operation::Ensure { .. }));
+    assert!(!existing.deployment.unwrap().changed);
+    let switch = Request {
+        runtime: Some(Runtime {
+            game: Game::Wuwa,
+            layout: Proxy,
+        }),
+        ..update
+    };
+    let other = products.resolve_set(&switch, store).unwrap();
+    products
+        .stage_set(
+            &switch,
+            store,
+            &other.revision,
+            &signed(),
+            &Default::default(),
+            |_, _| panic!(),
+        )
+        .unwrap();
+    assert!(matches!(
+        products.review_runtime(&switch, &lab.store, &other.revision, &lab.current),
+        Err(stagehand::products::Error::Stale)
+    ));
+    drop(products);
     assert_eq!(
         fs::read(lab.bin.join("d3d12.dll")).unwrap(),
         fs::read(signed().join("overtone-d3d12-runtime.dll")).unwrap()

@@ -108,8 +108,14 @@ fn files(release: &backline::Release) -> Files {
 
 impl Proxy {
     pub fn stage(store: &Deployment, release: &str, import: &Path) -> Result<Self> {
-        let (_, resolved) =
-            super::stage_signed(store, RuntimeLayout::Proxy, release, import, None)?;
+        let (_, resolved) = crate::native::stage_signed(
+            store,
+            Game::Wuwa,
+            RuntimeLayout::Proxy,
+            release,
+            import,
+            None,
+        )?;
         Ok(Self {
             release: resolved,
             standalone: None,
@@ -126,14 +132,21 @@ impl Proxy {
         route: &super::execution::KuroRoute,
     ) -> Result<Self> {
         let trial = route.review(&store.target(binding)?)?;
-        let (catalog, proxy) =
-            super::stage_signed(store, RuntimeLayout::Proxy, release, import, None)?;
+        let (catalog, proxy) = crate::native::stage_signed(
+            store,
+            Game::Wuwa,
+            RuntimeLayout::Proxy,
+            release,
+            import,
+            None,
+        )?;
         let mut package = Self {
             release: proxy,
             standalone: None,
         };
-        let (_, next) = super::stage_signed(
+        let (_, next) = crate::native::stage_signed(
             store,
+            Game::Wuwa,
             RuntimeLayout::Standalone,
             release,
             import,
@@ -668,7 +681,7 @@ impl Transfer<'_> {
         {
             return Err(Error::Stale);
         }
-        super::require_pending(&install, owner.identity, &claim.deployment)?;
+        crate::native::require_pending(&install, owner.identity, &claim.deployment)?;
         install.recover_revision(&claim.deployment)?;
         let r = self.binding()?;
         let owner = self.status(&r)?;

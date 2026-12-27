@@ -3,6 +3,7 @@
 use super::*;
 use crate::{
     backline::{self, Deployment, Game, RuntimeLayout},
+    game::{self, Operation},
     release::{Artifact, Installed},
 };
 use std::collections::BTreeMap;
@@ -235,6 +236,55 @@ impl Bin {
             &plan.runtime,
         ))?;
         Ok(plan)
+    }
+
+    /// Turn a staged runtime-only selection into the exact review the host
+    /// should present. Never switch an existing layout or split an installer set.
+    pub fn review_runtime(
+        &self,
+        request: &Request,
+        store: &Deployment,
+        approved: &str,
+        current: &game::Selection,
+    ) -> Result<game::Review> {
+        let _writer = self.writer.try_lock().map_err(|_| Error::Busy)?;
+        let plan = self.resolve_locked(request, Some(store))?;
+        let target = request.runtime.ok_or(Error::Conflict)?;
+        let runtime = plan.runtime.ok_or(Error::Conflict)?;
+        if plan.revision != approved
+            || !plan.installers.is_empty()
+            || !plan.missing_runtime.is_empty()
+            || current.target.game != target.game
+            || current.target.placement != backline::Placement::GameLocal
+        {
+            return Err(Error::Stale);
+        }
+        let release = runtime.version().to_owned();
+        let (operation, previous) = match request.installed.get(&Product::Runtime) {
+            None => (
+                Operation::Install {
+                    release,
+                    layout: target.layout,
+                },
+                None,
+            ),
+            Some(Installed::Release { version }) => {
+                (Operation::Ensure { release }, Some(version.as_str()))
+            }
+            Some(Installed::Development { .. }) => return Err(Error::Conflict),
+        };
+        let review = game::plan(store, current, operation)?;
+        if review.status.release.as_deref() != previous
+            || review.status.layout != previous.map(|_| target.layout)
+            || self
+                .observe_locked(store, &request.floors)?
+                .as_ref()
+                .map(stamp)
+                != Some(plan.stamp)
+        {
+            return Err(Error::Stale);
+        }
+        Ok(review)
     }
 
     pub(super) fn package(&self, sha256: &str) -> PathBuf {

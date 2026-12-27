@@ -5,7 +5,7 @@
 pub mod execution;
 #[cfg(windows)]
 pub mod handoff;
-pub mod native;
+pub use crate::native;
 use crate::{
     backline::{
         Activity, Environment, Error, Game, Installation, Placement, Result, Snapshot, Target,
@@ -16,47 +16,7 @@ use crate::{
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
-pub const PROVIDER: &str = "overtone";
-
-/// Keep both sides of a layout change on the same verified catalog. Backline
-/// advances its floor even if the requested release is no longer available.
-fn stage_signed(
-    store: &crate::backline::Deployment,
-    layout: crate::backline::RuntimeLayout,
-    version: &str,
-    import: &std::path::Path,
-    prior: Option<&crate::backline::AcceptedCatalog>,
-) -> Result<(crate::backline::AcceptedCatalog, crate::backline::Release)> {
-    let source = store.source(Game::Wuwa, Some(layout))?;
-    let result = prior
-        .map_or(source, |catalog| source.at_catalog(catalog))
-        .resolve(version, import);
-    let observed = store.accepted_catalog()?;
-    let resolved = result?;
-    let observed = observed.ok_or(Error::Stale)?;
-    let source = source.at_catalog(&observed);
-    if resolved.sequence() != observed.sequence()
-        || resolved.layout() != Some(layout)
-        || resolved.version() != version
-        || source.stage(version, import)? != resolved
-        || !source.missing(version)?.is_empty()
-    {
-        return Err(Error::Stale);
-    }
-    Ok((observed, resolved))
-}
-
-/// Older journals carry no approval. Leave those for separate review.
-fn require_pending(install: &Installation, directory: [u64; 2], revision: &str) -> Result<()> {
-    let pending = install.pending_deployment()?.ok_or(Error::Stale)?;
-    if pending.target.as_deref() != Some(install.id())
-        || pending.directory_identity != directory
-        || pending.revision.as_deref() != Some(revision)
-    {
-        return Err(Error::Stale);
-    }
-    Ok(())
-}
+pub use crate::native::{Files, PROVIDER};
 const MACHINE: &str = "windows-x86_64";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -73,9 +33,6 @@ pub enum Layout {
     Proxy,
     Standalone,
 }
-
-/// Installed basenames mapped to lowercase SHA-256 digests, never paths to execute.
-pub type Files = BTreeMap<String, String>;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct Installed {

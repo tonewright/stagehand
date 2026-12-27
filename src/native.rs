@@ -1,24 +1,80 @@
-//! Reviewed Backline-owned WuWa changes. The caller must hold its product
+//! Reviewed Backline-owned game-local changes. The caller must hold its product
 //! reference lock and supply a fresh authoritative selection for each call.
 //! Never accept a checkpoint or an ownership claim from an untrusted request.
-use super::{Files, PROVIDER};
 use crate::{
     backline::{
-        Activity, Deployment, Error, Game, LayoutImage, Placement, Progress, Result, RuntimeLayout,
-        Snapshot, Status,
+        Activity, Deployment, Error, Game, Installation, LayoutImage, Placement, Progress, Result,
+        RuntimeLayout, Snapshot, Status,
     },
     game::{self, Operation, Owner, Review, Selection},
     revision,
 };
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeSet, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
+
+/// Installed basenames mapped to lowercase SHA-256 digests, never paths to execute.
+pub type Files = BTreeMap<String, String>;
+
+pub const PROVIDER: &str = "overtone";
+
+/// Keep both sides of a layout change on the same verified catalog. Backline
+/// advances its floor even if the requested release is no longer available.
+pub(crate) fn stage_signed(
+    store: &Deployment,
+    game: Game,
+    layout: RuntimeLayout,
+    version: &str,
+    import: &Path,
+    prior: Option<&crate::backline::AcceptedCatalog>,
+) -> Result<(crate::backline::AcceptedCatalog, crate::backline::Release)> {
+    let source = store.source(game, Some(layout))?;
+    let result = prior
+        .map_or(source, |catalog| source.at_catalog(catalog))
+        .resolve(version, import);
+    let observed = store.accepted_catalog()?;
+    let resolved = result?;
+    let observed = observed.ok_or(Error::Stale)?;
+    let source = source.at_catalog(&observed);
+    if resolved.sequence() != observed.sequence()
+        || resolved.layout() != Some(layout)
+        || resolved.version() != version
+        || source.stage(version, import)? != resolved
+        || !source.missing(version)?.is_empty()
+    {
+        return Err(Error::Stale);
+    }
+    Ok((observed, resolved))
+}
+
+/// Older journals carry no approval. Leave those for separate review.
+pub(crate) fn require_pending(
+    install: &Installation,
+    directory: [u64; 2],
+    revision: &str,
+) -> Result<()> {
+    let pending = install.pending_deployment()?.ok_or(Error::Stale)?;
+    if pending.target.as_deref() != Some(install.id())
+        || pending.directory_identity != directory
+        || pending.revision.as_deref() != Some(revision)
+    {
+        return Err(Error::Stale);
+    }
+    Ok(())
+}
 
 fn exclusive(selection: &Selection, status: &Status) -> Result<()> {
     if status.activity != Activity::Idle {
         return Err(Error::Held(status.activity));
     }
-    if selection.target.game != Game::Wuwa
-        || selection.target.placement != Placement::GameLocal
+    if selection.target.placement != Placement::GameLocal
+        || selection
+            .target
+            .game
+            .runtime_layouts(selection.target.placement)
+            .is_empty()
         || status.placement != Placement::GameLocal
         || selection.owner != Owner::Backline
         || status.external_owner.is_some()
@@ -84,7 +140,14 @@ pub fn stage(
     };
     let mut catalog = None;
     for (layout, version) in previous.into_iter().chain([next]) {
-        let (observed, _) = super::stage_signed(store, layout, version, import, catalog.as_ref())?;
+        let (observed, _) = stage_signed(
+            store,
+            current.target.game,
+            layout,
+            version,
+            import,
+            catalog.as_ref(),
+        )?;
         catalog = Some(observed);
     }
     Ok(())
@@ -111,7 +174,7 @@ pub struct Checkpoint {
     borrowed: BTreeSet<String>,
 }
 
-pub(super) fn observed(review: &Review) -> Files {
+pub(crate) fn observed(review: &Review) -> Files {
     review
         .inspection
         .slots
@@ -196,7 +259,7 @@ pub fn reconcile(store: &Deployment, current: &Selection, saved: &Checkpoint) ->
         if revision(&status)? != saved.prior_status {
             return Err(Error::Stale);
         }
-        super::require_pending(&install, saved.directory, &saved.deployment)?;
+        require_pending(&install, saved.directory, &saved.deployment)?;
         return Ok(Outcome::RecoveryRequired);
     }
     let review = game::inspect(store, current)?;
@@ -233,7 +296,7 @@ pub fn reconcile(store: &Deployment, current: &Selection, saved: &Checkpoint) ->
 
 impl Checkpoint {
     #[cfg(windows)]
-    pub(super) fn migration(&self) -> Option<(&str, &Files)> {
+    pub(crate) fn migration(&self) -> Option<(&str, &Files)> {
         if matches!(
             self.operation,
             Operation::MigrateLayout {
@@ -246,7 +309,7 @@ impl Checkpoint {
         }
     }
 
-    pub(super) fn recheck(&self, store: &Deployment, current: &Selection) -> Result<()> {
+    pub(crate) fn recheck(&self, store: &Deployment, current: &Selection) -> Result<()> {
         let review = game::recheck(store, current, self.operation.clone(), &self.review)?;
         if revision(&checkpoint(&review)?)? != revision(self)? {
             return Err(Error::Stale);
