@@ -152,6 +152,51 @@ const FILES: [(&str, &str); 5] = [
     ("version.dll", "overtone-start.dll"),
 ];
 
+// Accept an identity, never an arbitrary source path. The deployment
+// slots and the engine config are data in a synthetic game.
+const COPY_ID: &str = "STAGEHAND_WUWA_COPY_ID";
+
+fn copy_name(id: &str) -> Option<String> {
+    (id.len() == 64
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
+    .then(|| format!("wp/copy-{id}"))
+}
+
+fn digest(bytes: &[u8]) -> String {
+    hex::encode(ring::digest::digest(&ring::digest::SHA256, bytes))
+}
+
+fn check_copy(bin: &Path, config: &Path, id: &str) {
+    let mut hashes = String::new();
+    for (name, _) in FILES {
+        let file = bin.join(name);
+        assert!(file.symlink_metadata().unwrap().is_file());
+        hashes.push_str(&digest(&fs::read(file).unwrap()));
+    }
+    hashes.push_str(&digest(&fs::read(config).unwrap()));
+    assert_eq!(
+        digest(hashes.as_bytes()),
+        id,
+        "detached deployment or config changed"
+    );
+}
+
+#[test]
+fn copy_selector_is_a_digest_only() {
+    assert!(copy_name(&"a".repeat(64)).is_some());
+    for invalid in [
+        "",
+        "..",
+        "abcd",
+        &"G".repeat(64),
+        &format!("../{}", "a".repeat(61)),
+    ] {
+        assert!(copy_name(invalid).is_none());
+    }
+}
+
 fn legacy(lab: &Lab, private: bool) {
     for (slot, source) in FILES {
         let mut bytes = fs::read(signed().join(source)).unwrap();
@@ -318,19 +363,29 @@ fn ownership_roundtrip() {
             .apply(&target)
             .unwrap();
     }
+    let copy_id = std::env::var_os(COPY_ID)
+        .filter(|_| detached)
+        .map(|s| s.into_string().expect("expected an ASCII copy id"));
     if detached {
-        let snapshot = scratch().join("copy-review/baseline/wuwa");
+        let relative = match &copy_id {
+            Some(id) => copy_name(id).expect("expected lowercase SHA-256 copy id"),
+            None => "copy-review/baseline/wuwa".into(),
+        };
+        let snapshot = scratch().join(&relative);
         assert_eq!(
             snapshot.canonicalize().unwrap(),
-            scratch()
-                .canonicalize()
-                .unwrap()
-                .join("copy-review/baseline/wuwa")
+            scratch().canonicalize().unwrap().join(&relative)
         );
         for (name, _) in FILES {
             let file = snapshot.join(name);
             assert!(file.symlink_metadata().unwrap().is_file());
             fs::copy(file, lab.bin.join(name)).unwrap();
+        }
+        if let Some(id) = &copy_id {
+            let input = snapshot.join("UserEngine.ini");
+            assert!(input.symlink_metadata().unwrap().is_file());
+            fs::copy(input, &config).unwrap();
+            check_copy(&lab.bin, &config, id);
         }
     } else {
         legacy(&lab, private);
@@ -365,12 +420,17 @@ fn ownership_roundtrip() {
             assert_eq!(before.compiler, "unproven");
         }
         adapter::cycle(&lab, &package, &case);
+        if let Some(id) = &copy_id {
+            check_copy(&lab.bin, &config, id);
+        }
         let returned = tx.inspect().unwrap();
         assert_eq!(returned.status.phase, Phase::Returned);
         assert!(returned.status.writable);
         assert_eq!(serde_json::to_value(returned.files).unwrap(), original);
         assert_eq!(fs::read(&profile).unwrap(), preferences);
-        assert_eq!(fs::read_to_string(&config).unwrap(), ini);
+        if copy_id.is_none() {
+            assert_eq!(fs::read_to_string(&config).unwrap(), ini);
+        }
         // The returned folder belongs to Overtone. Even unregister is
         // refused. The disposable user owns cleanup of the entire store.
         assert!(matches!(target.unregister(), Err(Error::OwnedElsewhere)));
@@ -404,10 +464,30 @@ fn ownership_roundtrip() {
         matches!(review.plan.request, Request::Restore { .. }),
         private || delegated || detached
     );
-    assert_eq!(
-        review.adoption_blocks.len(),
-        if private || detached { 3 } else { 0 }
-    );
+    if detached {
+        assert_eq!(review.plan.config_lines, before.config_lines);
+        let mut mismatches = FILES
+            .into_iter()
+            .filter_map(|(name, asset)| {
+                (fs::read(lab.bin.join(name)).unwrap() != fs::read(signed().join(asset)).unwrap())
+                    .then_some(name)
+            })
+            .collect::<Vec<_>>();
+        let mut blocked = review
+            .adoption_blocks
+            .iter()
+            .map(|reason| {
+                assert_eq!(reason.code, "not_the_release");
+                reason.file.as_deref().unwrap()
+            })
+            .collect::<Vec<_>>();
+        mismatches.sort_unstable();
+        blocked.sort_unstable();
+        assert_eq!(blocked, mismatches);
+        eprintln!("Verified signed Proxy differences: {blocked:?}");
+    } else {
+        assert_eq!(review.adoption_blocks.len(), if private { 3 } else { 0 });
+    }
     assert!(tx.claim(&review, &package).is_err());
     let approval = review.revision().unwrap();
     let review = persist(&lab, &review);
@@ -462,6 +542,9 @@ fn ownership_roundtrip() {
     let answer = tx.apply(&review, &approval, Some(&package)).unwrap();
     assert!(answer.already);
     assert_eq!(answer.status.phase, Phase::Released);
+    if detached {
+        assert!(!tx.inspect().unwrap().config_lines);
+    }
     if private {
         let compiler = lab.bin.join(COMPILER);
         fs::write(&compiler, b"changed after release").unwrap();
@@ -608,6 +691,11 @@ fn ownership_roundtrip() {
         assert_eq!(fs::read(lab.bin.join(COMPILER)).unwrap(), b"game compiler");
     }
     return_saved(&tx);
+    if let Some(id) = &copy_id {
+        check_copy(&lab.bin, &config, id);
+    } else {
+        assert_eq!(fs::read_to_string(&config).unwrap(), ini);
+    }
     assert!(matches!(
         target.plan(Intent::Ensure {
             release: VERSION.into()
@@ -619,10 +707,6 @@ fn ownership_roundtrip() {
         original
     );
     assert_eq!(fs::read(&profile).unwrap(), preferences);
-    assert_eq!(
-        fs::read(config).unwrap(),
-        b"[ConsoleVariables]\r\nr.Shadow=1\r\n"
-    );
     assert_eq!(
         fs::read(lab.current.target.library.join("archive.zip")).unwrap(),
         b"archive"

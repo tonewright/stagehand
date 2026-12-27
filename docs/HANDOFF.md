@@ -190,6 +190,24 @@ in [COPY-TEST.md](COPY-TEST.md). It copies just those files into a new
 scratch root. Three activation DLLs differed from signed `26.1224.0`.
 The fixture explicitly kept the compiler with unproven origin.
 
+For a fresh private snapshot, the same `transfer::detached_copy` test
+accepts `STAGEHAND_WUWA_COPY_ID`. It must be a lowercase SHA-256 digest.
+Stage six ordinary detached files under the ignored directory
+`target/wp/copy-<id>`. Calculate the ID by concatenating the lowercase
+hex SHA-256 strings of `dxcompiler.dll`, `overtone.settings.json`,
+`d3d12.dll`, `dxgi.dll`, `version.dll` and `UserEngine.ini` in that order,
+then hashing the resulting 384 ASCII bytes with SHA-256. No path to an
+installation is accepted. Keep the profile, game executables and library
+synthetic. The test expects a private five-file Proxy with an unproven
+compiler and a different signed release available for installation.
+
+The test checks the ID in each disposable game before handoff and after
+return. It compares every adoption refusal with the actual differences
+from the signed import, including a changed schema. The approval pass
+also interrupts release and claim on the copied layout and checks recovery.
+Never use a fixture approval, receipt or developer enrollment in a live
+profile. A snapshot only covers the captured bytes.
+
 The four direct protocol cases verify the signed five-file Proxy, the three-file
 Standalone runtime, both launch reservations and cancellations, a
 same-version update, repair of a missing runtime, exact Proxy rollback,

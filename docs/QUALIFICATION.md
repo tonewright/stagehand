@@ -24,6 +24,17 @@ product directories and `-Required` for exact paths that must be present.
 It supplements the list with product uninstall locations, named processes
 and PATH. Keep reports private because they contain absolute paths.
 
+Pass one or more Cargo target roots to `-DevelopmentTarget` to include
+development outputs. The script adds existing debug, fast, measure,
+release and release-next folders, both native and under the Windows x64
+target triple, and product copies published under `ready`. The library
+also checks examples. Include each relevant worktree and custom output
+location. Run the final diagnostic after the fixture processes exit so
+their temporary helper paths do not enter the running process inventory.
+Ordinary Cargo outputs cannot inherit the evidence of a published build.
+Check the source ancestry separately before asking Overtone's builder
+to publish. A branch name or commit alone cannot identify existing bytes.
+
 The Windows CLI accepts one request such as
 
 ```json

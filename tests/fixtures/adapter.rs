@@ -162,7 +162,8 @@ pub(super) fn interrupt(dir: &Path) -> ! {
 
 pub(super) fn cycle(lab: &Lab, pkg: &Package, case: &str) {
     let adoption = case == "adapter_signed";
-    let interrupt = case == "adapter";
+    let interrupt =
+        case == "adapter" || (case == "adapter_copy" && std::env::var_os(COPY_ID).is_some());
     fs::create_dir_all(home::root().join("Overtone/bin")).unwrap();
     let report = builds().inspect().unwrap();
     assert!(report.eligible);
@@ -311,13 +312,11 @@ pub(super) fn cycle(lab: &Lab, pkg: &Package, case: &str) {
     );
     refused_remove(lab);
     drop(session);
-    if adoption {
-        for (slot, asset) in FILES {
-            assert_eq!(
-                fs::read(lab.bin.join(slot)).unwrap(),
-                fs::read(signed().join(asset)).unwrap()
-            );
-        }
+    for (slot, asset) in FILES {
+        assert_eq!(
+            fs::read(lab.bin.join(slot)).unwrap(),
+            fs::read(signed().join(asset)).unwrap()
+        );
     }
     for operation in [MIGRATE, Operation::RollbackLayout, remove()] {
         let mut native = Executor::open(&lab.current, &builds()).unwrap();

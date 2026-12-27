@@ -4,14 +4,16 @@
 Collect a Windows inventory and ask Stagehand for a read-only qualification.
 .DESCRIPTION
 Runs only the Stagehand diagnostic. No candidate executable is launched.
-Include nonstandard writer folders with -Directory and known additional
-executables with -Required. This snapshot cannot authorize execution.
+Use -DevelopmentTarget for each Cargo target root, -Directory for other
+writer folders and -Required for specific additional executables. This
+snapshot cannot authorize execution.
 #>
 [CmdletBinding()]
 param(
     [string] $Helper = (Join-Path $env:LOCALAPPDATA 'Overtone/bin/overtone-handoff.exe'),
     [string[]] $Directory = @(),
-    [string[]] $Required = @()
+    [string[]] $Required = @(),
+    [string[]] $DevelopmentTarget = @()
 )
 
 $ErrorActionPreference = 'Stop'
@@ -47,6 +49,31 @@ foreach ($hive in 'HKCU:', 'HKLM:') {
             $files += Join-Path $location.Trim('"') ($product.ToLowerInvariant() + '.exe')
         }
     }
+}
+
+# Include the normal Cargo profile folders and the copies forte can
+# start from ready. The Rust scanner also inspects each examples folder.
+# Build caches and test harnesses under deps are not published programs.
+foreach ($target in $DevelopmentTarget) {
+    $root = Get-Item -LiteralPath $target -Force
+    if (-not $root.PSIsContainer -or $root.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+        throw "Expected a plain development target directory at $target."
+    }
+    $folders = @($root.FullName)
+    foreach ($child in Get-ChildItem -LiteralPath $root.FullName -Directory -Force) {
+        if ($child.Name -notin 'ready','x86_64-pc-windows-msvc') { continue }
+        if ($child.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            throw "Unexpected redirected development directory at $($child.FullName)."
+        }
+        if ($child.Name -eq 'ready') {
+            $Directory += @(Get-ChildItem -LiteralPath $child.FullName -Directory -Force |
+                Where-Object Name -Match '^(overtone|timbre|spike_d3d12).*@' | Select-Object -ExpandProperty FullName)
+        } else {
+            $folders += $child.FullName
+        }
+    }
+    $Directory += @(Get-ChildItem -LiteralPath $folders -Directory -Force |
+        Where-Object Name -In 'debug','fast','measure','release','release-next' | Select-Object -ExpandProperty FullName)
 }
 
 $inventory = [ordered]@{
