@@ -24,6 +24,7 @@ fn revision(data: &impl Serialize) -> backline::Result<String> {
 }
 pub use stagehand_index as release;
 pub mod products;
+pub mod removal;
 /// Compatibility for callers of the original standalone MCP transactions.
 pub mod mcp {
     pub use crate::products::{Action, Bin, Build, Context, Error, Outcome, Plan};

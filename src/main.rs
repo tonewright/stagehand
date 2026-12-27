@@ -44,6 +44,12 @@ enum Request {
         operation: Operation,
         revision: Option<String>,
     },
+    ReviewRemoval {
+        version: u32,
+        store: PathBuf,
+        request: stagehand::removal::Request,
+        revision: Option<String>,
+    },
     Retirement {
         version: u32,
         store: PathBuf,
@@ -151,6 +157,19 @@ fn run() -> backline::Result<Value> {
                 None => game::plan(&store, &selection, operation)?,
             };
             Ok(json!(review))
+        }
+        Request::ReviewRemoval {
+            version: 1,
+            store,
+            request,
+            revision,
+        } => {
+            let store = existing_store(store)?;
+            let report = match revision {
+                Some(r) => stagehand::removal::recheck(&store, &request, &r)?,
+                None => stagehand::removal::review(&store, &request)?,
+            };
+            Ok(json!(report))
         }
         Request::Retirement {
             version: 1,

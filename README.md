@@ -46,6 +46,8 @@ The operation's `action` accepts `inspect`, `ensure` with release, `migrate` wit
 
 WuWa uses `Deployment::open_user()` in an isolated test process with a shared local home for both owners. See [the fixture harness](tests/fixtures/home.rs). A custody refusal can include `next_step`. For `review_retirement`, use the read-only `retirement` command with version 1, the existing fixture `store` and the old binding's `id`. This inspects a displaced registration. It never removes files, quarantines a receipt or registers the replacement.
 
+For a product leaving multiple games, use `review_removal` with version 1, the existing fixture `store`, optional previous `revision` and a `request` containing `product`, `games` (all selections) and `scope`. Use `{"kind":"games"}` or `{"kind":"everything","blender":"ready","clients":"absent"}`. Full removal requires fresh host checks for both adapters. Each accepts `ready`, `absent`, `busy` or `unknown`. Busy, unknown or a blocked game withholds the aggregate revision. The report lists each binding and any inspection errors. This is a preflight only. Refresh the entire inventory before acting and after detaching a binding.
+
 See [fixture findings and integration limits](docs/PARITY.md). The design follows INSTALL-OWNER and TIMBRE-APART at Overtone revision `9aa5c0061`.
 
 ## Signed releases

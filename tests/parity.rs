@@ -522,6 +522,97 @@ fn only_backline_deploys_the_demo_and_shared_users_prevent_removal() {
 }
 
 #[test]
+fn removal_checks_all_games_and_only_the_requested_scope() {
+    use stagehand::removal::{self, Check::*, Scope::*};
+    let d = scratch();
+    let (store, mut first, bin) = registered(d.path(), Game::Example);
+    let mut second = first.target.clone();
+    second.root = d.path().join("two");
+    let other_bin = layout(Game::Example, &second.root);
+    let (_, second, _) = bind(store.clone(), second, other_bin.clone());
+    store.stage(Game::Example, "demo-1", d.path()).unwrap();
+    for game in [&first, &second] {
+        let install = store.target(&game.id).unwrap();
+        install
+            .plan(Intent::Ensure {
+                release: "demo-1".into(),
+            })
+            .unwrap()
+            .apply(&install)
+            .unwrap();
+    }
+    first
+        .users
+        .get_mut(&first.id)
+        .unwrap()
+        .insert("overtone".into());
+    let mut request = removal::Request {
+        product: "timbre".into(),
+        scope: Games,
+        games: vec![first.clone(), second],
+    };
+    let report = removal::review(&store, &request).unwrap();
+    let approved = report.revision.unwrap();
+    let summary = serde_json::to_value(&report.targets).unwrap();
+    assert_eq!(summary[0]["review"]["disposition"], "detach_product");
+    assert_eq!(summary[1]["review"]["disposition"], "review_deployment");
+    removal::recheck(&store, &request, &approved).unwrap();
+    for (blender, clients) in [(Busy, Ready), (Unknown, Absent), (Absent, Unknown)] {
+        request.scope = Everything { blender, clients };
+        assert!(
+            removal::review(&store, &request)
+                .unwrap()
+                .revision
+                .is_none()
+        );
+    }
+    request.scope = Everything {
+        blender: Absent,
+        clients: Ready,
+    };
+    assert!(matches!(
+        removal::recheck(&store, &request, &approved),
+        Err(Error::Stale)
+    ));
+    let full = removal::review(&store, &request).unwrap().revision.unwrap();
+    request.games[0].target.library = d.path().join("changed");
+    request.games[1].owner = Owner::Legacy;
+    assert!(matches!(
+        removal::recheck(&store, &request, &full),
+        Err(Error::Stale)
+    ));
+    let blocked = removal::review(&store, &request).unwrap();
+    assert!(blocked.revision.is_none());
+    assert!(matches!(blocked.targets[0], removal::Target::Failed { .. }));
+    assert!(
+        matches!(&blocked.targets[1],removal::Target::Reviewed { review } if matches!(review.disposition, Disposition::Blocked))
+    );
+    request.games.push(first.clone());
+    assert!(matches!(
+        removal::review(&store, &request),
+        Err(Error::Record)
+    ));
+    request.games = vec![first];
+    request.games[0]
+        .users
+        .insert("another".into(), ["timbre".into()].into());
+    assert!(matches!(
+        removal::review(&store, &request),
+        Err(Error::Record)
+    ));
+    for dir in [bin, other_bin] {
+        assert_eq!(
+            fs::read(dir.join("backline-example.txt")).unwrap(),
+            b"demo-1"
+        );
+    }
+    assert_eq!(
+        fs::read(request.games[0].target.library.join("profile")).unwrap(),
+        b"save"
+    );
+}
+
+#[test]
 fn cli_rechecks_review_and_refuses_newer_requests() {
     use serde_json::{Value, json};
     use std::{
@@ -558,6 +649,19 @@ fn cli_rechecks_review_and_refuses_newer_requests() {
     assert!(invoke(&missing).get("error").is_some());
     assert!(!dir.path().join("absent").exists());
     store.stage(Game::Example, "demo-1", dir.path()).unwrap();
+    let mut removal = json!({"version":1,"command":"review_removal","store":dir.path().join("state"),
+        "request":{"product":"timbre","scope":{"kind":"everything","blender":"busy","clients":"absent"},"games":[s]}});
+    let blocked = invoke(&removal);
+    assert_eq!(
+        blocked["result"]["targets"][0]["review"]["disposition"],
+        "blocked"
+    );
+    assert!(blocked["result"]["revision"].is_null());
+    removal["request"]["scope"]
+        .as_object_mut()
+        .unwrap()
+        .remove("blender");
+    assert_eq!(invoke(&removal)["error"], "record_invalid");
     let migration = json!({"version":1,"command":"review","selection":s,"store":dir.path().join("state"),
         "operation":{"action":"migrate","release":"demo-1","addons":[]}});
     let preview = invoke(&migration);
