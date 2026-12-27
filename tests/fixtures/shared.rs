@@ -282,10 +282,21 @@ fn signed_local_cycle(game: Game, products: &Bin) {
         native::reconcile(&reopened, &selection, &saved).unwrap(),
         Outcome::RecoveryRequired
     );
-    assert!(matches!(
-        native::recover(&reopened, &selection, &changed),
-        Err(Error::Stale)
-    ));
+    // Alter only copies of the saved evidence. Refusals must leave the
+    // original journal recoverable on the original binding.
+    let mut other_directory = serde_json::to_value(&saved).unwrap();
+    other_directory["directory"][1] = (approved_review.directory_identity[1] ^ 1).into();
+    let other_directory = serde_json::from_value(other_directory).unwrap();
+    for wrong in [&changed, &other_directory] {
+        assert!(matches!(
+            native::recover(&reopened, &selection, wrong),
+            Err(Error::Stale)
+        ));
+        assert_eq!(
+            native::reconcile(&reopened, &selection, &saved).unwrap(),
+            Outcome::RecoveryRequired
+        );
+    }
     native::recover(&reopened, &selection, &saved).unwrap();
     if game == Game::Wuwa {
         assert_eq!(fs::read(&parked).unwrap(), b"parked");
@@ -293,15 +304,43 @@ fn signed_local_cycle(game: Game, products: &Bin) {
     assert_eq!(fs::read(&compiler).unwrap(), b"game original");
     assert!(!bin.join("d3d12.dll").exists());
     // Start a separately reviewed install only after recovery has settled.
-    let saved = native::checkpoint(&review_runtime()).unwrap();
+    let fresh = review_runtime();
+    let saved = native::checkpoint(&fresh).unwrap();
     assert_eq!(
         native::apply(&store, &selection, &saved, |_| true).unwrap(),
         Outcome::Committed
     );
+    // A lost answer after commit has no journal. Check the persisted
+    // revision, generation and physical directory independently on reopen.
+    let reopened = home::store();
+    let mut directory = fresh.directory_identity;
+    directory[1] ^= 1;
+    for (field, value) in [
+        ("deployment", serde_json::json!("0".repeat(64))),
+        ("generation", (fresh.status.generation + 1).into()),
+        ("directory", serde_json::json!(directory)),
+    ] {
+        let mut evidence = serde_json::to_value(&saved).unwrap();
+        evidence[field] = value;
+        let wrong = serde_json::from_value(evidence).unwrap();
+        assert!(matches!(
+            native::reconcile(&reopened, &selection, &wrong),
+            Err(Error::Stale)
+        ));
+    }
     assert_eq!(
-        native::reconcile(&store, &selection, &saved).unwrap(),
+        native::reconcile(&reopened, &selection, &saved).unwrap(),
         Outcome::Committed
     );
+    let runtime = bin.join("d3d12.dll");
+    let installed_bytes = fs::read(&runtime).unwrap();
+    fs::write(&runtime, b"changed after commit").unwrap();
+    assert!(matches!(
+        native::reconcile(&reopened, &selection, &saved),
+        Err(Error::Stale)
+    ));
+    assert_eq!(fs::read(&runtime).unwrap(), b"changed after commit");
+    fs::write(&runtime, installed_bytes).unwrap();
     assert!(native::apply(&store, &selection, &saved, |_| panic!()).is_err());
     let current = inspect(&store, &selection).unwrap();
     assert_eq!(current.status.layout, Some(RuntimeLayout::Standalone));
@@ -322,7 +361,7 @@ fn signed_local_cycle(game: Game, products: &Bin) {
     assert!(native::apply(&store, &selection, &keep, |_| panic!()).is_err());
     assert!(!schema.exists());
     fs::copy(import.join("overtone.settings.json"), &schema).unwrap();
-    fs::remove_file(bin.join("d3d12.dll")).unwrap();
+    fs::remove_file(&runtime).unwrap();
     let repair = approval(Operation::Repair);
     assert_eq!(
         native::apply(&store, &selection, &repair, |_| true).unwrap(),

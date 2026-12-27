@@ -33,8 +33,10 @@ must route all game writes through Stagehand and one Backline user store.
 5. On a lost reply use `native::reconcile` with that checkpoint. A committed
    change requires the exact next generation, revision, receipt and observed
    files. Unchanged requires the prior status and inspection. Only a matching
-   pending journal permits separately reviewed `native::recover`. Verify
-   restoration. Never retry automatically or invoke a different writer.
+   pending journal permits separately reviewed `native::recover`. Its target,
+   physical directory identity and revision must match the saved checkpoint.
+   Verify restoration on the original binding. Never retry automatically
+   or invoke a different writer.
 6. Detach users and bindings before final removal. Track ownership from
    the approved placements and retained owned files. Disabled tools can
    appear in both inventories without becoming owned. Leave borrowed files
