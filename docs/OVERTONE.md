@@ -101,6 +101,36 @@ as empty. Discovery, raw Backline registrations, earlier host records and
 third-party managers (even one named `overtone`) cannot grant native access.
 The registry coordinates cooperating callers in one user account.
 
+### Status during Play
+
+Use `Bindings::open_user()?.status(&target)?` for one exact native target.
+This verifies the private provider record, sole binding, physical directory
+and guest mapping, then reports the committed receipt and current activity.
+It works during a hold, including when another game is held or has a pending
+deployment. A pending journal on the requested target requires recovery.
+Treat an error as unverified. Never infer vacancy or register a replacement.
+
+Activity can reflect another binding for the same game. Status does not
+inspect the installed bytes, observe a session, release a hold or grant
+a lease. Keep the saved ID and session for observation.
+Use `open_binding` and an idle review before any deployment or new Play.
+
+### Recover with the current inventory
+
+Under the host reference lock, use the saved binding ID and checkpoint.
+
+```rust
+let (bindings, outcome) =
+    Bindings::open_user()?.bindings_for_recovery(&id, &checkpoint)?;
+```
+
+The result includes the selected binding and every current native peer in
+ID order. Only the exact checkpoint can account for an interrupted write.
+All peers must pass ordinary idle verification. Stop on an unresolved
+registration, another pending deployment, a held peer or invalid evidence.
+Recheck the host's consumer inventory and approval against this fresh set.
+No separate peer ID list is needed. The call performs no recovery writes.
+
 | Interruption | Resume from saved evidence |
 | --- | --- |
 | Registration | Inspect `pending_registrations()`, review with `review_registration_recovery(&target)` and pass its fresh revision to `recover_registration`. An untouched reservation returns `None`. A saved exact, unused ID can finish publication. A completed registration is visible via `bindings()`. |

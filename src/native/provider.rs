@@ -1,8 +1,8 @@
 //! Trusted launcher and desktop callers share the Overtone provider. The
 //! host still owns its consumer inventory, approval and deployment checkpoint.
-use super::{Checkpoint, Outcome, PROVIDER, exclusive, reconcile};
+use super::{Checkpoint, Outcome, PROVIDER, exclusive, reconcile, sole_provider};
 use crate::{
-    backline::{Error, Result, Target},
+    backline::{Error, Result, Snapshot, Status, Target},
     bindings::{Location, Registry, Start},
     game::{self, Selection},
     revision,
@@ -111,17 +111,60 @@ impl Bindings {
         Ok(Binding(current))
     }
 
-    /// All native bindings in stable ID order. Fail closed on any unfinished
-    /// registration or unverified entry. Never enumerate third-party claims.
-    pub fn bindings(&self) -> Result<Vec<Binding>> {
+    /// Read the committed receipt for this exact native target, even during Play.
+    /// Checks registration and provider ownership, without inspecting deployed
+    /// files or observing a session. Grants no lease, launch or write authority.
+    pub fn status(&self, target: &Target) -> Result<Status> {
+        let record = self.0.exact_record(target)?;
+        if record.pending.is_some() {
+            return Err(Error::RecoveryRequired);
+        }
+        let install = self.0.store.target(&record.id)?;
+        let (registration, status) = install.registration_status(&Snapshot::capture())?;
+        let current = record.current();
+        game::verify_registration(&registration, &current, &status)?;
+        sole_provider(&current, &status)?;
+        Ok(status)
+    }
+
+    fn inventory_ids(&self) -> Result<Vec<String>> {
         if !self.pending_registrations()?.is_empty() {
             return Err(Error::RecoveryRequired);
         }
-        self.0
-            .ids()?
+        self.0.ids()
+    }
+
+    /// All native bindings in stable ID order. Fail closed on any unfinished
+    /// registration or unverified entry. Never enumerate third-party claims.
+    pub fn bindings(&self) -> Result<Vec<Binding>> {
+        self.inventory_ids()?
             .into_iter()
             .map(|id| self.open_binding(&id))
             .collect()
+    }
+
+    /// Reconcile one saved binding and return the complete current inventory
+    /// in ID order. Only that binding may have a pending deployment. Every
+    /// peer must pass ordinary idle verification. No writes or retries.
+    pub fn bindings_for_recovery(
+        &self,
+        id: &str,
+        saved: &Checkpoint,
+    ) -> Result<(Vec<Binding>, Outcome)> {
+        let mut outcome = None;
+        let bindings = self
+            .inventory_ids()?
+            .into_iter()
+            .map(|peer| {
+                if peer != id {
+                    return self.open_binding(&peer);
+                }
+                let (binding, reconciled) = self.open_for_recovery(id, saved)?;
+                outcome = Some(reconciled);
+                Ok(binding)
+            })
+            .collect::<Result<_>>()?;
+        Ok((bindings, outcome.ok_or(Error::Stale)?))
     }
 
     /// A pending Backline journal excludes ordinary inspection. Only the

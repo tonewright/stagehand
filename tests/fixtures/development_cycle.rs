@@ -278,7 +278,7 @@ fn cycle(game: Game, signed: &Path) {
         assert_eq!(apply(change, &saved), Outcome::Committed);
         let (_, readback) = native::Bindings::open_user()
             .unwrap()
-            .open_for_recovery(id, &saved)
+            .bindings_for_recovery(id, &saved)
             .unwrap();
         assert_eq!(readback, Outcome::Committed);
         let status = install.status(&Snapshot::capture()).unwrap();
@@ -307,6 +307,8 @@ fn cycle(game: Game, signed: &Path) {
         acquisition: &acquisition,
     };
     let saved = checkpoint(&bin, &binding(id), back);
+    // Both clients share a store. The second cycle also has a settled peer.
+    let before = native::Bindings::open_user().unwrap().bindings().unwrap();
     fs::write(root.join("return"), serde_json::to_vec(&saved).unwrap()).unwrap();
     drop(bin);
     let exit = std::process::Command::new(std::env::current_exe().unwrap())
@@ -320,6 +322,33 @@ fn cycle(game: Game, signed: &Path) {
         .status()
         .unwrap();
     assert_eq!(exit.code(), Some(42));
+    {
+        let desktop = native::Bindings::open_user().unwrap();
+        assert!(matches!(desktop.bindings(), Err(Error::RecoveryRequired)));
+        assert!(matches!(
+            desktop.status(host.target()),
+            Err(Error::RecoveryRequired)
+        ));
+        let (all, state) = desktop.bindings_for_recovery(id, &saved).unwrap();
+        assert_eq!(state, Outcome::RecoveryRequired);
+        assert_eq!(all.len(), if game == Game::Wuwa { 1 } else { 2 });
+        assert!(
+            all.iter()
+                .map(native::Binding::id)
+                .eq(before.iter().map(native::Binding::id))
+        );
+        assert!(desktop.bindings_for_recovery("unknown", &saved).is_err());
+        for peer in all.iter().filter(|b| b.id() != id) {
+            assert_eq!(desktop.status(peer.target()).unwrap().id, peer.id());
+            assert!(desktop.bindings_for_recovery(peer.id(), &saved).is_err());
+            // A missing physical peer cannot be silently omitted or trusted by ID.
+            let original = &peer.target().root;
+            let moved = original.with_file_name("away");
+            fs::rename(original, &moved).unwrap();
+            assert!(desktop.bindings_for_recovery(id, &saved).is_err());
+            fs::rename(moved, original).unwrap();
+        }
+    }
     let (reopened, outcome) = native::Bindings::open_user()
         .unwrap()
         .open_for_recovery(id, &saved)
@@ -333,6 +362,12 @@ fn cycle(game: Game, signed: &Path) {
     other["origins"]["after"] = json!(RuntimeOrigin::Signed("99.1.0".into()));
     let other = serde_json::from_value(other).unwrap();
     assert!(matches!(
+        native::Bindings::open_user()
+            .unwrap()
+            .bindings_for_recovery(id, &other),
+        Err(Error::Stale)
+    ));
+    assert!(matches!(
         native::recover(&store, reopened.selection(), &other),
         Err(Error::Stale)
     ));
@@ -345,6 +380,14 @@ fn cycle(game: Game, signed: &Path) {
             .is_some()
     );
     native::recover(&store, reopened.selection(), &saved).unwrap();
+    assert_eq!(
+        native::Bindings::open_user()
+            .unwrap()
+            .bindings_for_recovery(id, &saved)
+            .unwrap()
+            .1,
+        Outcome::Unchanged
+    );
     assert_eq!(fs::read(&dll).unwrap(), runtime);
     let bin = open();
     assert!(matches!(
@@ -369,6 +412,7 @@ fn cycle(game: Game, signed: &Path) {
     );
     // The signed Play path is usable again without a producer or a new binding.
     let hold = install.prepare_current("26.1224.0").unwrap();
+    assert_held(&host, Activity::Prepared);
     install.cancel(&hold.token).unwrap();
     let remove = || {
         let review = plan(
@@ -415,9 +459,17 @@ fn play(bin: &Bin, host: &native::Binding, build: &DevelopmentBuild, reader: &Ar
     let repair = RepairDevelopment(&b);
     let ready = bin.review_runtime_change(&req, host, repair).unwrap();
     assert!(!ready.deployment.as_ref().unwrap().changed);
+    let peers = native::Bindings::open_user().unwrap().bindings().unwrap();
     let scoped = store.with_development(&b).target(id).unwrap();
     assert!(install.prepare_development(b.id()).is_err());
     let hold = scoped.prepare_development(b.id()).unwrap();
+    assert_held(host, Activity::Prepared);
+    for peer in peers.iter().filter(|b| b.id() != id) {
+        let registry = native::Bindings::open_user().unwrap();
+        let status = registry.status(peer.target()).unwrap();
+        assert_eq!(status.id, peer.id());
+        assert_eq!(status.activity, Activity::Idle);
+    }
     assert!(bin.review_runtime_change(&req, host, repair).is_err());
     assert!(install.begin_dispatch(&hold.token).is_err());
     let files = game
@@ -454,6 +506,7 @@ fn play(bin: &Bin, host: &native::Binding, build: &DevelopmentBuild, reader: &Ar
     let bound = scoped.begin_launch(&hold.token, launch.clone()).unwrap();
     let dispatch = bound.binding().to_owned();
     drop(bound); // No start. Reopen with just the saved ID and dispatch.
+    assert_held(host, Activity::Unknown);
     assert!(scoped.begin_launch(&hold.token, launch).is_err());
     observe(id, &dispatch);
     #[cfg(windows)]
@@ -471,9 +524,29 @@ fn play(bin: &Bin, host: &native::Binding, build: &DevelopmentBuild, reader: &Ar
         let play = scoped.review_development_play(&options).unwrap();
         let hold = scoped.prepare_development_play(&play).unwrap();
         let sent = scoped.begin_external_play(&hold.token, &options).unwrap();
+        assert_held(host, Activity::Unknown);
         assert!(scoped.begin_external_play(&hold.token, &options).is_err());
         observe(id, &sent.session);
     }
+}
+
+fn assert_held(binding: &native::Binding, activity: Activity) {
+    let plain = home::store().target(binding.id()).unwrap();
+    let before = plain.status(&Snapshot::capture()).unwrap();
+    let registry = native::Bindings::open_user().unwrap();
+    let status = registry.status(binding.target()).unwrap();
+    assert_eq!(status.id, binding.id());
+    assert_eq!(status.activity, activity);
+    assert_eq!(status.origin(), before.origin());
+    assert_eq!(status.generation, before.generation);
+    assert_eq!(status.hold_revision, before.hold_revision);
+    assert!(status.hold_revision.is_some());
+    assert!(registry.open_binding(binding.id()).is_err());
+    assert!(registry.bindings().is_err());
+    assert_eq!(
+        plain.status(&Snapshot::capture()).unwrap().hold_revision,
+        before.hold_revision
+    );
 }
 
 fn observe(id: &str, session: &str) {

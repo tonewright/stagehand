@@ -233,18 +233,18 @@ fn provider_reopens_across_hosts() {
         assert_eq!(ids.join(","), expected);
         for b in bindings {
             assert_eq!(b.selection().owner, Owner::Backline);
+            let registry = Bindings::open_user().unwrap();
+            let status = registry.status(b.target()).unwrap();
+            assert_eq!(status.id, b.id());
+            assert_eq!(status.origin(), None);
+            let mut other = b.target().clone();
+            other.library = other.root.clone();
+            assert!(matches!(registry.status(&other), Err(Error::Stale)));
             assert_eq!(
                 b.selection().users[b.id()].iter().collect::<Vec<_>>(),
                 [native::PROVIDER]
             );
-            assert_eq!(
-                Bindings::open_user()
-                    .unwrap()
-                    .open_binding(b.id())
-                    .unwrap()
-                    .target(),
-                b.target()
-            );
+            assert_eq!(registry.open_binding(b.id()).unwrap().target(), b.target());
         }
         return;
     }
@@ -318,6 +318,7 @@ fn provider_reopens_across_hosts() {
     let root = &target.root;
     fs::rename(root, root.with_file_name("previous")).unwrap();
     layout(target.game, root);
+    assert!(providers.status(target).is_err());
     assert!(providers.open_binding(&ids[0]).is_err());
     assert!(providers.bindings().is_err());
 }
@@ -333,6 +334,7 @@ fn provider_never_adopts_external_records() {
         let foreign = store.register(target.clone()).unwrap();
         let host = native::Bindings::open_user().unwrap();
         assert!(host.open_binding(foreign.id()).is_err());
+        assert!(matches!(host.status(&target), Err(Error::Blocked)));
         assert!(host.review_registration(&target).is_err());
         drop(host);
         foreign.unregister().unwrap();
@@ -371,6 +373,7 @@ fn provider_never_adopts_external_records() {
             }
         }
         let host = native::Bindings::open_user().unwrap();
+        assert!(matches!(host.status(&target), Err(Error::Blocked)));
         assert!(
             host.open_binding(result["target"].as_str().unwrap())
                 .is_err()

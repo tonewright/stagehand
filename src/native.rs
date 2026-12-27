@@ -58,6 +58,10 @@ fn exclusive(selection: &Selection, status: &Status) -> Result<()> {
     if status.activity != Activity::Idle {
         return Err(Error::Held(status.activity));
     }
+    sole_provider(selection, status)
+}
+
+fn sole_provider(selection: &Selection, status: &Status) -> Result<()> {
     if selection.target.placement != Placement::GameLocal
         || !selection
             .target

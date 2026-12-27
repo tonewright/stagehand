@@ -177,12 +177,8 @@ pub(crate) fn checked_registration(
         }
         result => result?,
     };
-    if registered.id != selection.id
-        || registered.target != selection.target
-        || registered.view != status.view
-        || registered.bindings != status.bindings
-        || guard.origin() != status.origin()
-    {
+    verify_registration(&registered, selection, &status)?;
+    if guard.origin() != status.origin() {
         return Err(Error::Stale);
     }
     if status.activity != Activity::Idle {
@@ -191,6 +187,22 @@ pub(crate) fn checked_registration(
 
     guard.check()?;
     Ok((guard, status, registered))
+}
+
+pub(crate) fn verify_registration(
+    registered: &Registration,
+    selection: &Selection,
+    status: &Status,
+) -> Result<()> {
+    if registered.id != selection.id
+        || status.id != selection.id
+        || registered.target != selection.target
+        || registered.view != status.view
+        || registered.bindings != status.bindings
+    {
+        return Err(Error::Stale);
+    }
+    Ok(())
 }
 
 pub fn plan(store: &Deployment, selection: &Selection, operation: Operation) -> Result<Review> {

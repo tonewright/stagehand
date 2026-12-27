@@ -182,7 +182,7 @@ impl Registry {
         Ok(())
     }
 
-    // Only use the validated ID returned by Backline to construct filenames.
+    // IDs must come from Backline or a single filename in this registry.
     fn suffix(&self) -> &str {
         match self.authority {
             Authority::Manager(_) => "json",
@@ -232,10 +232,9 @@ impl Registry {
         }
         found.ok_or(Error::RecoveryRequired)
     }
-    pub fn owned(&self, id: &str) -> Result<(Installation, Record)> {
-        let install = self.store.target(id)?;
+    fn read_record(&self, id: &str) -> Result<Record> {
         let record: Record = self
-            .read_checked(&self.binding_path(install.id()))?
+            .read_checked(&self.binding_path(id))?
             .ok_or(Error::Blocked)?;
         if record.format != 1 || record.id != id {
             return Err(Error::Record);
@@ -243,6 +242,32 @@ impl Registry {
         if record.manager != self.authority {
             return Err(Error::Blocked);
         }
+        Ok(record)
+    }
+
+    // Match private evidence before opening any Backline receipt. A peer may
+    // be held or pending. Its installation is unrelated to this status read.
+    pub(crate) fn exact_record(&self, target: &Target) -> Result<Record> {
+        if self.start_for(target.game, &target.root)?.is_some() {
+            return Err(Error::RecoveryRequired);
+        }
+        let mut found = None;
+        for id in self.ids()? {
+            let record = self.read_record(&id)?;
+            if record.selection.game != target.game || record.selection.root != target.root {
+                continue;
+            }
+            if record.selection != *target || found.is_some() {
+                return Err(Error::Stale);
+            }
+            found = Some(record);
+        }
+        found.ok_or(Error::Blocked)
+    }
+
+    pub fn owned(&self, id: &str) -> Result<(Installation, Record)> {
+        let install = self.store.target(id)?;
+        let record = self.read_record(install.id())?;
         if self
             .start_for(record.selection.game, &record.selection.root)?
             .is_some()
