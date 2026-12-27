@@ -24,7 +24,7 @@ pub(super) fn wuwa(base: &Path, mode: &str) {
     let args = vec!["-dx12".into(), "-krqlv=sd".into(), "fixture".into()];
     Game::Wuwa.requirements().validate(&args).unwrap();
     let mut launch = prelude::Launch::via(
-        prelude::Target::proton(layout, prefix),
+        prelude::LaunchTarget::proton(layout, prefix),
         base.join("runner/proton"),
     )
     .current_dir(base)

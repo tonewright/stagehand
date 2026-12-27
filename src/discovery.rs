@@ -136,52 +136,47 @@ impl Survey {
         });
     }
 
-    fn add(&mut self, source: Source, path: &Path, result: io::Result<prelude::Install>) {
-        self.record(source, path, result, None);
+    fn add(&mut self, source: Source, path: &Path, result: io::Result<prelude::GameFiles>) {
+        if let Err(error) = result.and_then(|files| self.record(source, &files, None)) {
+            self.problem(source, path, &error);
+        }
     }
 
     fn record(
         &mut self,
         source: Source,
-        path: &Path,
-        result: io::Result<prelude::Install>,
+        files: &prelude::GameFiles,
         manifest: Option<&prelude::Candidate>,
-    ) {
-        let candidate = result.and_then(|install| {
-            let client = install.executable(Entry::Client);
-            let directory_id = identity(client.parent().ok_or(io::ErrorKind::InvalidInput)?)?;
-            Ok(Candidate {
-                root: install.root().into(),
-                starter: install.executable(Entry::Starter),
+    ) -> io::Result<()> {
+        let client = files.executable(Entry::Client);
+        let directory_id = identity(client.parent().ok_or(io::ErrorKind::InvalidInput)?)?;
+        let route = manifest
+            .map(|m| SteamRoute::new(m, directory_id))
+            .transpose()?;
+        let hint = source == Source::Steam && manifest.is_none();
+        if let Some(old) = self
+            .candidates
+            .iter_mut()
+            .find(|c| c.directory_id == directory_id)
+        {
+            if !old.sources.contains(&source) {
+                old.sources.push(source);
+            }
+            old.steam_folder_hint |= hint;
+            old.steam.extend(route);
+        } else {
+            self.candidates.push(Candidate {
+                root: files.root().into(),
+                starter: files.executable(Entry::Starter),
                 client,
                 directory_id,
                 sources: vec![source],
                 bindings: None,
-                steam: manifest
-                    .map(|m| SteamRoute::new(m, directory_id))
-                    .transpose()?
-                    .into_iter()
-                    .collect(),
-                steam_folder_hint: source == Source::Steam && manifest.is_none(),
-            })
-        });
-        match candidate {
-            Ok(c) => match self
-                .candidates
-                .iter_mut()
-                .find(|old| old.directory_id == c.directory_id)
-            {
-                Some(old) => {
-                    if !old.sources.contains(&source) {
-                        old.sources.push(source);
-                    }
-                    old.steam_folder_hint |= c.steam_folder_hint;
-                    old.steam.extend(c.steam);
-                }
-                None => self.candidates.push(c),
-            },
-            Err(e) => self.problem(source, path, &e),
+                steam: route.into_iter().collect(),
+                steam_folder_hint: hint,
+            });
         }
+        Ok(())
     }
 }
 
@@ -195,55 +190,16 @@ pub fn discover(game: Game, sources: &Sources, processes: &Snapshot) -> backline
         }
         _ => return Err(backline::Error::Held(backline::Activity::Unknown)),
     }
-    scan(
-        game,
-        sources,
-        &mut Search {
-            description,
-            leases: None,
-        },
-    )
+    Ok(scan(game, &description, sources, |_| Ok(())))
 }
 
-struct Search {
-    description: prelude::Game,
-    leases: Option<Leases>,
-}
-
-impl Search {
-    fn at(&mut self, root: &Path) -> io::Result<prelude::Install> {
-        if let Some(leases) = &mut self.leases {
-            let root = root.canonicalize()?;
-            leases.acquire(&root)?;
-            return self.description.at(root);
-        }
-        self.description.at(root)
-    }
-
-    fn locate(&mut self, path: impl AsRef<Path>) -> io::Result<prelude::Install> {
-        if let Some(leases) = &mut self.leases {
-            return self
-                .description
-                .locate_guarded(path, |root| leases.acquire(root));
-        }
-        self.description.locate(path)
-    }
-
-    fn steam(&mut self, steam: prelude::Steam) -> prelude::Survey {
-        if let Some(leases) = &mut self.leases {
-            return steam.discover_guarded(&self.description, |root| leases.acquire(root));
-        }
-        steam.discover(&self.description)
-    }
-}
-
-struct Leases {
-    store: backline::Deployment,
+struct Leases<'a> {
+    store: &'a backline::Deployment,
     pass: backline::DiscoveryGuard,
     bindings: std::collections::BTreeMap<String, backline::ReadGuard>,
 }
 
-impl Leases {
+impl Leases<'_> {
     fn acquire(&mut self, root: &Path) -> io::Result<()> {
         let lookup = self.pass.lookup(root).map_err(io::Error::other)?;
         // Keep registered destinations and prefixes leased through grouping.
@@ -268,17 +224,14 @@ pub fn discover_guarded(
     game: Game,
     sources: &Sources,
 ) -> backline::Result<Survey> {
-    let leases = Leases {
-        store: store.clone(),
+    let mut leases = Leases {
+        store,
         pass: store.discovery_guard(game)?,
         bindings: Default::default(),
     };
-    let mut search = Search {
-        description: game.description()?,
-        leases: Some(leases),
-    };
-    let mut survey = scan(game, sources, &mut search)?;
-    let leases = search.leases.ok_or(backline::Error::Record)?;
+    let mut survey = scan(game, &game.description()?, sources, |root| {
+        leases.acquire(root)
+    });
     for candidate in &mut survey.candidates {
         let current = leases.pass.lookup(&candidate.root)?;
         if current.directory_identity() != Some(candidate.directory_id)
@@ -295,14 +248,19 @@ pub fn discover_guarded(
     Ok(survey)
 }
 
-fn scan(game: Game, sources: &Sources, description: &mut Search) -> backline::Result<Survey> {
+fn scan(
+    game: Game,
+    description: &prelude::Game,
+    sources: &Sources,
+    mut acquire: impl FnMut(&Path) -> io::Result<()>,
+) -> Survey {
     use Source::*;
     let mut out = Survey::default();
     if let Some(path) = &sources.recorded {
-        out.add(Recorded, path, description.at(path));
+        out.add(Recorded, path, description.at_guarded(path, &mut acquire));
     }
     for path in &sources.manual {
-        out.add(Manual, path, description.locate(path));
+        out.add(Manual, path, description.locate_guarded(path, &mut acquire));
     }
     let hints = game.discovery_hints();
     #[cfg(windows)]
@@ -311,13 +269,18 @@ fn scan(game: Game, sources: &Sources, description: &mut Search) -> backline::Re
             out.add(
                 Kuro,
                 file,
-                prelude::records::kuro(file).and_then(|p| description.locate(p)),
+                prelude::records::kuro(file)
+                    .and_then(|p| description.locate_guarded(p, &mut acquire)),
             );
         }
     }
     if hints.and_then(|h| h.hoyoplay_id).is_some() {
         for path in &sources.hoyoplay {
-            out.add(Hoyoplay, path, description.locate(path));
+            out.add(
+                Hoyoplay,
+                path,
+                description.locate_guarded(path, &mut acquire),
+            );
         }
     }
     #[cfg(windows)]
@@ -325,29 +288,47 @@ fn scan(game: Game, sources: &Sources, description: &mut Search) -> backline::Re
         out.add(
             Epic,
             file,
-            prelude::records::epic(file).and_then(|p| description.locate(p)),
+            prelude::records::epic(file).and_then(|p| description.locate_guarded(p, &mut acquire)),
         );
     }
     if let Some(folder) = hints.and_then(|h| h.steam_folder) {
-        let survey = description.steam(prelude::Steam::roots(&sources.steam));
+        let survey =
+            prelude::Steam::roots(&sources.steam).discover_guarded(description, &mut acquire);
         for p in survey.problems() {
             out.problem(Steam, &p.path, &p.error);
         }
         for found in survey.games() {
-            let root = found.install().root();
-            out.record(Steam, root, Ok(found.install().clone()), Some(found));
+            if let Err(error) = out.record(Steam, found.install(), Some(found)) {
+                out.problem(Steam, found.install().root(), &error);
+            }
         }
-        // The current picker also accepts a known folder without an appmanifest.
         for library in &sources.steam {
             let root = library.join("steamapps/common").join(folder);
-            match root.try_exists() {
-                Ok(true) => out.add(Steam, &root, description.locate(&root)),
-                Err(e) => out.problem(Steam, &root, &e),
-                _ => (),
+            let canonical = match root.canonicalize() {
+                Ok(path) => path,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                Err(e) => {
+                    out.problem(Steam, &root, &e);
+                    continue;
+                }
+            };
+            // Only reuse a successful manifest check from this survey.
+            if let Some(found) = out
+                .candidates
+                .iter_mut()
+                .find(|c| c.steam.iter().any(|route| route.identity.root == canonical))
+            {
+                found.steam_folder_hint = true;
+            } else {
+                out.add(
+                    Steam,
+                    &root,
+                    description.locate_guarded(&root, &mut acquire),
+                );
             }
         }
     }
-    let Some(hints) = hints else { return Ok(out) };
+    let Some(hints) = hints else { return out };
     for dir in &sources.named {
         let entries = match dir.read_dir() {
             Ok(entries) => entries,
@@ -366,8 +347,71 @@ fn scan(game: Game, sources: &Sources, description: &mut Search) -> backline::Re
         }
         paths.sort();
         for path in paths {
-            out.add(Named, &path, description.locate(&path));
+            out.add(
+                Named,
+                &path,
+                description.locate_guarded(&path, &mut acquire),
+            );
         }
     }
-    Ok(out)
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn refusing_a_recorded_root_cannot_fall_back_to_an_unguarded_read() {
+        let root = tempfile::tempdir().unwrap();
+        let game = Game::Example;
+        let description = game.description().unwrap();
+        fs::write(root.path().join(description.path(Entry::Starter)), []).unwrap();
+        let sources = Sources {
+            recorded: Some(root.path().into()),
+            ..Default::default()
+        };
+        let result = scan(game, &description, &sources, |_| {
+            Err(io::Error::other("lease refused"))
+        });
+        assert!(result.candidates.is_empty());
+        assert_eq!(result.problems.len(), 1);
+        assert_eq!(result.problems[0].source, Source::Recorded);
+        assert_eq!(result.problems[0].reason, "lease refused");
+    }
+
+    #[test]
+    fn a_matching_steam_hint_does_not_repeat_the_manifest_read_lease() {
+        let game = Game::Wuwa;
+        let description = game.description().unwrap();
+        let library = tempfile::tempdir().unwrap();
+        let apps = library.path().join("steamapps");
+        let folder = game.discovery_hints().unwrap().steam_folder.unwrap();
+        let root = apps.join("common").join(folder);
+        for entry in [Entry::Starter, Entry::Client] {
+            let path = root.join(description.path(entry));
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, []).unwrap();
+        }
+        fs::write(
+            apps.join("appmanifest_42.acf"),
+            format!(r#""AppState" {{ "appid" "42" "installdir" "{folder}" }}"#),
+        )
+        .unwrap();
+        let sources = Sources {
+            steam: vec![library.path().into()],
+            ..Default::default()
+        };
+        let mut visits = Vec::new();
+        let result = scan(game, &description, &sources, |path| {
+            visits.push(path.to_owned());
+            Ok(())
+        });
+        assert_eq!(visits, [root.canonicalize().unwrap()]);
+        assert!(result.problems.is_empty());
+        assert_eq!(result.candidates.len(), 1);
+        assert!(result.candidates[0].steam_folder_hint);
+        assert_eq!(result.candidates[0].steam.len(), 1);
+    }
 }

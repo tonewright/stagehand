@@ -10,7 +10,7 @@ rust-version = "1.95"
 publish = false
 
 [dependencies]
-backline-deploy = { git = "https://github.com/tonewright/backline", rev = "28035ef36e45c51e632c098efbf846181b26b286" }
+backline-deploy = { git = "https://github.com/tonewright/backline", rev = "33ed96ff2aa863a280f00446f1510c58d038f373" }
 cap-fs-ext = "4"
 cap-std = "4"
 hex = "0.4"

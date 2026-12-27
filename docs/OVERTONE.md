@@ -19,11 +19,15 @@ a separate receipt and recovery checkpoint.
 
 The discovery adapter uses Backline's `discovery_hints()` to filter launcher
 records, Steam folders and named children. The host supplies paths from
-Prelude's HoYoPlay reader for the advertised ID. Stagehand controls source
-order and rechecks the chosen installation.
-Prelude takes
-descriptions supplied by its caller. Backline's trusted game descriptions
-define allowed deployment destinations and capabilities.
+Prelude's HoYoPlay reader for the advertised ID. Prelude checks the recorded
+root exactly and searches at most one level below manual folders. Both
+paths use the same lease callback. Stagehand groups the resulting `GameFiles`
+by physical client directory and rechecks the bindings before releasing the leases.
+
+A Steam folder hint can reuse a matching manifest result, but only the
+manifest supplies a route. Each route keeps its library, app ID and prefix
+identity. A Prelude `LaunchTarget` selects the files and environment for one
+launch. Backline owns the deployment target, registration and receipts.
 
 ## One normal path
 

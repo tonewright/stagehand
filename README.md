@@ -8,7 +8,14 @@ The [proposed mod manager API](docs/MANAGER-API.md) describes interactive and un
 
 ## Build and test
 
-Use Rust 1.95 and Cargo. The lockfile pins Backline and its Prelude dependency. No product checkout, installed app or signing credentials are required. The current Git revisions are local to the upstream development branches. Until they are published, a cold Cargo cache needs access to those exact commits. In this workspace the populated Windows cache is under `target/cargo-home` and the Linux cache under `target/lscratch/cargo`. Set `CARGO_HOME` to the corresponding absolute path for offline builds.
+Use Rust 1.95 and Cargo. The lockfile pins Backline and its Prelude dependency.
+For unpublished revisions, make those exact Git commits available to Cargo
+before building offline. Tests use disposable layouts and need no product checkout
+or signing credentials.
+
+On WSL, run the suite from the Linux filesystem. Some fixtures use the
+checkout's `target` directory even when Cargo builds elsewhere. Windows
+process checks can block deployment tests while a matching game runs.
 
 ```sh
 cargo build --locked
@@ -38,7 +45,18 @@ The CLI reads one JSON request from stdin (up to 64 KiB), emits one versioned re
 {"version":1,"command":"discover","game":"wuwa","sources":{"manual":["./fixture"]}}
 ```
 
-Use `wuwa` or `zzz`. The library's `discovery::Sources` accepts a recorded root, manual folders, individual Kuro and Epic records on Windows, resolved HoYoPlay paths, Steam roots and named-folder containers. It never searches the machine implicitly or persists a choice. For registered or mixed sources pass the absolute existing Backline fixture `store` to `discover`. This holds discovery and binding leases and returns the binding IDs per physical directory. Without a store, discovery is for unregistered candidates only and `bindings` is null. A refused guard never triggers an unguarded retry.
+Use `wuwa` or `zzz`. The library's `discovery::Sources` accepts a recorded root,
+manual folders, individual Kuro and Epic records on Windows, resolved HoYoPlay
+paths, Steam roots and named-folder containers. Stagehand checks only supplied
+sources and never persists a choice. Recorded roots must match exactly. Manual
+folders can contain one matching child.
+
+For registered or mixed sources pass the absolute path of the existing Backline
+store to `discover`. WuWa and ZZZ require the shared user store. In tests use
+[an isolated home](tests/fixtures/home.rs) with `Deployment::open_user()`.
+Discovery holds leases through grouping and returns binding IDs per physical
+directory. A refused lease stops that lookup. Without a store, discovery is for
+unregistered candidates only and `bindings` is null.
 
 Each physical result keeps its verified Steam routes in `steam`. Save the chosen route's `identity` and resolve it with `Survey::steam_route` on a fresh survey from trusted sources. A changed or missing app, library, destination or default prefix identity invalidates that choice. `steam_folder_hint` alone supplies no launch route. Actual Steam options and prefix mappings still require independent checks.
 
