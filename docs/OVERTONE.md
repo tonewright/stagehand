@@ -72,6 +72,34 @@ operations without a complete preview stay blocked. Check `uses_overtone_custody
 before planning under a read guard. Only the WuWa adapter handles the ownership
 exchange. There is no Proxy migration or layout rollback for ZZZ.
 
+## ZZZ writer exclusion
+
+**Keep ZZZ cutover blocked while an independent writer can run.** At
+Overtone `153bf84d1`, the ZZZ install table omits `changes_hands`, so
+`turn::writing_where` takes no custody lock. Backline `2783c42` reports
+`Game::Zzz.uses_overtone_custody() == false`. A successful inventory,
+receipt, Stagehand reference lock or Backline guard cannot prevent a direct
+write. The [signed fixture](../tests/fixtures/shared.rs) changes the runtime
+under a guard and checks that both removal approvals go stale. That check
+detects a change already made. It cannot provide exclusive ownership.
+
+1. Prevent new independent writes to the physical client directory and
+   drain outstanding work across aliases, prefixes and users. Include old
+   builds, helpers, startup, Play, updates, repair, recovery and uninstall.
+   Keep that exclusion effective through restart and downgrade.
+2. Before registration, resolve any legacy deployment with its owner under
+   exclusive control. Verify idle state, completed recovery, restored
+   originals, inventory and all bindings. Stop on missing evidence.
+3. Use one shared `Deployment::open_user()` store. Recheck exclusion,
+   directory identity and bindings after consent and before every operation.
+   After final removal, verify restoration and review any return separately.
+   Never automatically re-enable legacy writers.
+
+Coexistence would require every writer to honor a durable owner and a common
+lock on physical directory identity, including during registration, launch
+holds and recovery. A Stagehand-only lock would leave old writers unaffected.
+Keep WuWa transfer, retirement and rollback procedures out of this flow.
+
 ## Manual Kuro Play for an existing binding
 
 Use the `stagehand::backline` re-export. Choose the route from the receipt
@@ -114,8 +142,7 @@ options, token reuse, resuming observation in another process, and refusal
 of a wrong session or reconciliation revision with no client. Run
 `cargo test --locked --test native_wuwa signed_manual_play -- --ignored`
 with the [detached import](ONE-WAY-IN.md#reproduction). It starts no game
-or launcher. ZZZ still needs shared exclusion of legacy writers before
-shipping deployment can switch owners.
+or launcher.
 
 ## Joint Overtone and Timbre cutover
 

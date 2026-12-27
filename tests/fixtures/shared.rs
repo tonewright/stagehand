@@ -270,6 +270,37 @@ fn signed_local_cycle(game: Game, products: &Bin) {
         scope: removal::Scope::Games,
         games: vec![selection.clone()],
     };
+    if game == Game::Zzz {
+        // A cooperative Backline guard cannot fence a legacy direct writer.
+        assert!(!game.uses_overtone_custody());
+        let saved = approval(Operation::Retire {
+            product: native::PROVIDER.into(),
+        });
+        let aggregate = removal::review(&store, &retirement)
+            .unwrap()
+            .revision
+            .unwrap();
+        let runtime = bin.join("d3d12.dll");
+        let original = fs::read(&runtime).unwrap();
+        let generation = inspect(&store, &selection).unwrap().status.generation;
+        let guard = store.target(&selection.id).unwrap().read_guard().unwrap();
+        let try_remove = || native::apply(&store, &selection, &saved, |_| panic!());
+        assert!(matches!(try_remove(), Err(Error::Busy)));
+        fs::write(&runtime, b"independent writer").unwrap();
+        drop(guard);
+        assert!(matches!(try_remove(), Err(Error::Stale)));
+        assert!(matches!(
+            removal::recheck(&store, &retirement, &aggregate),
+            Err(Error::Stale)
+        ));
+        assert_eq!(fs::read(&runtime).unwrap(), b"independent writer");
+        assert_eq!(
+            inspect(&store, &selection).unwrap().status.generation,
+            generation
+        );
+        // Reset the synthetic input before a separate, freshly reviewed removal.
+        fs::write(&runtime, original).unwrap();
+    }
     let approved = removal::review(&store, &retirement)
         .unwrap()
         .revision
