@@ -22,7 +22,7 @@ const REPARSE_POINT: u32 = 0x400;
 /// Additional product directories and required executables come from the
 /// coordinating product's locked installation inventory. No caller-supplied
 /// digests. Check the per-user shared bin even when the caller omits it.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Inventory {
     pub helper: PathBuf,

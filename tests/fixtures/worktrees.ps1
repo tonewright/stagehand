@@ -40,6 +40,9 @@ $image = Join-Path $cache 'timbre.exe'
 'inert' | Set-Content -LiteralPath "$image.old-1"
 $active = [pscustomobject]@{ ProcessName='timbre'; Id=1; Path=$image }
 $after = & $scanner -Checkout $source
+$refresh = & $scanner -Checkout $source -Helper $before.inventory.helper -SourcesOnly
+if (($refresh | ConvertTo-Json -Compress) -cne ($after.inventory | ConvertTo-Json -Compress) -or
+    $refresh.development.Count -ne 2 -or $refresh.running.Count -ne 1) { throw 'Refresh missed a change.' }
 $rows = $after.qualification.candidates
 if ($after.worktrees.Count -ne 2 -or $after.qualification.eligible -or $rows.Count -ne 2 -or
     'active_writer' -notin $rows.verdict -or 'replacement' -notin $rows.verdict -or

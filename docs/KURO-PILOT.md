@@ -96,20 +96,21 @@ requires fresh approval.
    files and config. At `released` review Backline `install` for signed
    Proxy. Confirm `taken`, Overtone nonwritable, one owner, signed file
    hashes and no drift. A changed baseline requires a new plan.
-4. Keep Proxy first. It preserves the known five-file loading route and
-   tests custody and signed bytes before changing the loader. Verify the
-   actual Kuro arguments and Backline preflight. Use the user's normal Kuro
-   Play once, with competing deployment and launch actions held. A manual
-   launch is external to Prelude dispatch. Never simulate a consumed token.
-   If a reservation was taken, keep it protected, follow Backline's launch
-   recovery rules and release an unused one only after confirmed idle.
+4. To play Standalone first, use signed Proxy only as the rollback point.
+   Stage both variants. Review and approve the migration separately. Verify
+   the full signed D3D12 runtime, absence of the Proxy DLLs and availability
+   of the saved Proxy. Confirm the effective Kuro graphics and texture tier
+   arguments. Use the [manual start handoff](HANDOFF.md#manual-standalone-start)
+   and press Play once in Kuro. Do not start a second client through Prelude.
 5. Check the new client PID and module paths against the reviewed files.
    Require a fresh per-game log for that PID, expected build and D3D12
    initialization, nonzero mod draws in a known scene, correct visible
    mods, faces, HDR and stable gameplay. Check a read-only MCP/library
    operation and an ordinary authoring action away from game files. Recheck
-   custody, file hashes and config after exit. Only then consider a
-   separately approved Standalone migration and repeat those observations.
+   custody, file hashes and config after exit. A crash in a previous private
+   build makes it unsuitable as a known-good gameplay baseline. Compare
+   against signed Proxy separately if needed. Returning the original bytes
+   restores the original behavior, including any defect.
 
 ## Stop and return
 

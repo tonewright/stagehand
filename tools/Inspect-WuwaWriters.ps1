@@ -7,7 +7,8 @@ Runs the Stagehand diagnostic and optionally Git. No candidate executable is lau
 Use -Checkout for Overtone Git worktrees, -DevelopmentTarget for additional
 Cargo targets or private build caches, -Directory for other
 writer folders and -Required for specific additional executables. This
-snapshot cannot authorize execution.
+snapshot cannot authorize execution. With -SourcesOnly supply the previously
+selected -Helper to refresh inputs while the executor holds publication locks.
 #>
 [CmdletBinding()]
 param(
@@ -15,12 +16,15 @@ param(
     [string[]] $Directory = @(),
     [string[]] $Required = @(),
     [string[]] $Checkout = @(),
-    [string[]] $DevelopmentTarget = @()
+    [string[]] $DevelopmentTarget = @(),
+    [switch] $SourcesOnly
 )
 
 $ErrorActionPreference = 'Stop'
 if (-not $IsWindows) { throw 'Windows is required.' }
-$stagehand = (Get-Item -LiteralPath (Join-Path $PSScriptRoot '../target/debug/stagehand.exe')).FullName
+if ($SourcesOnly -and !$PSBoundParameters.ContainsKey('Helper')) {
+    throw 'Specify the selected helper for a source refresh.'
+}
 $names = @(
     'overtone.exe', 'overtone-elevated.exe', 'overtone-sound.exe', 'overtone-handoff.exe',
     'timbre.exe', 'timbre-uninstall.exe', 'timbre-simulate.exe', 'overtone-mcp.exe', 'timbre-mcp.exe',
@@ -44,6 +48,7 @@ function Read-Running {
 $running = @(Read-Running)
 
 function Read-Qualification($inventory) {
+    $stagehand = (Get-Item -LiteralPath (Join-Path $PSScriptRoot '../target/debug/stagehand.exe')).FullName
     $request = @{version=1; command='qualify'; inventory=$inventory}
     $reply = $request | ConvertTo-Json -Compress -Depth 6 | & $stagehand | ConvertFrom-Json
     if ($LASTEXITCODE -ne 0 -or $reply.version -ne 1 -or $null -eq $reply.result) {
@@ -108,11 +113,12 @@ $inventory = [ordered]@{
     directories = @($Directory | ForEach-Object { (Get-Item -LiteralPath $_).FullName } | Sort-Object -Unique)
     required = @($files | ForEach-Object { [IO.Path]::GetFullPath($_, $PWD.ProviderPath) } | Sort-Object -Unique)
 }
-$qualification = Read-Qualification $inventory
+$qualification = if (!$SourcesOnly) { Read-Qualification $inventory }
 $changed = @()
 if (Compare-Object $trees @(Read-Worktrees | Sort-Object -Unique)) { $changed += 'worktrees' }
 if (Compare-Object $running @(Read-Running) -Property id,path) { $changed += 'processes' }
-if ($changed.Count -and $qualification.eligible) { throw 'Sources changed. Repeat inspection.' }
+if ($changed.Count -and ($SourcesOnly -or $qualification.eligible)) { throw 'Sources changed. Repeat inspection.' }
+if ($SourcesOnly) { return $inventory }
 [pscustomobject]@{
     inventory=$inventory; qualification=$qualification; worktrees=$trees
     processes=$running; changed=$changed

@@ -116,7 +116,7 @@ Overtone owns its saved files and Backline owns its rollback data.
    review. A layout rollback keeps Backline in charge.
 6. For a launcher-owned start, `Transfer::prepare_current` verifies the
    owner, checks WuWa arguments and profile with Backline and reserves the
-   current deployment. The test cancels every reservation. An independent
+   current deployment. An independent
    Kuro launch still needs a manual check for initialization, mod rendering,
    HDR and gameplay. Seeing a client process proves none of those.
 7. To return ownership, remove through Backline first. Keep the registration
@@ -124,6 +124,35 @@ Overtone owns its saved files and Backline owns its rollback data.
    `take_back(Back::Saved)` to restore the saved files. `Back::AsItIs` is a
    separate choice that accepts the existing files. Never silently substitute
    it for a failed restoration. Check for `returned` and writable ownership.
+
+## Manual Standalone start
+
+The Windows host can refresh its list of sources with
+`Executor::open_observed`. The collector returns the current inventory
+and fails closed on errors. Keep the product coordination lock. Refresh
+worktrees, installations and running paths even when no product updated.
+The PowerShell collector supports `-SourcesOnly -Helper` with the already
+selected helper and the same checkout arguments. This mode skips
+qualification while Stagehand holds the builder locks. Stagehand compares
+the inputs and rechecks the full evidence itself. A refreshed snapshot
+alone cannot prevent an old program from running.
+
+After an approved layout change and separate user consent to play, call
+`begin_standalone_test(committed_revision, effective_arguments)` on the
+observed executor with the Backline selection. This is a library operation.
+It checks the completed native change, current evidence and a plannable
+Proxy rollback. It uses Backline's preflight, reservation and external
+dispatch. No client or launcher is spawned. A static inventory is insufficient.
+
+Keep the returned dispatch session private and poll the same installation's
+`observe_with_snapshot` while the user presses Play in Kuro. Await the
+client and then confirmed idle. A missing client leaves an unresolved
+hold. On a lost reply inspect the hold instead of dispatching again.
+Only after the operator confirms the launcher has stopped and no start
+is pending may the host call `reconcile_cancelled` with that exact hold
+revision. Backline checks activity. Reinspect before any change.
+The detached fixture exercises the missing-client case, stale hold,
+blocked concurrent rollback, explicit reconciliation and saved return.
 
 ## Interruptions
 
@@ -266,8 +295,8 @@ one-time enrollment, manual observations and failure handling.
    shared stores, ownership, idle state, backup availability, graphics
    tools and eligibility of the signed package. Keep administrator-only
    folders and shared bindings out of this pilot.
-3. Obtain explicit approval before any installation change. First confirm
-   Proxy through Kuro, including the loaded runtime, mods, rendering, HDR
-   and gameplay. Close the game and confirm idle before separately approving
-   Standalone. Repeat the same checks. On failure, review rollback to
-   Proxy. Returning ownership to Overtone is a separate operation.
+3. Obtain explicit approval before any installation change. Signed Proxy
+   provides the rollback point. Standalone can be the first configuration
+   played. Verify runtime loading, mods, rendering, HDR and gameplay.
+   After a failed test, resolve the launch and confirm idle before reviewing
+   rollback to Proxy. Returning ownership to Overtone is a separate operation.

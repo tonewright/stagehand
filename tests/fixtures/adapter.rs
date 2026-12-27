@@ -151,6 +151,54 @@ fn approve(session: &mut Executor, proposal: Proposal) -> String {
     id
 }
 
+// Model a Kuro handoff that crashes before any observable client. No
+// process is launched. The operator must explicitly clear the exact hold.
+fn failed_external_start(lab: &Lab, committed: &str) {
+    use stagehand::backline::{Activity, Snapshot};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+    let active = Arc::new(AtomicBool::new(false));
+    let observed = active.clone();
+    let host = Executor::open_observed(&lab.current, move || {
+        let mut inventory = builds();
+        if observed.load(Ordering::SeqCst) {
+            inventory.running.insert(writer());
+        }
+        Ok(inventory)
+    })
+    .unwrap();
+    let binding = lab.store.target(&lab.current.id).unwrap();
+    let status = || binding.status(&Snapshot::capture()).unwrap();
+    let args = ["-dx12".into(), "-krqlv=sd".into()];
+    assert!(host.begin_standalone_test("other", &args).is_err());
+    active.store(true, Ordering::SeqCst);
+    assert!(matches!(
+        host.begin_standalone_test(committed, &args),
+        Err(handoff::Error::Writers)
+    ));
+    active.store(false, Ordering::SeqCst);
+    assert!(
+        host.begin_standalone_test(committed, &["-dx11".into()])
+            .is_err()
+    );
+    assert!(status().hold_revision.is_none());
+    let dispatch = host.begin_standalone_test(committed, &args).unwrap();
+    assert_eq!(
+        binding.observe(&dispatch.session).unwrap(),
+        Activity::Unknown
+    );
+    let hold = status().hold_revision.unwrap();
+    assert!(host.begin_standalone_test(committed, &args).is_err());
+    assert!(host.native(Operation::RollbackLayout).is_err());
+    assert!(binding.reconcile_cancelled("another hold").is_err());
+    assert_eq!(status().hold_revision.as_deref(), Some(hold.as_str()));
+    binding.reconcile_cancelled(&hold).unwrap();
+    assert!(binding.observe(&dispatch.session).is_err());
+    assert_eq!(status().activity, Activity::Idle);
+}
+
 pub(super) fn interrupt(dir: &Path) -> ! {
     assert!(
         dir.file_name()
@@ -348,7 +396,16 @@ pub(super) fn cycle(lab: &Lab, pkg: &Package, case: &str) {
         assert!(native.apply(&id, None, |_| panic!()).is_err());
         match operation {
             Operation::MigrateLayout { .. } => {
-                assert!(!slot.exists() && !lab.bin.join("dxgi.dll").exists())
+                assert!(!slot.exists() && !lab.bin.join("dxgi.dll").exists());
+                if case == "adapter_copy" {
+                    check_cli_during_custody(lab);
+                    assert_eq!(
+                        fs::read(lab.bin.join("d3d12.dll")).unwrap(),
+                        fs::read(signed().join("overtone-d3d12-runtime.dll")).unwrap()
+                    );
+                    drop(native);
+                    failed_external_start(lab, &id);
+                }
             }
             Operation::RollbackLayout => assert_eq!(
                 fs::read(&slot).unwrap(),

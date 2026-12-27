@@ -148,11 +148,25 @@ pub struct Executor {
     pending: Selection,
     inventory: String,
     sources: Inventory,
+    refresh: Option<Box<dyn Fn() -> Result<Inventory> + Send + Sync>>,
     qualification: Qualification,
     writers: Writers,
 }
 
 impl Executor {
+    /// For hosts with dynamic worktrees and processes. Collect paths only,
+    /// including the selected helper. Stagehand already holds publication
+    /// locks during rechecks. The host still controls concurrent launches.
+    pub fn open_observed(
+        current: &Selection,
+        collect: impl Fn() -> Result<Inventory> + Send + Sync + 'static,
+    ) -> Result<Self> {
+        let mut executor = Self::open(current, &collect()?)?;
+        executor.refresh = Some(Box::new(collect));
+        executor.recheck_writers()?;
+        Ok(executor)
+    }
+
     pub fn open(current: &Selection, builds: &Inventory) -> Result<Self> {
         if current.target.game != Game::Wuwa
             || current.target.environment != backline::Environment::Windows
@@ -172,6 +186,7 @@ impl Executor {
             inventory: revision(&("wuwa/execute/3", builds, &qualification, &approvals.root))?,
             publications,
             sources: builds.clone(),
+            refresh: None,
             qualification,
             store,
             approvals,
@@ -284,10 +299,53 @@ impl Executor {
     }
 
     fn recheck_writers(&self) -> Result<()> {
+        if let Some(collect) = &self.refresh
+            && collect()? != self.sources
+        {
+            return Err(Error::Writers);
+        }
         if self.sources.recheck(&self.publications)? != self.qualification {
             return Err(Error::Writers);
         }
         Ok(())
+    }
+
+    /// Authorize one external Kuro start after an explicitly approved
+    /// Standalone migration. Never spawns a process. Hand the returned
+    /// session to Backline's observe_with_snapshot before asking for Play.
+    /// A missed or failed start requires explicit hold reconciliation.
+    pub fn begin_standalone_test(
+        &self,
+        committed: &str,
+        arguments: &[String],
+    ) -> Result<backline::Dispatch> {
+        idle()?;
+        if self.refresh.is_none() {
+            return Err(Error::Writers);
+        }
+        let ledger = self.approvals.load()?;
+        let data = ledger.require(committed, State::Completed)?;
+        self.check(data)?;
+        let Change::Native { checkpoint, .. } = &data.change else {
+            return Err(Error::Stale);
+        };
+        if native::reconcile(&self.store, &self.current, checkpoint)? != Outcome::Committed {
+            return Err(Error::Stale);
+        }
+        // Check the rollback is plannable *before* reserving. Fresh installs
+        // have no saved Proxy. A preview grants no permission to roll back.
+        let undo = game::plan(&self.store, &self.current, Operation::RollbackLayout)?;
+        native::checkpoint(&undo)?;
+        let release = undo.status.release.as_deref().ok_or(Error::Stale)?;
+        let binding = self.store.target(&self.current.id)?;
+        let reservation = self.tx().prepare_current(release, arguments)?;
+        if let Err(error) = self.recheck_writers() {
+            binding.cancel(&reservation.token)?;
+            return Err(error);
+        }
+        // A lost dispatch reply may already have consumed the token.
+        // Never retry or clear that hold automatically.
+        Ok(binding.begin_dispatch(&reservation.token)?)
     }
 
     fn check(&self, data: &Data) -> Result<()> {
