@@ -548,6 +548,12 @@ fn legacy_occupants_are_not_adopted_and_patches_invalidate_review() {
 
 #[test]
 fn only_backline_deploys_the_demo_and_shared_users_prevent_removal() {
+    // On Linux a concurrent spawn can inherit a fixture's lock until exec.
+    // Keep the demo stores in their own processes, like the signed fixtures.
+    #[cfg(target_os = "linux")]
+    if home::spawned() {
+        return;
+    }
     let d = scratch();
     let (store, mut s, bin) = registered(d.path(), Game::Example);
     let install = store.target(&s.id).unwrap();
@@ -610,6 +616,10 @@ fn only_backline_deploys_the_demo_and_shared_users_prevent_removal() {
 
 #[test]
 fn removal_checks_all_games_and_only_the_requested_scope() {
+    #[cfg(target_os = "linux")]
+    if home::spawned() {
+        return;
+    }
     use stagehand::removal::{self, Check::*, Scope::*};
     let d = scratch();
     let (store, mut first, bin) = registered(d.path(), Game::Example);
@@ -704,6 +714,10 @@ fn removal_checks_all_games_and_only_the_requested_scope() {
 
 #[test]
 fn cli_rechecks_review_and_refuses_newer_requests() {
+    #[cfg(target_os = "linux")]
+    if home::spawned() {
+        return;
+    }
     use serde_json::{Value, json};
     use std::{
         io::Write,
