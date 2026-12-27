@@ -218,6 +218,24 @@ fn signed_manual_play_on_fresh_standalone_holds_until_resolved() {
     if home::spawned() {
         return;
     }
+    let options = ["-krqlv=sd".into()];
+    let saved = home::root().join("manual-play.json");
+    if saved.try_exists().unwrap() {
+        // A new host process can only use the binding and session it saved.
+        let (id, session): (String, String) =
+            serde_json::from_slice(&fs::read(saved).unwrap()).unwrap();
+        let reopened = home::store().target(&id).unwrap();
+        assert!(matches!(
+            reopened.observe_with_snapshot("wrong-session"),
+            Err(Error::Stale)
+        ));
+        let (activity, snapshot) = reopened.observe_with_snapshot(&session).unwrap();
+        assert_eq!(activity, Activity::Unknown);
+        assert!(reopened.status(&snapshot).unwrap().hold_revision.is_some());
+        assert!(reopened.plan(Intent::Remove).is_err());
+        assert!(reopened.review_external_current(&options).is_err());
+        return;
+    }
     let lab = Lab::new();
     let target = lab.store.target(&lab.current.id).unwrap();
     assert!(lab.current.target.supports_external_current());
@@ -231,8 +249,10 @@ fn signed_manual_play_on_fresh_standalone_holds_until_resolved() {
     native::checkpoint(&ready).unwrap();
     let preview = ready.deployment.unwrap();
     assert!(!preview.changed && ready.status.rollback_release.is_none());
-    let options = ["-krqlv=sd".into()];
+    let route = target.preflight_external(&options).unwrap();
     let play = target.review_external_current(&options).unwrap();
+    assert_eq!(play.preflight, route);
+    assert_eq!(Some(&play.release), ready.status.release.as_ref());
     assert_eq!(play.deployment_revision, preview.revision);
     assert_eq!(play.generation, ready.status.generation);
     assert_eq!(
@@ -250,6 +270,7 @@ fn signed_manual_play_on_fresh_standalone_holds_until_resolved() {
     target.cancel(&hold.token).unwrap();
 
     let next = target.review_external_current(&options).unwrap();
+    assert_eq!(next, play);
     let hold = target.prepare_external_current(&next).unwrap();
     let sent = target
         .begin_external_current(&hold.token, &options)
@@ -259,16 +280,23 @@ fn signed_manual_play_on_fresh_standalone_holds_until_resolved() {
             .begin_external_current(&hold.token, &options)
             .is_err()
     );
-    let reopened = home::store().target(&lab.current.id).unwrap();
+    fs::write(
+        saved,
+        serde_json::to_vec(&(&lab.current.id, &sent.session)).unwrap(),
+    )
+    .unwrap();
     // No launcher or client runs. An empty first poll cannot release the hold.
-    let (activity, snapshot) = reopened.observe_with_snapshot(&sent.session).unwrap();
+    let (activity, snapshot) = target.observe_with_snapshot(&sent.session).unwrap();
     assert_eq!(activity, Activity::Unknown);
-    let status = reopened.status(&snapshot).unwrap();
+    let status = target.status(&snapshot).unwrap();
     assert_eq!(status.generation, next.generation);
-    assert!(reopened.plan(Intent::Remove).is_err());
-    assert!(reopened.review_external_current(&options).is_err());
+    home::run_in(&home::root());
     // Only the inert host can establish that no delayed starts remain.
-    reopened
+    assert!(matches!(
+        target.reconcile_cancelled(&next.revision),
+        Err(Error::Stale)
+    ));
+    target
         .reconcile_cancelled(&status.hold_revision.unwrap())
         .unwrap();
     lab.apply(&lab.approve(remove()));

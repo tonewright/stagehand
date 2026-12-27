@@ -78,8 +78,14 @@ pub fn spawned() -> bool {
         .prefix("handoff-home-")
         .tempdir_in(scratch())
         .unwrap();
+    run_in(home.path());
+    true
+}
+
+/// Run this test in a fresh process against the same disposable user state.
+pub fn run_in(home: &Path) {
     let mut command = Command::new(env::current_exe().unwrap());
-    configure(&mut command, home.path());
+    configure(&mut command, home);
     let name = std::thread::current();
     let output = command
         .args([
@@ -97,5 +103,4 @@ pub fn spawned() -> bool {
         String::from_utf8_lossy(&output.stderr)
     );
     eprint!("{}", String::from_utf8_lossy(&output.stderr));
-    true
 }

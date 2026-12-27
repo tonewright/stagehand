@@ -76,33 +76,42 @@ exchange. There is no Proxy migration or layout rollback for ZZZ.
 
 Use the `stagehand::backline` re-export. Choose the route from the receipt
 before asking for consent. A migrated binding with a saved Proxy rollback
-uses the [migration trial](HANDOFF.md). A fresh, explicit Windows WuWa
-Standalone binding with no rollback can use the following current Play
-flow without opening a transfer session. Stop on any refusal.
+requires the [migration trial](HANDOFF.md). Stop if the rollback cannot be
+verified. Never fall back to another route. For one Backline-owned Windows
+WuWa GameLocal binding with a single product owner, explicit signed Standalone
+and no saved Proxy history, use the following flow without a transfer session.
 
 1. Check `target.supports_external_current()` for availability. Hold the
-   authoritative reference lease and verify writer exclusion, launcher
-   identity, installation, user, tools, pending updates and current options.
+   authoritative reference lease and verify registration, writer exclusion,
+   launcher path, identity and hash, installation, user, route, tools,
+   pending updates and current options.
    Review `Operation::Repair` through Stagehand. Require a valid
-   `native::checkpoint` and an unchanged deployment. Never apply a repair
-   as part of Play.
-2. Call `Installation::review_external_current` with the complete graphics
-   and tier choices. Match its release and generation to the receipt and
-   its `deployment_revision` to the Backline repair preview's revision.
-   Bind the entire result and host evidence to one-use consent. Explain
-   that implicit graphics leave the renderer unknown.
+   `native::checkpoint` and an unchanged deployment. An `Ensure` preview
+   has a different purpose and cannot supply this revision. Never apply
+   a repair as part of Play.
+2. Drop Backline read guards. Call `Installation::review_external_current`
+   with all graphics options and exactly one verified tier. Match its
+   `preflight` to the fresh route, release and generation to the receipt,
+   and `deployment_revision` to the Backline repair preview's revision.
+   Bind the entire result and host evidence to one-use consent. For
+   `ImplicitUnconfirmed`, get explicit consent to an unknown renderer.
+   Even a DX12 request cannot establish the active renderer.
 3. Recheck consent and observations, release read guards and call
    `prepare_external_current`. Refresh host evidence while reserved without
    nesting another Backline review. Cancel a known unused reservation on
    a host change. Pass fresh options to `begin_external_current` once.
-4. Persist the session privately and start `observe_with_snapshot` before
-   inviting one manual Play. Never issue a second start. On a lost reply,
-   inspect the hold. A timeout, wrapper exit or empty initial survey leaves
-   it unresolved. Only reconcile an abandoned hold by its exact revision
-   after independently confirming all delayed starts have stopped.
+4. Save the binding ID and `dispatch.session` privately. Start polling
+   `observe_with_snapshot` before inviting one manual Play. On restart,
+   reopen that binding and resume the same session. Running may only be
+   the wrapper. Normal clearance requires client evidence followed by a
+   clean idle scan. An empty first poll, wrapper exit or timeout leaves
+   the hold unresolved. On a poll error or lost reply enter recovery.
+   Never dispatch again. Reconcile only the exact reviewed hold revision
+   after confirming idle and stopping all outstanding starts.
 
 The [Windows signed fixture](../tests/native_wuwa.rs) exercises changed
-options, token reuse and a delayed start with no client. Run
+options, token reuse, resuming observation in another process, and refusal
+of a wrong session or reconciliation revision with no client. Run
 `cargo test --locked --test native_wuwa signed_manual_play -- --ignored`
 with the [detached import](ONE-WAY-IN.md#reproduction). It starts no game
 or launcher. ZZZ still needs shared exclusion of legacy writers before
