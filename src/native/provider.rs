@@ -2,7 +2,7 @@
 //! host still owns its consumer inventory, approval and deployment checkpoint.
 use super::{Checkpoint, Outcome, PROVIDER, exclusive, reconcile, sole_provider};
 use crate::{
-    backline::{Error, Result, Snapshot, Status, Target},
+    backline::{Error, Registration, Result, Snapshot, Status, Target},
     bindings::{Location, Registry, Start},
     game::{self, Selection},
     revision,
@@ -115,16 +115,27 @@ impl Bindings {
     /// Checks registration and provider ownership, without inspecting deployed
     /// files or observing a session. Grants no lease, launch or write authority.
     pub fn status(&self, target: &Target) -> Result<Status> {
+        Ok(self.registration_status(target, &Snapshot::capture())?.1)
+    }
+
+    /// Sample provider-verified registration and status together, including
+    /// during Play. Compare the ID, physical directory, view and binding set
+    /// with the host's saved evidence. The sample grants no lease or authority.
+    pub fn registration_status(
+        &self,
+        target: &Target,
+        snapshot: &Snapshot,
+    ) -> Result<(Registration, Status)> {
         let record = self.0.exact_record(target)?;
         if record.pending.is_some() {
             return Err(Error::RecoveryRequired);
         }
         let install = self.0.store.target(&record.id)?;
-        let (registration, status) = install.registration_status(&Snapshot::capture())?;
+        let (registration, status) = install.registration_status(snapshot)?;
         let current = record.current();
         game::verify_registration(&registration, &current, &status)?;
         sole_provider(&current, &status)?;
-        Ok(status)
+        Ok((registration, status))
     }
 
     fn inventory_ids(&self) -> Result<Vec<String>> {

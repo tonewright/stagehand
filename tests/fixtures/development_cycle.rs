@@ -412,7 +412,7 @@ fn cycle(game: Game, signed: &Path) {
     );
     // The signed Play path is usable again without a producer or a new binding.
     let hold = install.prepare_current("26.1224.0").unwrap();
-    assert_held(&host, Activity::Prepared);
+    assert_held(&host, Activity::Prepared, signed_review.directory_identity);
     install.cancel(&hold.token).unwrap();
     let remove = || {
         let review = plan(
@@ -463,7 +463,7 @@ fn play(bin: &Bin, host: &native::Binding, build: &DevelopmentBuild, reader: &Ar
     let scoped = store.with_development(&b).target(id).unwrap();
     assert!(install.prepare_development(b.id()).is_err());
     let hold = scoped.prepare_development(b.id()).unwrap();
-    assert_held(host, Activity::Prepared);
+    assert_held(host, Activity::Prepared, ready.directory_identity);
     for peer in peers.iter().filter(|b| b.id() != id) {
         let registry = native::Bindings::open_user().unwrap();
         let status = registry.status(peer.target()).unwrap();
@@ -477,6 +477,7 @@ fn play(bin: &Bin, host: &native::Binding, build: &DevelopmentBuild, reader: &Ar
         .unwrap()
         .at(&selection.target.root)
         .unwrap();
+    let client = files.executable(prelude::Entry::Client).to_owned();
     #[cfg(windows)]
     let launch = prelude::Launch::windows(files);
     #[cfg(target_os = "linux")]
@@ -506,8 +507,23 @@ fn play(bin: &Bin, host: &native::Binding, build: &DevelopmentBuild, reader: &Ar
     let bound = scoped.begin_launch(&hold.token, launch.clone()).unwrap();
     let dispatch = bound.binding().to_owned();
     drop(bound); // No start. Reopen with just the saved ID and dispatch.
-    assert_held(host, Activity::Unknown);
+    assert_held(host, Activity::Unknown, ready.directory_identity);
     assert!(scoped.begin_launch(&hold.token, launch).is_err());
+    // Missing client invalidates registration status, but the saved dispatch
+    // is still observable and an empty scan cannot clear the hold.
+    let away = client.with_extension("away");
+    fs::rename(&client, &away).unwrap();
+    assert!(
+        native::Bindings::open_user()
+            .unwrap()
+            .status(host.target())
+            .is_err()
+    );
+    let reopened = home::store().target(id).unwrap();
+    let (activity, snapshot) = reopened.observe_with_snapshot(&dispatch).unwrap();
+    assert_eq!(activity, Activity::Unknown);
+    assert!(reopened.status(&snapshot).unwrap().hold_revision.is_some());
+    fs::rename(away, client).unwrap();
     observe(id, &dispatch);
     #[cfg(windows)]
     if game == Game::Wuwa {
@@ -524,17 +540,25 @@ fn play(bin: &Bin, host: &native::Binding, build: &DevelopmentBuild, reader: &Ar
         let play = scoped.review_development_play(&options).unwrap();
         let hold = scoped.prepare_development_play(&play).unwrap();
         let sent = scoped.begin_external_play(&hold.token, &options).unwrap();
-        assert_held(host, Activity::Unknown);
+        assert_held(host, Activity::Unknown, ready.directory_identity);
         assert!(scoped.begin_external_play(&hold.token, &options).is_err());
         observe(id, &sent.session);
     }
 }
 
-fn assert_held(binding: &native::Binding, activity: Activity) {
+fn assert_held(binding: &native::Binding, activity: Activity, directory: [u64; 2]) {
     let plain = home::store().target(binding.id()).unwrap();
-    let before = plain.status(&Snapshot::capture()).unwrap();
+    let snapshot = Snapshot::capture();
+    let before = plain.status(&snapshot).unwrap();
     let registry = native::Bindings::open_user().unwrap();
-    let status = registry.status(binding.target()).unwrap();
+    let (registered, status) = registry
+        .registration_status(binding.target(), &snapshot)
+        .unwrap();
+    assert_eq!(registered.directory_identity, directory);
+    assert_eq!(registered.id, binding.id());
+    assert_eq!(&registered.target, binding.target());
+    assert_eq!(registered.bindings, before.bindings);
+    assert_eq!(registered.view, before.view);
     assert_eq!(status.id, binding.id());
     assert_eq!(status.activity, activity);
     assert_eq!(status.origin(), before.origin());

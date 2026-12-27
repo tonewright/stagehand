@@ -110,9 +110,22 @@ It works during a hold, including when another game is held or has a pending
 deployment. A pending journal on the requested target requires recovery.
 Treat an error as unverified. Never infer vacancy or register a replacement.
 
+When reopening saved host evidence, get both values from one sample.
+
+```rust
+let snapshot = Snapshot::capture();
+let (registered, status) =
+    Bindings::open_user()?.registration_status(&target, &snapshot)?;
+```
+
+Compare the complete target, ID, `directory_identity`, view and binding
+set with the host's saved evidence. Stop on any mismatch. The same fresh
+process snapshot can serve multiple status reads.
+
 Activity can reflect another binding for the same game. Status does not
 inspect the installed bytes, observe a session, release a hold or grant
-a lease. Keep the saved ID and session for observation.
+a lease. Even if the client is missing and status fails, use the saved
+binding ID and session for `observe_with_snapshot`.
 Use `open_binding` and an idle review before any deployment or new Play.
 
 ### Recover with the current inventory

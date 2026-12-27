@@ -272,6 +272,15 @@ fn provider_reopens_across_hosts() {
             .unwrap()
             .register(target.clone(), &plan.revision)
             .unwrap();
+        let (registered, status) = Bindings::open_user()
+            .unwrap()
+            .registration_status(&target, &Snapshot::capture())
+            .unwrap();
+        assert_eq!(registered.directory_identity, plan.directory_identity);
+        assert_eq!(registered.id, binding.id());
+        assert_eq!(registered.target, target);
+        assert_eq!(registered.view, status.view);
+        assert_eq!(registered.bindings, [binding.id()]);
         let manager = Manager::new(native::PROVIDER, Location::from(&target)).unwrap();
         assert_eq!(manager.status().unwrap()["state"], "unmanaged");
         assert!(
