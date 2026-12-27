@@ -11,6 +11,27 @@ pub struct AppImage {
     pub build: Build,
 }
 
+impl AppImage {
+    /// The signed installed image and the platform proof must agree. Each
+    /// release has exactly one Windows setup, checked separately by the bin.
+    pub(super) fn verify_writer(&self, index: &Catalog) -> Result<()> {
+        let name = self.executable.file_name().and_then(|s| s.to_str());
+        if name != Some("timbre.exe") {
+            return Err(Error::Untrusted);
+        }
+        let (row, _) = index.windows_writer(
+            "timbre.exe",
+            self.build.size,
+            &self.build.sha256,
+            &Contracts::new(),
+        )?;
+        if row.version != self.build.version {
+            return Err(Error::Untrusted);
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 pub enum AppOperation {
     Adopt,
@@ -106,6 +127,7 @@ impl Bin {
         let app = host.inspect()?.timbre.ok_or(Error::Stale)?;
         check_image(Some(&app), None)?;
         let index = self.catalog(&state, &request.floors)?;
+        app.verify_writer(&index)?;
         let file = installer(&index, &app.build.version)?;
         let package = build(&app.build.version, file);
         if host.qualify_timbre(AppOperation::Adopt, &package)? != app {

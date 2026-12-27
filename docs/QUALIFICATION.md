@@ -159,7 +159,9 @@ administrator-only folder eligible.
   contracts of products staying in place. Qualification cannot advance a
   floor. A single live compatible file must match product, raw filename,
   Windows x64 machine, size, hash and explicit `v1/<role>`. Legacy
-  unpartitioned runtime and MCP rows still need the claim. An installer
+  unpartitioned runtime and MCP rows still need the claim. For Timbre,
+  require the [separate signed installed image](PRODUCTS.md#signed-timbre-setup-and-installed-app)
+  with `installed_for` and the unique matching Windows setup. An installer
   cannot establish the identity of its extracted application. Stagehand
   checks Windows signature trust on the pinned file and records the
   stamp, product, version, commit, contracts and file row.

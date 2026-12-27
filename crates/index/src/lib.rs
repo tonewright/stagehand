@@ -48,6 +48,9 @@ pub enum Installed {
 pub struct Artifact {
     pub name: String,
     pub machine: Option<String>,
+    /// Signed platform of the image inside a setup. Never an installer key.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub installed_for: Option<String>,
     pub url: String,
     pub size: u64,
     pub sha256: String,
@@ -321,10 +324,7 @@ impl Catalog {
             || !r.commit.bytes().all(|b| b.is_ascii_hexdigit())
             || f.name != name
             || f.custody.as_deref() != Some(role)
-            || match f.machine.as_deref() {
-                Some(machine) => machine != "windows-x86_64",
-                None => product == Product::Timbre,
-            }
+            || !writer_platform(r, f)
         {
             return Err(Error::Incompatible);
         }
@@ -420,6 +420,23 @@ impl Catalog {
         }
         false
     }
+}
+
+fn writer_platform(row: &Release, image: &Artifact) -> bool {
+    const WINDOWS: &str = "windows-x86_64";
+    if row.product != Product::Timbre {
+        return image.installed_for.is_none()
+            && image.machine.as_deref().is_none_or(|m| m == WINDOWS);
+    }
+    // Both existing installer readers count machine rows. Keep installed
+    // evidence out of that set and require distinct signed setup bytes.
+    image.machine.is_none()
+        && image.installed_for.as_deref() == Some(WINDOWS)
+        && row.installer(WINDOWS).is_some_and(|setup| {
+            setup.installed_for.is_none()
+                && setup.custody.is_none()
+                && !setup.sha256.eq_ignore_ascii_case(&image.sha256)
+        })
 }
 
 fn split_kept(kept: &[u8]) -> Result<(&[u8], &str), Error> {

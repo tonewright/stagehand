@@ -61,6 +61,12 @@ pub struct Inventory {
 pub trait Platform {
     fn inspect(&mut self) -> Result<Inventory>;
     fn trusted(&mut self, product: Product, package: &Path) -> bool;
+    /// Verify that every other server writer is excluded or respects the
+    /// pending journal, including checkout refresh and restart. Include the
+    /// proof in Inventory::revision. Sharing the lock alone is insufficient.
+    fn check_mcp_writers(&mut self, _bin: &Path) -> Result<()> {
+        Err(Error::Untrusted)
+    }
     /// Read-only, trusted installer-to-writer proof for this operation and
     /// destination. Rollback additionally requires proven downgrade support.
     fn qualify_timbre(&mut self, _operation: AppOperation, _package: &Build) -> Result<AppImage> {
@@ -154,6 +160,10 @@ fn valid_digest(s: &str) -> bool {
 }
 
 impl ProductSet {
+    fn needs_writer_check(&self) -> bool {
+        self.mcp.is_some() || self.timbre.is_some()
+    }
+
     fn same_members(&self, other: &Self) -> bool {
         self.runtime.is_some() == other.runtime.is_some()
             && self.mcp.is_some() == other.mcp.is_some()
@@ -412,6 +422,9 @@ impl Bin {
         } else {
             Some(self.catalog(&state, &request.floors)?)
         };
+        if before.needs_writer_check() || after.needs_writer_check() {
+            host.check_mcp_writers(&self.root)?;
+        }
         let setup = self.review_setup(&action, &before, &mut after, index.as_ref(), host)?;
         setup::check_image(inventory.timbre.as_ref(), after.image.as_ref())?;
         if !after.valid() {
@@ -480,6 +493,9 @@ impl Bin {
                     b.check(&read(&path, LIMIT)?)?;
                 }
             }
+        }
+        if let Some(image) = &after.image {
+            image.verify_writer(index)?;
         }
         if let Some(rt) = &after.runtime {
             let row = live(index, Product::Runtime, &rt.version)?;
@@ -628,6 +644,7 @@ impl Bin {
         if let Some(review) = &plan.setup {
             // The inspected destination and ownership must still match even
             // if replacing the server was slow or triggered a process start.
+            host.check_mcp_writers(&self.root)?;
             if host.inspect()? != plan.inventory {
                 return Err(Error::Stale);
             }
@@ -678,6 +695,9 @@ impl Bin {
         };
         if change.revision != approved {
             return Err(Error::Stale);
+        }
+        if record.current.needs_writer_check() || change.after.needs_writer_check() {
+            host.check_mcp_writers(&self.root)?;
         }
         let inventory = host.inspect()?;
         let mut expected = change.inventory;

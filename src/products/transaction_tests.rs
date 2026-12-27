@@ -41,6 +41,13 @@ impl Host {
 }
 
 impl Platform for Host {
+    fn check_mcp_writers(&mut self, bin: &Path) -> Result<()> {
+        assert!(bin.join(".lock").is_file());
+        if self.mode == "legacy checkout" {
+            return Err(Error::Untrusted);
+        }
+        Ok(())
+    }
     fn inspect(&mut self) -> Result<Inventory> {
         if self.mode == "busy" {
             return Err(Error::Active);
@@ -71,6 +78,9 @@ impl Platform for Host {
         if self.mode == "unqualified" || self.mode == "no downgrade" && op == AppOperation::Rollback
         {
             return Err(Error::Untrusted);
+        }
+        if self.mode == "other image" {
+            return Ok(self.image(&package.version, b"unrelated executable"));
         }
         Ok(self.image(&package.version, package.version.as_bytes()))
     }
@@ -125,7 +135,7 @@ impl Platform for Host {
     }
 }
 
-fn catalog(bin: &Bin, sequence: u32, withdrawn: bool) {
+fn catalog_text(sequence: u32, withdrawn: bool) -> String {
     let mut index = format!("format=1\nsequence={sequence}\nexpires=\"9999-12-31\"\n");
     for n in 1..=sequence.min(2) {
         let name = format!("Fixture 1.0.{n}.exe");
@@ -139,7 +149,7 @@ fn catalog(bin: &Bin, sequence: u32, withdrawn: bool) {
 [[release]]
 product="{product}"
 version="1.0.{n}"
-commit="inert"
+commit="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 published="2026-12-26"
 withdrawn={}
 contracts={{profile={n}}}
@@ -154,8 +164,29 @@ sha256="{}"
                 data.len(),
                 digest(data.as_bytes())
             ));
+            if product == "timbre" {
+                let app = format!("1.0.{n}");
+                index.push_str(&format!(
+                    r#"
+[[release.file]]
+name="timbre.exe"
+installed_for="{MACHINE}"
+custody="v1/timbre"
+url="https://example.invalid/timbre.exe"
+size={}
+sha256="{}"
+"#,
+                    app.len(),
+                    digest(app.as_bytes())
+                ));
+            }
         }
     }
+    index
+}
+
+fn catalog(bin: &Bin, sequence: u32, withdrawn: bool) {
+    let index = catalog_text(sequence, withdrawn);
     bin.accept(
         index.as_bytes(),
         &hex::encode(KEY.sign(index.as_bytes())),
@@ -259,11 +290,58 @@ fn paired_install_upgrade_offline_rollback_and_final_removal() {
 }
 
 #[test]
+fn setup_only_catalog_allows_acquisition_but_cannot_authorize_an_app() {
+    let (d, bin, _) = fixture();
+    let mut host = Host::new(d.path());
+    let text = catalog_text(1, false);
+    let (packages, _) = text.rsplit_once("[[release.file]]").unwrap();
+    bin.accept(
+        packages.as_bytes(),
+        &hex::encode(KEY.sign(packages.as_bytes())),
+        &[],
+    )
+    .unwrap();
+    let req = Request {
+        priority: vec![Timbre],
+        ..Default::default()
+    };
+    let selected = bin.resolve_set(&req, None).unwrap();
+    let data = [(Timbre, b"setup 1.0.1".to_vec())].into();
+    bin.stage_set(&req, None, &selected.revision, d.path(), &data, |_, _| true)
+        .unwrap();
+    let action = SetAction::Activate {
+        acquisition: selected.revision,
+    };
+    assert!(matches!(
+        bin.plan_set(action, &req, None, &mut host),
+        Err(Error::Release(release::Error::Artifact))
+    ));
+    fs::write(&host.installed, "1.0.1").unwrap();
+    assert!(
+        bin.stage_adoption(&req, None, b"setup 1.0.1", &mut host)
+            .is_err()
+    );
+    assert!(
+        bin.plan_set(SetAction::AdoptTimbre, &req, None, &mut host)
+            .is_err()
+    );
+    assert!(bin.inspect().unwrap().products.is_none());
+    assert_eq!(host.calls, 0);
+}
+
+#[test]
 fn failed_prompts_and_stale_inventory_do_not_start_setup() {
     let (d, bin, _) = fixture();
     let mut h = Host::new(d.path());
     let (req, first) = prepare(&bin, 1, &mut h);
-    for mode in ["busy", "bad", "unqualified", "alter copy", "changed"] {
+    for mode in [
+        "busy",
+        "bad",
+        "unqualified",
+        "other image",
+        "alter copy",
+        "changed",
+    ] {
         h.mode = mode;
         assert!(run(&bin, &req, &first, &mut h).is_err());
         assert!(!bin.inspect().unwrap().recovery_required);
@@ -727,4 +805,41 @@ fn partial_cleanup_never_authorizes_app_or_server_removal() {
     assert!(run(&bin, &req, &plan, &mut h).is_err());
     check(&bin, &h, 1);
     assert_eq!(h.calls, 1);
+}
+
+#[test]
+fn legacy_checkout_refresh_blocks_even_under_the_bin_lock_and_on_restart() {
+    let (d, bin, _) = fixture();
+    let mut host = Host::new(d.path());
+    let (req, plan) = prepare(&bin, 1, &mut host);
+    host.mode = "legacy checkout";
+    assert!(matches!(
+        run(&bin, &req, &plan, &mut host),
+        Err(Error::Untrusted)
+    ));
+    assert_eq!(host.calls, 0);
+    assert!(!bin.root.join(ACTIVE).exists());
+
+    host.mode = "before";
+    assert!(matches!(
+        run(&bin, &req, &plan, &mut host),
+        Err(Error::Recovery)
+    ));
+    drop(bin);
+    let bin = Bin::open(&d.path().join("bin")).unwrap();
+    host.mode = "legacy checkout";
+    assert!(matches!(
+        bin.recover_set(&plan.revision, &mut host),
+        Err(Error::Untrusted)
+    ));
+    assert!(bin.inspect().unwrap().recovery_required);
+    let active = bin.root.join(ACTIVE);
+    assert_eq!(fs::read(&active).unwrap(), b"server 1.0.1");
+    // Simulate an old checkout having replaced the server between sessions.
+    fs::write(&active, b"checkout").unwrap();
+    host.mode = "normal";
+    assert!(bin.recover_set(&plan.revision, &mut host).is_err());
+    assert_eq!(fs::read(&active).unwrap(), b"checkout");
+    assert!(bin.inspect().unwrap().recovery_required);
+    assert_eq!(host.calls, 1);
 }

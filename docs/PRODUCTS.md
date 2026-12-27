@@ -110,6 +110,58 @@ server can then be restored offline if the signed catalog still permits it.
    and integration cleanup and verified that no consumers remain. It retains
    backups and Backline's cache. An upgrade never invokes removal.
 
+## Signed Timbre setup and installed app
+
+The local format-1 proposal keeps exactly one Windows installer. It adds
+one signed `[[release.file]]` for the installed executable under the same
+Timbre release. Both files require their own name, URL, byte length and
+SHA-256. The two hashes must differ.
+
+| File | `machine` | `installed_for` | `custody` |
+| --- | --- | --- | --- |
+| NSIS setup selected from the signed release | `windows-x86_64` | absent | absent |
+| `timbre.exe` after extraction | absent | `windows-x86_64` | `v1/timbre` |
+
+Both installer selectors count `machine` rows. Giving both files that key
+would make both readers reject the installer. The app row supplies evidence
+only. Never download it as a substitute for setup. Stagehand checks its
+explicit platform, role, release, commit, contracts and exact bytes against
+the current catalog. The host still needs platform trust, independent
+installed-image proof and exclusion of other writers. A setup-only index
+such as sequence 68 allows acquisition but cannot authorize a Timbre writer,
+adoption, installation or rollback.
+
+**Publication is blocked.** Overtone's format-1 reader at `c0ac74aca`
+recognizes the image role and selects the same setup. Its `Index::text()`
+omits `installed_for`. Stagehand refuses the stripped claim even when the
+rewrite is signed again. Before release, Overtone needs to emit, preserve
+and check this field, and prove a complete authoring round trip. Old readers
+do not enforce the new platform check. Keep shipping writers disabled.
+
+The optional [two-reader fixture](../tests/fixtures/installer-parity.ps1)
+uses the original Overtone reader from a disposable export, its Rust
+toolchain and an offline cache with both dependency sets. Pass the
+detached sequence-68 import. It signs inert rows with a fixture key and
+checks the original import with both production key sets. It never writes
+to the source export or runs any supplied executable.
+
+```powershell
+pwsh -NoProfile -File tests/fixtures/installer-parity.ps1 -Overtone $export -Import $signed
+```
+
+## MCP writer exclusion
+
+Holding `bin/.lock` serializes a cooperating operation only until the process
+exits. It cannot stop an older writer from replacing a server while the
+journal is pending after a crash. This includes Timbre's checkout
+`server::renewed` path. Before any managed Timbre or MCP transaction and
+on recovery, `Platform::check_mcp_writers` must establish that every
+independent placement and refresh path is excluded or honors pending
+Stagehand state across restart. Include that evidence in the inventory
+revision. The default refuses. Keep uncoordinated legacy bins outside the
+standalone placement API. No Stagehand check can force an old binary to
+honor the journal.
+
 ## Windows host parity
 
 The [setup handoff](../src/products/setup.rs) models the per-user Windows

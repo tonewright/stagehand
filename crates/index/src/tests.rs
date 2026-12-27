@@ -269,15 +269,11 @@ fn signed_writer_requires_one_live_role_for_exact_windows_bytes() {
         ("runtime", "overtone-handoff.exe", "handoff"),
         ("runtime", "overtone-elevated.exe", "elevated"),
         ("mcp", "overtone-mcp.exe", "overtone-mcp"),
-        ("timbre", "timbre.exe", "timbre"),
     ] {
         let text = claim(product, name, role);
         assert!(accepts(&text, name));
         let machine = "machine=\"windows-x86_64\"";
-        assert_eq!(
-            accepts(&text.replace(machine, ""), name),
-            product != "timbre"
-        );
+        assert!(accepts(&text.replace(machine, ""), name));
         for bad in [
             text.replace(&format!("custody=\"v1/{role}\""), ""),
             text.replace("v1/", "v2/"),
@@ -303,4 +299,69 @@ fn signed_writer_requires_one_live_role_for_exact_windows_bytes() {
         &claim("timbre", "setup.exe", "timbre"),
         "timbre.exe"
     ));
+    assert!(!accepts(
+        &claim("timbre", "timbre.exe", "timbre"),
+        "timbre.exe"
+    ));
+}
+
+#[test]
+fn installed_image_never_counts_as_a_second_installer() {
+    let setup = row("timbre", 1, "profile=1")
+        .replace("fixture", &"a".repeat(40))
+        .replace("name=\"file\"", "name=\"setup.exe\"");
+    let image = format!(
+        r#"
+[[release.file]]
+name="timbre.exe"
+installed_for="windows-x86_64"
+custody="v1/timbre"
+url="https://example.invalid/timbre.exe"
+size=3
+sha256="{}"
+"#,
+        hash(b"app")
+    );
+    let rows = format!("{setup}{image}");
+    let catalog = read(&document(&rows), &[]).unwrap();
+    let (release, claim) = catalog
+        .windows_writer("timbre.exe", 3, &hash(b"app"), &Contracts::new())
+        .unwrap();
+    assert_eq!(claim.machine, None);
+    let installer = release.installer("windows-x86_64").unwrap();
+    assert_eq!(installer.name, "setup.exe");
+    installer.check(b"test").unwrap();
+    assert!(claim.check(b"test").is_err());
+    assert!(
+        catalog
+            .windows_writer("timbre.exe", 4, &hash(b"test"), &Contracts::new())
+            .is_err()
+    );
+    assert!(
+        catalog
+            .windows_writer(
+                "timbre.exe",
+                3,
+                &hash(b"app"),
+                &[("profile".into(), 2)].into()
+            )
+            .is_err()
+    );
+    for bad in [
+        setup,
+        rows.replace("installed_for=\"windows-x86_64\"", ""),
+        rows.replace("installed_for=", "machine="),
+        rows.replace("installed_for=\"windows", "installed_for=\"linux"),
+        rows.replace("machine=\"windows", "machine=\"linux"),
+        rows.replace("v1/timbre", "v1/cli"),
+        rows.replace(&hash(b"test"), &hash(b"app")),
+        rows.replace("published=", "withdrawn=true\npublished="),
+        format!("{rows}{}", rows.replace("26.1226.1", "26.1226.2")),
+    ] {
+        let c = read(&document(&bad), &[]).unwrap();
+        assert!(
+            c.windows_writer("timbre.exe", 3, &hash(b"app"), &Contracts::new())
+                .is_err()
+        );
+    }
 }
