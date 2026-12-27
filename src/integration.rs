@@ -212,14 +212,36 @@ impl Registry {
                 }
                 let guard = install.read_guard()?;
                 let registration = guard.registration()?;
+                if registration.bindings != [install.id()]
+                    || registration.target != record.selection
+                {
+                    return Err(Error::Stale);
+                }
+                let status = install.status(&Snapshot::capture())?;
                 let activation = if managed {
                     Some(guard.preview_activation(&profile)?)
                 } else {
+                    // Preflight checks the route, not the deployed files. Inspect
+                    // the installed receipt without requiring a new catalog.
+                    if status.release.is_none() {
+                        return Ok(json!({"ready":false,"reason":"not_installed"}));
+                    }
                     install.preflight(&profile.arguments)?;
+                    let inspection = install.inspect()?;
+                    if !inspection.conflicts.is_empty()
+                        || inspection.slots.iter().any(|s| s.drifted)
+                    {
+                        return Ok(
+                            json!({"ready":false,"reason":"deployment_conflict","inspection":inspection}),
+                        );
+                    }
                     None
                 };
                 guard.check()?;
-                Ok(json!({"ready":true,"registration":registration,"activation":activation}))
+                Ok(
+                    json!({"ready":true,"registration":registration,"activation":activation,
+                    "release":status.release,"generation":status.generation}),
+                )
             }
             Prepare {
                 release,

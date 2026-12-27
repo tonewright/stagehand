@@ -114,6 +114,13 @@ Implicit Windows manual Play belongs to the [product host](OVERTONE.md#manual-ku
 | `observe` | `target`, `session` | Keep polling through delayed starts and unknown activity until confirmed idle. A wrapper exit or timeout cannot clear the hold. |
 | `reconcile_cancelled` | `target`, `hold_revision`, `owner_stopped` | Only after explicit confirmation that all outstanding launches have stopped. Use the owning target's exact status revision and `true`. Backline checks activity again. |
 
+A ready preview reports the installed `release` and `generation`. A game-local
+preview reports `ready: false` for `not_installed` or `deployment_conflict`
+when the receipt is empty, recorded files drift or inspection finds a conflict.
+It never stages or repairs files. Pass the reviewed release to `prepare` and
+stop if its report generation differs. Cancel a known unused hold on mismatch.
+Backline revalidates the signed runtime when reserving and continuing.
+
 Supply `profile` as `{"arguments":["-dx12","-krqlv=hd"],"tools":[]}` with the
 actual tokens and every enabled tool. Each tool has a unique `id`, optional
 `api` and `claims` for exclusive resources. For `presentation` use `v: 1` and

@@ -127,10 +127,11 @@ def continue_once(manager, target, selection, client, arguments):
     if selection["placement"] == "managed_external":
         command = adapter(activation, target, client, profile)
     reviewed = presentation(command, activation, profile, binding)
-    hold = manager.call("prepare", target=target, profile=profile, release="demo-1",
+    hold = manager.call("prepare", target=target, profile=profile, release=preview["release"],
                         presentation=reviewed)
     current = presentation(command, activation, profile, binding)
-    if current != reviewed or hold.get("activation") != activation:
+    if (current != reviewed or hold.get("activation") != activation
+            or hold["report"]["generation"] != preview["generation"]):
         manager.call("cancel", target=target, token=hold["token"])
         raise RuntimeError("Runner changed")
     # Ambiguous reply means stop. Never retry or fall back to another start.

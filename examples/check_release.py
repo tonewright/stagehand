@@ -42,6 +42,12 @@ def check(base, exe, source, version):
         paths = dict(action="paths", target=target)
         approve(**paths)
         assert not call("plan", change=paths)["preview"]["settings"]["changed"]
+        profile = dict(arguments=args, tools=[])
+
+        def preview():
+            return call("preview", target=target, profile=profile)
+
+        assert preview() == {"ready": False, "reason": "not_installed"}
 
         def deploy(action, **fields):
             return dict(action="deploy", target=target, intent=dict(action=action, **fields))
@@ -94,18 +100,24 @@ def check(base, exe, source, version):
         approve(**install)
         approve(**deploy("ensure", release=version))
         slot.unlink()
+        missing = preview()
+        assert not missing["ready"] and missing["reason"] == "deployment_conflict"
+        assert not slot.exists()
         approve(**deploy("repair"))
         installed = compiler.read_bytes()
         compiler.write_bytes(b"game patch")
+        assert not preview()["ready"]
         assert not call("plan", change=deploy("ensure", release=version))["ready"]
         assert compiler.read_bytes() == b"game patch"
         compiler.write_bytes(installed)
-        profile = dict(arguments=args, tools=[])
-        assert call("preview", target=target, profile=profile)["ready"]
+        current = preview()
+        assert current["ready"] and current["release"] == version
+        assert current["generation"] == call("inspect", target=target)["status"]["generation"]
         hold = call("prepare", target=target, release=version, profile=profile,
                     presentation=dict(v=1, sha256="ab" * 32))
         call("cancel", target=target, token=hold["token"])
         approve(**deploy("remove"))
+        assert not preview()["ready"]
         assert compiler.read_bytes() == original and marker.read_bytes() == b"mod"
         approve(action="unregister", target=target)
         print(game, version, "passed")

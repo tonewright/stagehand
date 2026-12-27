@@ -155,6 +155,11 @@ fn deploy_recheck_and_remove_without_a_runner() {
     let target = approve(json!({"action":"register","selection":selection}))["target"].clone();
     let base = home::root();
     let slot = base.join("game/backline-example.txt");
+    let preview = || {
+        call(json!({"command":"preview","target":target,
+        "profile":{"arguments":[],"tools":[]}}))
+    };
+    assert_eq!(preview(), json!({"ready":false,"reason":"not_installed"}));
     let mut stage =
         json!({"command":"resolve","game":"example","release":"demo-1","directory":base});
     let source = call(stage.clone());
@@ -177,6 +182,10 @@ fn deploy_recheck_and_remove_without_a_runner() {
     assert_eq!(fs::read(&slot).unwrap(), b"other");
     fs::remove_file(&slot).unwrap();
     approve(change);
+    let ready = preview();
+    assert_eq!(ready["ready"], true);
+    assert_eq!(ready["release"], "demo-1");
+    assert_eq!(ready["generation"], 1);
     assert_eq!(
         call(json!({"command":"inspect","target":target}))["status"]["release"],
         "demo-1"
@@ -186,7 +195,12 @@ fn deploy_recheck_and_remove_without_a_runner() {
         false
     );
     fs::remove_file(&slot).unwrap();
+    let missing = preview();
+    assert_eq!(missing["ready"], false);
+    assert_eq!(missing["reason"], "deployment_conflict");
+    assert!(!slot.exists());
     approve(json!({"action":"deploy","target":target,"intent":{"action":"repair"}}));
+    assert_eq!(preview()["ready"], true);
     assert_eq!(fs::read(&slot).unwrap(), b"demo-1");
     approve(json!({"action":"deploy","target":target,"intent":{"action":"remove"}}));
     approve(json!({"action":"unregister","target":target}));
