@@ -1,13 +1,15 @@
 # WuWa executable qualification on Windows
 
-The [execution adapter](HANDOFF.md) accepts two local builds for disposable
-testing. The installed inventory has **not** cleared this check. No installed
-executable was run to obtain a verdict. The helper is still unreleased.
+Stagehand implements Overtone's `docs/WRITER-IDENTITY.md` at `c0bb5fdc6`.
+The [adapter](HANDOFF.md) checks two kinds of evidence. A release needs
+a signed file claim and Windows platform trust. A developer publication
+needs a current receipt from a separately enrolled builder. The old
+fixture hashes grant no authority. The installed inventory is still
+unqualified.
 
 ## Read-only diagnostic
 
-Build the Stagehand CLI with `cargo build --locked`. In PowerShell 7 from
-the repository root, with the local helper available, run
+Build the CLI with `cargo build --locked`. Run from PowerShell 7.
 
 ```powershell
 $snapshot = ./tools/Inspect-WuwaWriters.ps1
@@ -16,104 +18,141 @@ $snapshot.qualification.candidates | Format-Table role, verdict, path
 $snapshot.qualification.eligible
 ```
 
-Use `-Directory` for additional product folders, including development
-outputs used for deployment, and `-Required` for individual files that
-must exist. Both accept arrays. Use `-Helper` to inspect another helper.
-The [script](../tools/Inspect-WuwaWriters.ps1) checks product uninstall
-locations, named processes and PATH. It invokes only Stagehand. Keep
-reports private because they contain absolute paths.
+The [script](../tools/Inspect-WuwaWriters.ps1) checks the shared-bin helper
+by default. Use `-Helper` for another publication, `-Directory` for additional
+product directories and `-Required` for exact paths that must be present.
+It supplements the list with product uninstall locations, named processes
+and PATH. Keep reports private because they contain absolute paths.
 
-The Windows JSON request takes one inventory. Replace the placeholder
-with an absolute path.
+The Windows CLI accepts one request such as
 
 ```json
-{"version":1,"command":"qualify","inventory":{"helper":"<absolute path to overtone-handoff.exe>","directories":[],"required":[]}}
+{"version":1,"command":"qualify","inventory":{"helper":"<absolute helper path>","directories":[],"required":[]}}
 ```
 
-Read `result.eligible` even on exit 0. An error or false verdict stops
-the transfer. The CLI has no approval or dispatch command.
+An error or `result.eligible = false` stops the transfer. No request can
+supply keys, policies, exemptions or expected hashes. The diagnostic
+never runs candidates, creates locks, opens an owner store or approves a
+change. The Windows platform check can invoke the system signature verifier.
 
-The [library](../src/wuwa/execution/qualification.rs) always inspects
-`Overtone/bin`, `Timbre`, `Programs/Overtone` and `Programs/Timbre` under
-local application data. It also checks supplied directories and existing
-parents of required files. Scans are nonrecursive. All executables in the
-shared bin and product-named executables in other directories are candidates.
-Missing required files, unreadable files and unknown builds block approval.
-Explicit directories must exist. A name identifies a possible role. Only
-the corresponding reviewed bytes can qualify for that role.
+## Authority and inventory
 
-This conservative scan includes companions. An unrecognized MCP executable
-does not establish that it deploys files or predates custody checks. The
-local snapshot found an unrecognized shared-bin companion and additional
-unmatched Overtone and Timbre executables in development folders. A product
-owner must identify which builds can write, supply independently verifiable
-build evidence and account for other locations, renamed writers and running
-versions. Never use a diagnostic hash alone to extend the accepted list.
+A trusted product coordinator supplies a protected
+`%LOCALAPPDATA%/Stagehand/writers.json` through an independent enrollment
+process. Do not import a builder's own policy on demand. A missing file
+provides no trust. This example shows the schema with placeholders. Omit
+`release` for a development-only inventory or use an empty `developers`
+array for a release-only inventory.
 
-## Approval boundary
-
-The trusted product caller must supply a complete, locked inventory and a
-fresh selection to `Executor::open`. A PowerShell snapshot can go stale.
-The adapter holds read handles denying replacement, takes the same
-`Overtone/bin/.lock` as Overtone's shared updater, then takes Stagehand's
-session lock and rescans. The updater lock does not cover separate product
-directories. Protect all parent directories and coordinate other installers
-for the whole session, including recovery.
-
-The proposal includes the qualification report. Its revision covers the
-selection, review and a versioned digest of the inventory, report and
-approval directory. Stagehand rechecks the evidence during planning,
-approval, apply and recovery. A newly discovered writer or a changed
-inventory after restart invalidates the approval. Older records without
-the report remain readable. They cannot authorize execution or recovery
-under the new rules. Preserve any interrupted record for separate review.
-
-## Local build evidence
-
-An unmodified Git archive of Overtone
-`22a3abe75dcc1cb79d57202651851e3500ce0b7e` includes the writer guards
-from `7729a00fc67b49033b06fa13d604fa54b2c93273`. The build used isolated
-Cargo caches, checked registry packages against the lockfile and ran offline
-on Windows x64 MSVC with `nightly-2026-10-05`. The lockfile SHA-256 was
-`b431ed21d18a27a234bfa178d15d526326ef479fdd9858e27ce7881e42690588`.
-
-From the disposable source export, with its frozen dependencies available,
-the build commands were
-
-```powershell
-cargo build --frozen --release -p overtone-handoff -j 6
-cargo build --frozen --release -p overtone-launch --bin overtone -j 6
+```json
+{
+  "revision": 1,
+  "developers": [{
+    "home": "<canonical private builder home>",
+    "checkout": "<canonical checkout>",
+    "builder": "<builder SHA-256>",
+    "spki": "<base64 Ed25519 DER SPKI>",
+    "profiles": ["dev", "fast"],
+    "bins": {"overtone-handoff": [], "overtone": []},
+    "rustc": "<exact trimmed rustc -vV output>",
+    "allow_dirty": false
+  }],
+  "release": {
+    "kept": "<absolute path to authenticated kept.toml>",
+    "floors": [{"sequence": 1, "digest": "<accepted index SHA-256>"}],
+    "contracts": {}
+  }
+}
 ```
 
-Keep the original release artifacts in Stagehand's ignored
-`target/qualification/pinned` before testing. Cargo can relink the programs
-for tests. Rebuilds can differ and require their own review.
+Use a positive policy revision. Rotate it when enrollment changes. Protect
+the policy, catalog floors, builder homes, executables and their parents
+against substitution and rollback. Use a distinct key and home per checkout.
+Retire pooled worktrees on reuse. Stagehand does not provision ACLs, hold
+private keys or authorize source changes. The developer must trust the
+build account, reviewed tree, builder, toolchain and dependencies. A builder
+compromise requires revocation and review of outstanding operations.
 
-| Executable | SHA-256 |
-| --- | --- |
-| `overtone-handoff.exe` | `bcd5bd0e293e4136d481c93e5241c79acdc18fbbccaa69ce370664cce2298f84` |
-| `overtone.exe` | `72692cd32b542aac135898c6c536736cfd14b1c19d86edb636af968b7fca1085` |
+The [scanner](../src/wuwa/execution/qualification.rs) includes each enrolled
+publication profile and current receipt, the helper's parent, parents of
+required paths, supplied folders, their Cargo examples, the roaming Overtone
+payload, local Overtone bin and default per-user product directories. An
+orphan receipt, unreadable file, unknown executable, old updater image or
+missing required path blocks the session. Both MCP servers are companions
+when verified. They do not contribute to direct writer hashes. The CLI,
+elevated helper, sound tool and spike example are Overtone writers.
+Timbre's removal and simulation code runs in Timbre. Loose executables
+named after those libraries have no recognized claim.
 
-These local pins give no permission to install or distribute either
-executable. Signed runtime selection, catalog floors and Backline's package
-checks remain independent. No Timbre, elevated helper, sound tool or
-companion build has been qualified here.
+A directory scan cannot establish completeness. The trusted host must
+include all actual writers, renamed and running copies, development
+profiles, payload caches, pending replacements and custom locations.
+Keep unrelated tools outside publication folders. Control indirect
+launchers, Cargo, forte, installers and updaters under the same inventory
+coordination throughout the transfer and recovery. No evidence makes an
+administrator-only folder eligible.
 
-## Tests and coordination
+## Evidence and approval
 
-The [Windows fixtures](HANDOFF.md#fixture-evidence) exercise the helper,
-approval restart, changed inventory, wrong roles, missing files, refused
-caller-supplied hashes and contention with the updater. A copy of the
-qualified CLI receives only a synthetic profile and disposable homes.
-Its WuWa removal command refuses the Backline-owned layout and the files
-remain intact. The game and runtime DLLs are never started.
+- [Release verification](../crates/index/src/lib.rs) authenticates the
+  original kept index under the two release keys, checks expiry and all
+  supplied floors and requires the exact stamp already accepted by the
+  updater. The host supplies current floors from every relevant store and
+  contracts of products staying in place. Qualification cannot advance a
+  floor. A single live compatible file must match product, raw filename,
+  Windows x64 machine, size, hash and explicit `v1/<role>`. Legacy
+  unpartitioned runtime and MCP rows still need the claim. An installer
+  cannot establish the identity of its extracted application. Stagehand
+  checks Windows signature trust on the pinned file and records the
+  stamp, product, version, commit, contracts and file row.
+- [Development verification](../src/wuwa/execution/qualification/dev.rs)
+  accepts only the publisher's canonical `bin/<profile>/<bin>.exe` and
+  `current/<profile>/<bin>.json` pair. Each bin maps to its exact allowed
+  Cargo feature list. The builder checks source review and ancestry.
+  Stagehand verifies Ed25519 over the domain and exact JSON bytes, checks
+  the checkout, builder, toolchain, package, kind, target, profile, role,
+  custody version, dirty policy, size and digest. It retains all signed
+  fields including tree, revision, lockfile and generation, plus the
+  envelope and signer digests. Even a Cargo release profile under this
+  builder remains development evidence. No static list of executable
+  hashes is needed.
+- The [executor](../src/wuwa/execution.rs) takes the enrolled
+  `inventory.lock` files in canonical order by exclusive creation before
+  the shared updater and session locks. Delete-on-close releases only
+  locks created by this session, including on process termination.
+  Existing locks stop execution. Under lock Stagehand rescans and holds
+  read handles denying replacement of images and current receipts.
+  It binds the policy digest, revision, evidence, selection and full review
+  to a new approval in domain `wuwa/execute/3`. Rechecks cover preview,
+  consent, apply, restart and recovery. Changed bytes, an identical relink
+  with a new generation or a policy change require new consent. Preserve
+  interrupted records. Older approvals cannot authorize dispatch.
 
-Overtone's frozen release tests for `overtone-custody`, `overtone-handoff`
-and `overtone-launch` passed 166 ordinary tests. With Backline `a60c13b`
-and signed `26.1224.0` (catalog sequence 68), the additional signed
-handoff test passed. The optional private-build test failed at Overtone's
-`overtone-handoff/tests/with_backline.rs:164` when it expected delegation
-after `take_back(as_it_is)`. Current Backline protects the returned folder
-with `owned_elsewhere`. Stagehand tests this refusal and tests an existing
-delegation separately. Overtone should assert the refusal and exercise
-delegation and reclaim on a fresh fixture. No upstream files were changed.
+## Disposable lifecycle
+
+The default suite uses ephemeral fixture keys and inert files. For the
+[optional Windows suite](HANDOFF.md#fixture-evidence), use a separate
+disposable Windows build authority. The local run used Overtone
+`c0bb5fdc66e33c27d678f87fda5dcd13ae05af30`, nightly 2026-10-05 MSVC,
+Node 22.18 and frozen dependencies. From a disposable clone in ignored
+`target/wp/src`, follow Overtone's writer instructions with sibling
+`target/wp/auth` in a private lab. Review the tree, publish
+`overtone-handoff` and `overtone` at profile `dev`, and prepare the
+independently reviewed fixture policy at `target/wp/trust.json`.
+Include the signed runtime import and detached files described in
+[HANDOFF](HANDOFF.md). Retire the disposable private key after publishing.
+The harness places the policy only in isolated test homes. The live
+profile must never be enrolled with a test key.
+
+The reference builder's two receipts verified. The cross-project tests
+against Backline `a60c13b` passed signed adoption, private restoration and
+the separately delegated case. The adapter also checks two publications
+from a second ephemeral builder, including changed bytes and identical
+bytes with a new generation. The real CLI refuses removal on a synthetic
+Backline-owned folder. No game or runtime DLL is launched.
+
+Signed catalog 68 supplies runtime `26.1224.0` without any writer claims.
+The positive release tests use signed synthetic rows and a simulated
+platform verdict. A real released writer with both signatures, a protected
+live inventory coordinator, user approval UI and Kuro gameplay remain
+unverified.

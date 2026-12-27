@@ -35,13 +35,15 @@ pub enum Product {
     Timbre,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct Artifact {
     pub name: String,
     pub machine: Option<String>,
     pub url: String,
     pub size: u64,
     pub sha256: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub custody: Option<String>,
 }
 
 impl Artifact {
@@ -266,6 +268,53 @@ impl Catalog {
 
     pub fn releases(&self) -> impl Iterator<Item = &Release> {
         self.rows.iter().filter(|row| !row.withdrawn)
+    }
+
+    /// Lookup includes withdrawn and ambiguous matches so neither can silently
+    /// fall through to a different release. Platform trust is checked by the host.
+    pub fn windows_writer(
+        &self,
+        name: &str,
+        size: u64,
+        sha256: &str,
+        pinned: &Contracts,
+    ) -> Result<(&Release, &Artifact), Error> {
+        self.current()?;
+        let (product, role) = match name {
+            "overtone.exe" => (Product::Runtime, "v1/cli"),
+            "overtone-handoff.exe" => (Product::Runtime, "v1/handoff"),
+            "overtone-elevated.exe" => (Product::Runtime, "v1/elevated"),
+            "overtone-mcp.exe" => (Product::Mcp, "v1/overtone-mcp"),
+            "timbre.exe" => (Product::Timbre, "v1/timbre"),
+            _ => return Err(Error::Artifact),
+        };
+        let mut matches = self
+            .rows
+            .iter()
+            .flat_map(|r| r.files.iter().map(move |f| (r, f)))
+            .filter(|(_, f)| {
+                f.name.eq_ignore_ascii_case(name)
+                    && f.size == size
+                    && f.sha256.eq_ignore_ascii_case(sha256)
+            });
+        let (r, f) = matches.next().ok_or(Error::Artifact)?;
+        if self.stamp.sequence == 0
+            || matches.next().is_some()
+            || r.withdrawn
+            || r.product != product
+            || !r.agrees(pinned)
+            || r.commit.len() != 40
+            || !r.commit.bytes().all(|b| b.is_ascii_hexdigit())
+            || f.name != name
+            || f.custody.as_deref() != Some(role)
+            || match f.machine.as_deref() {
+                Some(machine) => machine != "windows-x86_64",
+                None => product == Product::Timbre,
+            }
+        {
+            return Err(Error::Incompatible);
+        }
+        Ok((r, f))
     }
 
     /// Ordered by caller priority, newest numeric version first. The pinned contracts

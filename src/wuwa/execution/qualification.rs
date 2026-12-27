@@ -1,8 +1,11 @@
-//! Local custody-v1 evidence. No request can add an accepted build.
-//! See docs/QUALIFICATION.md for the source, tests and scope of each pin.
+//! Custody v1. Only protected enrollments and an authenticated catalog
+//! can establish provenance. See docs/QUALIFICATION.md.
+mod dev;
+mod trust;
 use super::{Error, Program, Result, Writer, Writers};
 use crate::revision;
 use serde::{Deserialize, Serialize};
+use stagehand_index::{Artifact, Contracts, Product, Stamp};
 use std::{
     collections::BTreeSet,
     fs::File,
@@ -10,10 +13,8 @@ use std::{
     os::windows::fs::{MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
 };
+use trust::Trust;
 
-const SOURCE: &str = "22a3abe75dcc1cb79d57202651851e3500ce0b7e";
-const HANDOFF: &str = "bcd5bd0e293e4136d481c93e5241c79acdc18fbbccaa69ce370664cce2298f84";
-const CLI: &str = "72692cd32b542aac135898c6c536736cfd14b1c19d86edb636af968b7fca1085";
 const HELPER: &str = "overtone-handoff.exe";
 const REPARSE_POINT: u32 = 0x400;
 
@@ -32,6 +33,8 @@ pub struct Inventory {
 #[serde(deny_unknown_fields)]
 pub struct Qualification {
     pub source: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub policy_revision: Option<u64>,
     pub directories: BTreeSet<PathBuf>,
     pub helper: Evidence,
     pub candidates: Vec<Evidence>,
@@ -45,6 +48,8 @@ pub struct Evidence {
     pub role: Role,
     pub sha256: Option<String>,
     pub verdict: Verdict,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proof: Option<Proof>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, Eq, PartialEq)]
@@ -76,20 +81,91 @@ fn name(path: &Path) -> String {
 fn role(path: &Path) -> Role {
     match name(path).as_str() {
         HELPER => Role::Helper,
-        "overtone.exe" | "overtone-elevated.exe" | "overtone-sound.exe" => Role::Overtone,
-        "timbre.exe" | "timbre-uninstall.exe" | "timbre-simulate.exe" => Role::Timbre,
+        "overtone.exe" | "overtone-elevated.exe" | "overtone-sound.exe" | "spike_d3d12.exe" => {
+            Role::Overtone
+        }
+        "timbre.exe" => Role::Timbre,
         "overtone-mcp.exe" | "timbre-mcp.exe" => Role::Companion,
         _ => Role::Unknown,
     }
 }
 
-fn read(path: &Path) -> io::Result<(File, String)> {
-    let info = path.symlink_metadata()?;
-    if !info.is_file() || info.file_attributes() & REPARSE_POINT != 0 {
-        return Err(io::Error::other("expected regular executable"));
+#[derive(Clone, Debug, Serialize, Deserialize, Eq, PartialEq)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Proof {
+    Dev {
+        publication: Box<dev::Publication>,
+        receipt: String,
+        signer: String,
+    },
+    Release {
+        index: Stamp,
+        product: Product,
+        version: String,
+        commit: String,
+        contracts: Contracts,
+        file: Box<Artifact>,
+    },
+}
+
+impl Proof {
+    fn expected(&self) -> String {
+        match self {
+            Self::Dev { publication, .. } => publication.sha256.clone(),
+            Self::Release { file, .. } => file.sha256.to_ascii_lowercase(),
+        }
     }
+}
+
+fn sha(bytes: &[u8]) -> String {
+    hex::encode(ring::digest::digest(&ring::digest::SHA256, bytes))
+}
+
+fn local() -> Result<PathBuf> {
+    std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .ok_or(Error::Writers)
+}
+
+fn directory(path: &Path, required: bool) -> Result<bool> {
+    if !path.is_absolute() {
+        return Err(Error::Writers);
+    }
+    match path.symlink_metadata() {
+        Err(e) if e.kind() == io::ErrorKind::NotFound && !required => Ok(false),
+        Ok(info) if info.is_dir() && info.file_attributes() & REPARSE_POINT == 0 => Ok(true),
+        _ => Err(Error::Writers),
+    }
+}
+
+fn pinned(path: &Path) -> io::Result<File> {
     // FILE_SHARE_READ denies replacement until the owner finishes.
-    let mut file = File::options().read(true).share_mode(1).open(path)?;
+    let f = File::options()
+        .read(true)
+        .share_mode(1)
+        .custom_flags(0x00200000)
+        .open(path)?;
+    let info = f.metadata()?;
+    if !info.is_file() || info.file_attributes() & REPARSE_POINT != 0 {
+        return Err(io::Error::other("expected regular file"));
+    }
+    Ok(f)
+}
+
+fn limited(path: &Path, limit: u64) -> io::Result<(File, Vec<u8>)> {
+    let mut f = pinned(path)?;
+    let mut bytes = Vec::new();
+    (&mut f).take(limit + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > limit {
+        return Err(io::Error::other("oversized evidence"));
+    }
+    Ok((f, bytes))
+}
+
+fn read(path: &Path) -> io::Result<(File, u64, String)> {
+    let mut file = pinned(path)?;
+    let size = file.metadata()?.len();
     let mut hash = ring::digest::Context::new(&ring::digest::SHA256);
     let mut buf = [0; 65536];
     loop {
@@ -99,81 +175,142 @@ fn read(path: &Path) -> io::Result<(File, String)> {
         }
         hash.update(&buf[..n]);
     }
-    Ok((file, hex::encode(hash.finish())))
+    Ok((file, size, hex::encode(hash.finish())))
 }
 
-fn observe(path: PathBuf, expected: Role, pins: &mut Vec<File>) -> Result<Evidence> {
+fn observe(
+    path: PathBuf,
+    expected: Role,
+    pins: &mut Vec<File>,
+    trust: &mut Trust,
+) -> Result<Evidence> {
     if !path.is_absolute() {
         return Err(Error::Writers);
     }
-    let mut evidence = Evidence {
+    let mut e = Evidence {
         path,
         role: expected,
         sha256: None,
         verdict: Verdict::Unrecognized,
+        proof: None,
     };
-    match read(&evidence.path) {
-        Ok((file, digest)) => {
-            if matches!(
-                (expected, name(&evidence.path).as_str(), digest.as_str()),
-                (Role::Helper, HELPER, HANDOFF) | (Role::Overtone, "overtone.exe", CLI)
-            ) {
-                evidence.verdict = Verdict::Qualified;
+    match read(&e.path) {
+        Ok((file, size, digest)) => {
+            if role(&e.path) == expected
+                && expected != Role::Unknown
+                && let Some(proof) = trust.qualify(&e.path, size, &digest, pins)
+            {
+                e.verdict = Verdict::Qualified;
+                e.proof = Some(proof);
                 pins.push(file);
             }
-            evidence.sha256 = Some(digest);
+            e.sha256 = Some(digest);
         }
-        Err(e) if e.kind() == io::ErrorKind::NotFound => evidence.verdict = Verdict::Missing,
-        Err(_) => evidence.verdict = Verdict::Unreadable,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => e.verdict = Verdict::Missing,
+        Err(_) => e.verdict = Verdict::Unreadable,
     }
-    Ok(evidence)
+    Ok(e)
+}
+
+/// Exclusive create matches the builder. Delete-on-close also releases
+/// our locks after an interrupted process. Never remove an existing lock.
+pub(super) struct Publications {
+    digest: String,
+    locks: Vec<File>,
+}
+impl Drop for Publications {
+    fn drop(&mut self) {
+        while self.locks.pop().is_some() {}
+    }
+}
+impl Publications {
+    pub fn acquire(selection: &super::Selection) -> Result<Self> {
+        let trust = Trust::load(&local()?)?;
+        let mut guards = Self {
+            digest: trust.digest,
+            locks: vec![],
+        };
+        for dev in trust.developers {
+            let home = dev.home.canonicalize()?;
+            for dir in [&selection.target.root, &selection.target.library] {
+                let target = dir.canonicalize()?;
+                if target.starts_with(&home) || home.starts_with(target) {
+                    return Err(Error::Stale);
+                }
+            }
+            guards.locks.push(
+                File::options()
+                    .write(true)
+                    .create_new(true)
+                    .share_mode(0)
+                    .custom_flags(0x04000000)
+                    .open(home.join("inventory.lock"))?,
+            );
+        }
+        Ok(guards)
+    }
 }
 
 impl Inventory {
     /// Diagnostic only. Neither executes the files nor opens a product store.
     pub fn inspect(&self) -> Result<Qualification> {
-        Ok(self.scan()?.0)
+        Ok(self.scan(None)?.0)
     }
 
     pub fn verify(&self) -> Result<()> {
-        self.pin().map(drop)
+        self.pin(None).map(drop)
     }
 
-    fn scan(&self) -> Result<(Qualification, Vec<File>)> {
-        let local = std::env::var_os("LOCALAPPDATA")
+    pub(super) fn recheck(&self, held: &Publications) -> Result<Qualification> {
+        Ok(self.scan(Some(held))?.0)
+    }
+
+    fn scan(&self, held: Option<&Publications>) -> Result<(Qualification, Vec<File>)> {
+        let local = local()?;
+        let mut trust = Trust::load(&local)?;
+        if held.is_some_and(|h| h.digest != trust.digest) {
+            return Err(Error::Writers);
+        }
+        let mut directories = self.directories.clone();
+        let roaming = std::env::var_os("APPDATA")
             .map(PathBuf::from)
             .filter(|path| path.is_absolute())
             .ok_or(Error::Writers)?;
-        let mut directories = self.directories.clone();
-        let bin = local.join("Overtone/bin");
         directories.extend([
-            bin.clone(),
+            local.join("Overtone").join("bin"),
+            roaming.join("Overtone").join("payload"),
             local.join("Timbre"),
-            local.join("Programs/Timbre"),
-            local.join("Programs/Overtone"),
+            local.join("Programs").join("Timbre"),
+            local.join("Programs").join("Overtone"),
         ]);
         let mut paths = self.required.clone();
-        // Also check for a writer appearing beside a registered executable.
-        // The helper may be outside the product's installation altogether.
-        for path in &self.required {
+        for dev in &trust.developers {
+            if held.is_none() && dev.home.join("inventory.lock").try_exists()? {
+                return Err(Error::Writers);
+            }
+            dev.discover(&mut directories, &mut paths)?;
+        }
+        for path in self.required.iter().chain([&self.helper]) {
+            if !path.is_absolute() {
+                return Err(Error::Writers);
+            }
             if let Some(parent) = path.parent()
                 && parent.try_exists()?
             {
                 directories.insert(parent.to_owned());
             }
         }
-        for dir in &directories {
-            if !dir.is_absolute() {
-                return Err(Error::Writers);
+        // Cargo examples can deploy even if no main binary is present.
+        for dir in directories.clone() {
+            if directory(&dir, self.directories.contains(&dir))?
+                && directory(&dir.join("examples"), false)?
+            {
+                directories.insert(dir.join("examples"));
             }
-            match dir.symlink_metadata() {
-                Err(e)
-                    if e.kind() == io::ErrorKind::NotFound && !self.directories.contains(dir) =>
-                {
-                    continue;
-                }
-                Ok(info) if info.is_dir() && info.file_attributes() & REPARSE_POINT == 0 => (),
-                _ => return Err(Error::Writers),
+        }
+        for dir in &directories {
+            if !directory(dir, self.directories.contains(dir))? {
+                continue;
             }
             for entry in dir.read_dir()? {
                 let path = entry?.path();
@@ -181,31 +318,29 @@ impl Inventory {
                 if file.is_empty() {
                     return Err(Error::Writers);
                 }
-                if path != self.helper
-                    && (role(&path) != Role::Unknown
-                        || (file.ends_with(".exe")
-                            && (dir == &bin
-                                || file.starts_with("overtone")
-                                || file.starts_with("timbre"))))
-                {
+                // Overtone's updater may keep a running old image beside
+                // its replacement. A pending swap needs an inventory review.
+                if path != self.helper && (file.ends_with(".exe") || file.contains(".exe.")) {
                     paths.insert(path);
                 }
             }
         }
+        paths.remove(&self.helper);
         let mut pins = Vec::new();
-        let helper = observe(self.helper.clone(), Role::Helper, &mut pins)?;
+        let helper = observe(self.helper.clone(), Role::Helper, &mut pins, &mut trust)?;
         let candidates = paths
             .into_iter()
             .map(|path| {
                 let kind = role(&path);
-                observe(path, kind, &mut pins)
+                observe(path, kind, &mut pins, &mut trust)
             })
             .collect::<Result<Vec<_>>>()?;
         let eligible = helper.verdict == Verdict::Qualified
             && candidates.iter().all(|e| e.verdict == Verdict::Qualified);
         Ok((
             Qualification {
-                source: SOURCE.into(),
+                source: trust.digest,
+                policy_revision: Some(trust.revision),
                 directories,
                 helper,
                 candidates,
@@ -215,9 +350,12 @@ impl Inventory {
         ))
     }
 
-    pub(super) fn pin(&self) -> Result<(Program, Writers, Qualification)> {
+    pub(super) fn pin(
+        &self,
+        held: Option<&Publications>,
+    ) -> Result<(Program, Writers, Qualification)> {
         let path = self.helper.canonicalize()?;
-        let (report, pins) = self.scan()?;
+        let (report, pins) = self.scan(held)?;
         if !report.eligible || self.helper.canonicalize()? != path {
             return Err(Error::Writers);
         }
@@ -230,18 +368,14 @@ impl Inventory {
             if builds.is_empty() {
                 return Ok(Writer::Absent);
             }
-            // The only reviewed writer today is the local Overtone CLI.
-            if role != Role::Overtone {
-                return Err(Error::Writers);
-            }
             let observed = builds
                 .iter()
-                .map(|e| (&e.path, e.sha256.as_deref()))
+                .map(|e| (&e.path, &e.sha256))
                 .collect::<Vec<_>>();
             let qualified = builds
                 .iter()
-                .map(|e| (&e.path, Some(CLI)))
-                .collect::<Vec<_>>();
+                .map(|e| Ok((&e.path, e.proof.as_ref().ok_or(Error::Writers)?.expected())))
+                .collect::<Result<Vec<_>>>()?;
             Ok(Writer::Installed {
                 observed: revision(&observed)?,
                 qualified: revision(&qualified)?,

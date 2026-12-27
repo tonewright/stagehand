@@ -1,15 +1,22 @@
 use super::*;
 use stagehand::wuwa::execution::{Executor, Inventory, Proposal, State, Verdict};
+#[path = "publications.rs"]
+mod publications;
 
 fn writer() -> PathBuf {
-    home::root().join("Overtone/bin/overtone.exe")
+    helper().with_file_name("overtone.exe")
 }
 
 pub(super) fn helper() -> PathBuf {
-    scratch().join("qualification/pinned/overtone-handoff.exe")
+    scratch()
+        .join("wp")
+        .join("auth")
+        .join("bin")
+        .join("dev")
+        .join("overtone-handoff.exe")
 }
 
-fn builds() -> Inventory {
+pub(super) fn builds() -> Inventory {
     Inventory {
         helper: helper(),
         directories: Default::default(),
@@ -25,8 +32,9 @@ fn unknown_writer_or_changed_helper_fails_preflight() {
     let mut inventory = builds();
     inventory.helper = home::root().join("overtone-handoff.exe");
     fs::write(&inventory.helper, b"inert").unwrap();
-    fs::create_dir_all(writer().parent().unwrap()).unwrap();
-    fs::write(writer(), b"inert").unwrap();
+    let inert = home::root().join("Overtone/bin/overtone.exe");
+    fs::create_dir_all(inert.parent().unwrap()).unwrap();
+    fs::write(inert, b"inert").unwrap();
     let report = inventory.inspect().unwrap();
     assert!(!report.eligible);
     assert_eq!(report.helper.verdict, Verdict::Unrecognized);
@@ -155,23 +163,26 @@ pub(super) fn interrupt(dir: &Path) -> ! {
 pub(super) fn cycle(lab: &Lab, pkg: &Package, case: &str) {
     let adoption = case == "adapter_signed";
     let interrupt = case == "adapter";
-    fs::create_dir_all(writer().parent().unwrap()).unwrap();
-    fs::copy(helper().with_file_name("overtone.exe"), writer()).unwrap();
+    fs::create_dir_all(home::root().join("Overtone/bin")).unwrap();
     let report = builds().inspect().unwrap();
     assert!(report.eligible);
     assert_eq!(report.candidates.len(), 1);
     let mut swapped = builds();
     swapped.helper = writer();
     assert!(!swapped.inspect().unwrap().eligible);
-    let foreign = writer().with_file_name("timbre.exe");
+    let foreign = home::root().join("Overtone/bin/timbre.exe");
     fs::copy(writer(), &foreign).unwrap();
     assert!(matches!(builds().verify(), Err(handoff::Error::Writers)));
     fs::remove_file(&foreign).unwrap();
     let selected = pending(lab);
+    if adoption {
+        publications::rebuild(&selected, pkg);
+    }
     let open = || Executor::open(&selected, &builds()).unwrap();
     let mut session = open();
     assert!(Executor::open(&selected, &builds()).is_err());
-    assert!(fs::write(writer(), b"replaced").is_err());
+    assert!(fs::File::options().write(true).open(writer()).is_err());
+    assert!(fs::File::create_new(scratch().join("wp/auth/inventory.lock")).is_err());
     let proposal = session.release(pkg).unwrap();
     if adoption {
         let review = &serde_json::to_value(&proposal).unwrap()["change"]["overtone"];

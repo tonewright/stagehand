@@ -193,13 +193,16 @@ fn run_case(case: &str) {
         .prefix("handoff-home-")
         .tempdir_in(scratch())
         .unwrap();
-    assert_eq!(
-        hex::encode(ring::digest::digest(
-            &ring::digest::SHA256,
-            &fs::read(adapter::helper()).unwrap()
-        )),
-        "bcd5bd0e293e4136d481c93e5241c79acdc18fbbccaa69ce370664cce2298f84"
-    );
+    // The opt-in cases share a disposable builder publication. Serialize
+    // the outer drivers, including their crash/restart children.
+    let serial = fs::File::create(scratch().join("wp/cases.lock")).unwrap();
+    serial.lock().unwrap();
+    fs::create_dir(home.path().join("Stagehand")).unwrap();
+    fs::copy(
+        scratch().join("wp/trust.json"),
+        home.path().join("Stagehand/writers.json"),
+    )
+    .unwrap();
     let mut command = Command::new(std::env::current_exe().unwrap());
     home::configure(&mut command, home.path());
     let status = command
@@ -283,6 +286,7 @@ fn ownership_roundtrip() {
             .unwrap(),
         home
     );
+    adapter::builds().verify().unwrap();
     let profile = home.join("Roaming/Overtone/settings.ini");
     fs::create_dir_all(profile.parent().unwrap()).unwrap();
     fs::write(&profile, "[Game.wuwa]\r\nKeep=fixture\r\n").unwrap();

@@ -2,7 +2,8 @@
 //! with a complete installed writer inventory and the authoritative current selection.
 //! No untrusted request can supply an executable, qualification or approval.
 mod qualification;
-pub use qualification::{Evidence, Inventory, Qualification, Role, Verdict};
+use qualification::Publications;
+pub use qualification::{Evidence, Inventory, Proof, Qualification, Role, Verdict};
 mod storage;
 use super::{
     handoff::{
@@ -140,14 +141,15 @@ impl Record {
 /// after restart. Backline and Overtone retain their own independent locks.
 pub struct Executor {
     store: Deployment,
+    helper: Program,
     approvals: Store,
+    publications: Publications,
     current: Selection,
     pending: Selection,
     inventory: String,
     sources: Inventory,
     qualification: Qualification,
     writers: Writers,
-    helper: Program,
 }
 
 impl Executor {
@@ -161,14 +163,14 @@ impl Executor {
             return Err(Error::Stale);
         }
         idle()?;
-        let (helper, writers, qualification) = builds.pin()?;
+        builds.verify()?;
+        let publications = Publications::acquire(current)?;
         let approvals = Store::open(current)?;
-        if builds.inspect()? != qualification {
-            return Err(Error::Writers);
-        }
+        let (helper, writers, qualification) = builds.pin(Some(&publications))?;
         let store = Deployment::open_user()?;
         Ok(Self {
-            inventory: revision(&("wuwa/execute/2", builds, &qualification, &approvals.root))?,
+            inventory: revision(&("wuwa/execute/3", builds, &qualification, &approvals.root))?,
+            publications,
             sources: builds.clone(),
             qualification,
             store,
@@ -282,7 +284,7 @@ impl Executor {
     }
 
     fn recheck_writers(&self) -> Result<()> {
-        if self.sources.inspect()? != self.qualification {
+        if self.sources.recheck(&self.publications)? != self.qualification {
             return Err(Error::Writers);
         }
         Ok(())

@@ -176,3 +176,60 @@ fn cached_text_round_trips_verbatim_and_cannot_reset_an_expired_floor() {
         Error::Signature
     );
 }
+
+#[test]
+fn signed_writer_requires_one_live_role_for_exact_windows_bytes() {
+    let claim = |product: &str, bin: &str, role: &str| {
+        row(product, 1, "game=2")
+            .replace("fixture", &"a".repeat(40))
+            .replace(
+                "name=\"file\"",
+                &format!("name=\"{bin}\"\ncustody=\"v1/{role}\""),
+            )
+    };
+    let accepts = |rows: &str, name: &str| {
+        let catalog = read(&document(rows), &[]).unwrap();
+        catalog
+            .windows_writer(name, 4, &hash(b"test"), &Contracts::new())
+            .is_ok()
+    };
+    for (product, name, role) in [
+        ("runtime", "overtone.exe", "cli"),
+        ("runtime", "overtone-handoff.exe", "handoff"),
+        ("runtime", "overtone-elevated.exe", "elevated"),
+        ("mcp", "overtone-mcp.exe", "overtone-mcp"),
+        ("timbre", "timbre.exe", "timbre"),
+    ] {
+        let text = claim(product, name, role);
+        assert!(accepts(&text, name));
+        let machine = "machine=\"windows-x86_64\"";
+        assert_eq!(
+            accepts(&text.replace(machine, ""), name),
+            product != "timbre"
+        );
+        for bad in [
+            text.replace(&format!("custody=\"v1/{role}\""), ""),
+            text.replace("v1/", "v2/"),
+            text.replace(machine, "machine=\"linux-x86_64\""),
+            text.replace(&"a".repeat(40), "short"),
+            text.replace("size=4", "size=3"),
+            text.replace(&hash(b"test"), &hash(b"nope")),
+            text.replace("published=", "withdrawn=true\npublished="),
+            format!("{text}{}", text.replace("26.1226.1", "26.1226.2")),
+        ] {
+            assert!(!accepts(&bad, name), "{bad}");
+        }
+    }
+    assert!(!accepts(
+        &claim("runtime", "overtone.exe", "handoff"),
+        "overtone.exe"
+    ));
+    assert!(!accepts(
+        &claim("mcp", "overtone.exe", "cli"),
+        "overtone.exe"
+    ));
+    assert!(!accepts(
+        &claim("timbre", "setup.exe", "timbre"),
+        "timbre.exe"
+    ));
+}

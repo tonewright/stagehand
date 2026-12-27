@@ -6,8 +6,8 @@ The [Stagehand library](../src/wuwa/handoff.rs) uses Overtone's
 interface. The JSON CLI cannot issue an approval, run a helper or
 write a deployment. Exercise changes only on disposable folders.
 
-The reference contract is Overtone's `docs/HANDED-OVER.md` at
-`22a3abe75`, including writer changes from `7729a00fc`. Backline
+The reference contracts are Overtone's `docs/HANDED-OVER.md` and
+`docs/WRITER-IDENTITY.md` at `c0bb5fdc6`. Backline
 `a60c13b` includes the custody and recovery implementation from
 `bb902ad`. Prelude remains at `40008b6`. These local Git revisions
 must be available to Cargo before building offline.
@@ -47,9 +47,9 @@ must be available to Cargo before building offline.
    every verdict or `Inventory::verify` to require eligibility. Neither
    launches the helper, opens a game or creates an approval store.
 2. Call `Executor::open` with that inventory and a fresh selection.
-   The adapter checks process names before accessing the target, hashes
-   binaries while denying replacement, takes Overtone's shared bin updater
-   lock and the Stagehand session lock, then checks the inventory again.
+   The adapter checks activity and eligibility, takes each enrolled
+   publication lock in order, Overtone's shared bin updater lock and the
+   Stagehand session lock, then rescans and pins files and receipts.
    It opens the shared Backline user store. This step creates state and
    **must never be used for a read-only preflight**.
 3. Use a pending transfer selection for `release`, `claim` and
@@ -170,8 +170,8 @@ folder returns, require a fresh review with `can_reactivate` before
 
 Run `cargo test --locked --workspace` for the default suite. For the
 optional tests use the [signed import](ONE-WAY-IN.md#reproduction) and
-place the [qualified helper and CLI](QUALIFICATION.md#local-build-evidence)
-in Stagehand's ignored `target/qualification/pinned`. No helper, private DLL
+prepare the [developer publications and enrollment](QUALIFICATION.md#disposable-lifecycle)
+in Stagehand's ignored `target/wp`. No helper, private DLL
 or signing material is committed. The signed input was catalog sequence 68.
 
 ```powershell
@@ -204,8 +204,8 @@ cannot substitute for the inner deployment revision. Both tests verify
 that a refused recovery leaves the transaction for the correct owner.
 
 The [execution fixture](../tests/fixtures/adapter.rs) adds a private
-build and a detached copy to the first two commands above. A copy of the
-qualified Overtone CLI refuses removal while Backline owns the fixture.
+build and a detached copy to the first two commands above. The published
+development CLI refuses removal while Backline owns the fixture.
 The adapter exercises restart,
 cancel, stale inventory, corrupt state, interrupted release, forced exit
 during claim, ownership return and separate approvals for layout changes.
@@ -227,8 +227,8 @@ automatic cleanup.
 
 ## Before the manual Kuro test
 
-1. Establish provenance for every remaining installed writer and classify
-   unrecognized companions. Check the [qualification report](QUALIFICATION.md)
+1. Establish provenance for every installed writer and companion, including
+   the intended helper. Check the [qualification report](QUALIFICATION.md)
    under a complete product inventory lock.
 2. Present the adapter's proposal through a trusted user approval surface.
    Confirm the selected Kuro folder,

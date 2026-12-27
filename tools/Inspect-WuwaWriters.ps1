@@ -9,7 +9,7 @@ executables with -Required. This snapshot cannot authorize execution.
 #>
 [CmdletBinding()]
 param(
-    [string] $Helper = (Join-Path $PSScriptRoot '../target/qualification/pinned/overtone-handoff.exe'),
+    [string] $Helper = (Join-Path $env:LOCALAPPDATA 'Overtone/bin/overtone-handoff.exe'),
     [string[]] $Directory = @(),
     [string[]] $Required = @()
 )
@@ -19,7 +19,8 @@ if (-not $IsWindows) { throw 'Windows is required.' }
 $stagehand = (Get-Item -LiteralPath (Join-Path $PSScriptRoot '../target/debug/stagehand.exe')).FullName
 $names = @(
     'overtone.exe', 'overtone-elevated.exe', 'overtone-sound.exe', 'overtone-handoff.exe',
-    'timbre.exe', 'timbre-uninstall.exe', 'timbre-simulate.exe', 'overtone-mcp.exe', 'timbre-mcp.exe'
+    'timbre.exe', 'timbre-uninstall.exe', 'timbre-simulate.exe', 'overtone-mcp.exe', 'timbre-mcp.exe',
+    'spike_d3d12.exe'
 )
 $files = @($Required)
 foreach ($name in $names) {
@@ -27,7 +28,8 @@ foreach ($name in $names) {
         Select-Object -ExpandProperty Source)
 }
 foreach ($process in Get-Process) {
-    if (($process.ProcessName + '.exe') -notin $names) { continue }
+    if (($process.ProcessName + '.exe') -notin $names -and
+        $process.ProcessName -notmatch '^(overtone|timbre|spike_d3d12).*\.exe\.old-') { continue }
     if (-not $process.Path) { throw "Cannot identify active product process $($process.Id)." }
     $files += $process.Path
 }
