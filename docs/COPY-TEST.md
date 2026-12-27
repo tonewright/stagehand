@@ -3,15 +3,21 @@
 **Current behavior.** With Backline `2783c42`, a WuWa migration without
 Overtone's release returns `handoff_required` even for an exact signed
 copy. The Windows [ownership tests](HANDOFF.md#fixture-evidence) exercise
-successful adoption and return using the actual v1 helper. The table
-below records the earlier behavior for comparison.
+successful adoption and return using the actual v1 helper.
+
+For [ZZZ's direct switch](OVERTONE.md#zzz-writer-exclusion) the test now
+reviews an explicit Standalone install. It refuses both the original private
+runtime and a byte-identical signed runtime without modifying either. A
+separate empty layout exercises fresh install, incompatible release refusal
+and removal. This test never transfers ZZZ ownership or invokes a legacy
+writer.
 
 Stagehand 0fd4902, Backline 5b8a93d and Prelude 40008b6 were tested against
 two detached Overtone layouts. The current Overtone checkout was e63f42c7a.
 A temporary comparison driver linked existing local fast-build libraries.
 Their exact source provenance was not independently attested.
 
-## Results
+## Historical results before the direct switch
 
 Timbre's cached signed catalog verified at sequence 68. Stagehand selected
 runtime 26.1224.0. Backline independently resolved and staged that version.
@@ -34,7 +40,7 @@ modules. Backline refused DXGI. The original owner's ZZZ placement recognized
 and removed both Overtone modules, then placed the standalone D3D12 runtime.
 This does not allow deleting arbitrary third-party proxies.
 
-## What rollback means here
+## Historical rollback checks
 
 - An interrupted removal restored the pre-operation bytes. A new review
   succeeded after recovery. Replaying a completed migration failed.
@@ -64,20 +70,14 @@ copied module. The ordinary workspace tests require no captured files.
    signature as `index.toml.sig`, the verified module assets named by the
    release, the schema and the pinned compiler. Stop if the catalog is expired
    or inconsistent with a trusted floor.
-3. Separately use the original owner's `deploy::remove` and `deploy::place`
-   with `Io::memory`, inert starter and client paths, and its own install
-   tables. Save slot-only outputs in `removed/{wuwa,zzz}` and
-   `clean/{wuwa,zzz}`. Put the mixed input described above in `mixed/zzz`.
-   No legacy implementation or private binary is bundled here.
+3. Use the existing detached fixtures. The `removed/{wuwa,zzz}` directories
+   are empty. The `clean/{wuwa,zzz}` directories hold exact signed layouts
+   without receipts. The name describes the captured bytes and does not
+   imply an empty slot. The `mixed/zzz` fixture also includes DXGI.
 4. Run `cargo test --locked --test copied_install -- --ignored --nocapture`.
-   This regression requires a v1 release for the two WuWa adoption attempts
-   and checks the earlier exact-match behavior for ZZZ.
-   For an independent owner comparison, setting `STAGEHAND_EXPORT_HANDBACK=1`
-   preserves a fresh directory with only the borrowed ZZZ files. Use the original
-   owner in memory to restore the saved build and compare every hash.
-5. Check the original source again and discard private scratch files. The
-   eight source names, sizes, write times and SHA-256 digests matched before
-   and after this run.
+   Confirm the two WuWa handoff refusals, three ZZZ conflicts and both
+   fresh install and removal cycles. The fixture checks the original
+   baseline digests again after each cycle.
 
 This exercises deployment files only. It does not test the Timbre UI,
 configuration edits outside those slots, the elevation helper, graphics

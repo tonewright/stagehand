@@ -179,9 +179,49 @@ fn signed_local_cycle(game: Game, products: &Bin) {
         native::checkpoint(&incomplete),
         Err(Error::Blocked)
     ));
-    let approved_review = products
-        .review_runtime(&request, &store, &approved.revision, &selection)
-        .unwrap();
+    let review_runtime = || {
+        products
+            .review_runtime(&request, &store, &approved.revision, &selection)
+            .unwrap()
+    };
+    if game == Game::Zzz {
+        let clean = review_runtime();
+        let saved = native::checkpoint(&clean).unwrap();
+        let runtime = bin.join("d3d12.dll");
+        let signed = fs::read(import.join("overtone-d3d12-runtime.dll")).unwrap();
+        for (bytes, reason) in [
+            (signed.as_slice(), "external_activation"),
+            (b"foreign".as_slice(), "foreign_occupant"),
+        ] {
+            // Simulate an independent write after consent, even with exact release bytes.
+            fs::write(&runtime, bytes).unwrap();
+            assert!(matches!(
+                native::apply(&store, &selection, &saved, |_| panic!()),
+                Err(Error::Stale)
+            ));
+            let blocked = review_runtime();
+            assert!(blocked.blockers.contains(&Blocker::Conflict));
+            assert!(
+                blocked
+                    .deployment
+                    .as_ref()
+                    .unwrap()
+                    .steps
+                    .iter()
+                    .any(|step| step.name == "d3d12.dll"
+                        && step.action == Action::Block
+                        && step.reason == Some(reason))
+            );
+            assert!(matches!(native::checkpoint(&blocked), Err(Error::Blocked)));
+            assert_eq!(blocked.status.generation, clean.status.generation);
+            assert!(blocked.status.release.is_none());
+            assert_eq!(fs::read(&runtime).unwrap(), bytes);
+            assert_eq!(fs::read(&compiler).unwrap(), b"game original");
+            // Only the fixture removes its own injected occupant.
+            fs::remove_file(&runtime).unwrap();
+        }
+    }
+    let approved_review = review_runtime();
     assert_eq!(
         approved_review.revision,
         plan(&store, &selection, install).unwrap().revision

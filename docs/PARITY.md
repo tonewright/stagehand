@@ -16,8 +16,9 @@ Compared Overtone at checkout 9aa5c0061 (WuWa table 15 and ZZZ table 11), Backli
   the typed registration, guest view, selected ID and full binding list before planning.
 - Caller-supplied ownership and product references are advisory. A new registration, DLL or caller label
   cannot establish ownership. The private Example pilot below tests cooperative ownership.
-  Production transfer requires a journal and a common directory lock in every writer, including developer deploy, setup,
-  helper and CLI. Leave legacy and protected directories with their owner. Never elevate or fall back.
+  WuWa transfer requires a journal and a common directory lock in every writer, including developer deploy, setup,
+  helper and CLI. ZZZ uses the [direct switch](OVERTONE.md#zzz-writer-exclusion) without a transfer.
+  Leave unowned runtime files intact. Never elevate or fall back.
 - Share the reviewed game catalog, including publisher IDs and launcher hints. Check named search
   coverage and benchmark discovery before changing the picker. Use the same user store in production.
   Keep settings with Overtone and agree on console configuration ownership.
@@ -31,6 +32,19 @@ Compared Overtone at checkout 9aa5c0061 (WuWa table 15 and ZZZ table 11), Backli
   leftovers and exit codes. Detach a retiring product first, unregister only unused bindings, restore
   through the owner on authorized final removal and remove product files last. Keep nested libraries,
   archives, links' destinations, recovery state and shared dependencies. Updates never run uninstall.
+
+## Isolated ZZZ host check
+
+A disposable export of Overtone `4a0f3b79b` ran its Windows shared host
+trial against Stagehand `02b9c2c` and Backline `2783c42`. In the export
+only, nine ZZZ legacy entry points in `deploy.rs` failed the test if
+called. The four existing scenarios and one added case passed through
+both launcher and desktop. The added case introduced matching and foreign
+unowned runtime bytes after consent, discarded an install reply, reconciled
+the saved checkpoint in a reopened store and changed the runtime before
+removal. Neither adapter reached a trapped writer. The test did not run
+the shipping entry points or prove that their [legacy calls](OVERTONE.md#zzz-writer-exclusion)
+have been removed. Keep that coverage in the host when it switches.
 
 ## Disposable owner pilot
 

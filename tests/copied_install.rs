@@ -98,31 +98,26 @@ impl Case {
         }
     }
 
-    fn preview(&self, version: &str) -> Plan {
-        let operation = Operation::Migrate {
-            release: version.into(),
-            addons: vec![],
-        };
-        let reviewed = game::plan(&self.store, &self.selection, operation.clone()).unwrap();
-        assert!(reviewed.blockers.contains(&Blocker::OwnerUnconfirmed));
-        assert!(reviewed.blockers.contains(&Blocker::RegistrationOnly));
-        let checked =
-            game::recheck(&self.store, &self.selection, operation, &reviewed.revision).unwrap();
-        let plan = self.install.plan(migration(version)).unwrap();
-        assert_eq!(plan.revision, checked.deployment.unwrap().revision);
-        eprintln!("{:?} {:?}", self.selection.target.game, plan.steps);
-        plan
-    }
-
-    fn refuse(&self, version: &str, reason: &str) {
+    fn refuse_zzz_install(mut self, version: &str, reason: &str) {
         let before = hashes(&self.bin);
-        let plan = self.preview(version);
+        self.selection.owner = Owner::Backline;
+        let operation = Operation::install(version);
+        let reviewed = game::plan(&self.store, &self.selection, operation).unwrap();
+        assert!(reviewed.blockers.contains(&Blocker::Conflict));
+        let plan = reviewed.deployment.unwrap();
         assert!(
             plan.steps
                 .iter()
                 .any(|s| s.action == Action::Block && s.reason == Some(reason))
         );
-        assert!(matches!(plan.apply(&self.install), Err(Error::Blocked)));
+        let intent = Intent::Install {
+            release: version.into(),
+            layout: RuntimeLayout::Standalone,
+        };
+        assert!(matches!(
+            self.install.apply(intent, &plan.revision),
+            Err(Error::Blocked)
+        ));
         assert_eq!(hashes(&self.bin), before);
         assert_eq!(
             self.install
@@ -134,7 +129,7 @@ impl Case {
         self.install.unregister().unwrap();
     }
 
-    fn remove(mut self, handback: Option<&Path>) -> Hashes {
+    fn remove(mut self) -> Hashes {
         self.selection.owner = Owner::Backline;
         let before = hashes(&self.bin);
         let operation = Operation::Retire {
@@ -172,21 +167,13 @@ impl Case {
             .to_str()
             .unwrap();
         assert_eq!(left.remove(name), before.get(name).cloned());
-        if let Some(out) = handback {
-            fs::create_dir(out).unwrap();
-            for name in left.keys() {
-                assert!(matches!(name.as_str(), COMPILER | SCHEMA));
-                fs::copy(self.bin.join(name), out.join(name)).unwrap();
-            }
-            assert_eq!(hashes(out), left);
-        }
         left
     }
 }
 
 #[test]
 #[ignore = "requires private detached snapshots and verified release artifacts under target/copy-review"]
-fn copied_slots_transfer_and_restore() {
+fn copied_slots_refuse_unowned_files_and_restore_fresh_install() {
     if home::spawned() {
         return;
     }
@@ -206,10 +193,6 @@ fn copied_slots_transfer_and_restore() {
             lab.canonicalize().unwrap().join(folder)
         );
     }
-    let handback = tempfile::Builder::new()
-        .prefix("handback-")
-        .tempdir_in(&lab)
-        .unwrap();
     let index = Catalog::verify(
         &fs::read(signed.join("index.toml")).unwrap(),
         &fs::read_to_string(signed.join("index.toml.sig")).unwrap(),
@@ -239,75 +222,49 @@ fn copied_slots_transfer_and_restore() {
                 case.install.unregister().unwrap();
             }
         } else {
-            Case::new(game, &lab, &baseline, version).refuse(version, "foreign_occupant");
+            Case::new(game, &lab, &baseline, version)
+                .refuse_zzz_install(version, "foreign_occupant");
             Case::new(game, &lab, &lab.join("mixed/zzz"), version)
-                .refuse(version, "incompatible_dxgi");
-            let expected = hashes(&clean);
-            // The legacy owner has already removed its private build and placed
-            // the signed runtime in this separate input. Only this fixture owns it.
-            let case = Case::new(game, &lab, &clean, version);
-            let plan = case.preview(version);
-            assert!(plan.ready());
-            let modules = ["d3d12.dll"];
-            for name in &modules {
-                assert!(
-                    plan.steps
-                        .iter()
-                        .any(|s| s.name == *name && s.action == Action::Adopt)
-                );
-            }
-            for name in [COMPILER, SCHEMA] {
-                assert!(
-                    plan.steps
-                        .iter()
-                        .any(|s| s.name == name && s.action == Action::Borrow)
-                );
-            }
-            assert_eq!(plan.steps.len(), modules.len() + 2);
-            let before = hashes(&case.bin);
-            assert!(plan.apply(&case.install).unwrap().changed.is_empty());
-            assert_eq!(hashes(&case.bin), before);
-            assert!(matches!(plan.apply(&case.install), Err(Error::Stale)));
+                .refuse_zzz_install(version, "incompatible_dxgi");
+            // The signed bytes still belong to an independent writer.
+            Case::new(game, &lab, &clean, version)
+                .refuse_zzz_install(version, "external_activation");
+        }
+        // A separate empty fixture has no legacy occupants.
+        let removed = lab.join("removed").join(key);
+        assert!(hashes(&removed).is_empty());
+        let fresh = Case::new(game, &lab, &removed, version);
+        let intent = match game {
+            Game::Wuwa => Intent::Ensure {
+                release: version.clone(),
+            },
+            Game::Zzz => Intent::Install {
+                release: version.clone(),
+                layout: RuntimeLayout::Standalone,
+            },
+            _ => unreachable!(),
+        };
+        let approved = fresh.install.plan(intent).unwrap();
+        assert!(approved.ready());
+        approved.apply(&fresh.install).unwrap();
+        let installed = hashes(&fresh.bin);
+        for (name, digest) in hashes(&clean) {
+            assert_eq!(installed.get(&name), Some(&digest));
+        }
+        if game == Game::Zzz {
             let earlier = index
                 .releases()
                 .filter(|r| r.product == Product::Runtime && r.version != *version)
                 .max_by_key(|r| &r.published)
                 .unwrap();
-            let refused = case.install.plan(Intent::Ensure {
+            let refused = fresh.install.plan(Intent::Ensure {
                 release: earlier.version.clone(),
             });
             assert!(matches!(refused, Err(Error::Release(_))));
             eprintln!("refused incompatible {}", earlier.version);
-            assert_eq!(hashes(&case.bin), before);
-            let borrowed = case.remove(Some(&handback.path().join(key)));
-            assert_eq!(
-                borrowed,
-                expected
-                    .into_iter()
-                    .filter(|(k, _)| [COMPILER, SCHEMA].contains(&k.as_str()))
-                    .collect()
-            );
+            assert_eq!(hashes(&fresh.bin), installed);
         }
-        // A fresh install after legacy removal owns all the files it creates.
-        let removed = lab.join("removed").join(key);
-        assert!(hashes(&removed).is_empty());
-        let fresh = Case::new(game, &lab, &removed, version);
-        let ensure = fresh
-            .install
-            .plan(Intent::Ensure {
-                release: version.clone(),
-            })
-            .unwrap();
-        assert!(ensure.ready());
-        ensure.apply(&fresh.install).unwrap();
-        let installed = hashes(&fresh.bin);
-        for (name, digest) in hashes(&clean) {
-            assert_eq!(installed.get(&name), Some(&digest));
-        }
-        assert!(fresh.remove(None).is_empty());
+        assert!(fresh.remove().is_empty());
         assert_eq!(hashes(&baseline), captured);
-    }
-    if std::env::var_os("STAGEHAND_EXPORT_HANDBACK").as_deref() == Some(std::ffi::OsStr::new("1")) {
-        eprintln!("detached handback: {}", handback.keep().display());
     }
 }

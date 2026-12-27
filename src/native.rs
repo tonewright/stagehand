@@ -1,8 +1,7 @@
 //! Reviewed Backline-owned game-local changes. The caller must hold its product
 //! reference lock and supply a fresh authoritative selection for each call.
-//! The host must also exclude independent writers throughout registration,
-//! changes and recovery. A Backline lease only protects cooperating writers.
-//! In particular, legacy ZZZ deployments do not participate in WuWa custody.
+//! Route every deployment through the same user store. Stop on competing
+//! work or drift. A Backline lease only protects cooperating writers.
 //! Never accept a checkpoint or an ownership claim from an untrusted request.
 use crate::{
     backline::{

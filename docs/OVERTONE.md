@@ -74,31 +74,41 @@ exchange. There is no Proxy migration or layout rollback for ZZZ.
 
 ## ZZZ writer exclusion
 
-**Keep ZZZ cutover blocked while an independent writer can run.** At
-Overtone `153bf84d1`, the ZZZ install table omits `changes_hands`, so
-`turn::writing_where` takes no custody lock. Backline `2783c42` reports
-`Game::Zzz.uses_overtone_custody() == false`. A successful inventory,
-receipt, Stagehand reference lock or Backline guard cannot prevent a direct
-write. The [signed fixture](../tests/fixtures/shared.rs) changes the runtime
-under a guard and checks that both removal approvals go stale. That check
-detects a change already made. It cannot provide exclusive ownership.
+**Switch ZZZ directly in one supported build.** Remove legacy ZZZ placement
+in the same change that routes every deployment through Stagehand and one
+Backline `Deployment::open_user()` store. Cover startup, setup, Play
+preparation, update, repair, removal, CLI, helpers, background jobs and
+recovery. Keep WuWa custody and transfer separate. ZZZ needs no new custody
+protocol or scan for old binaries. Concurrent old versions writing the same
+directory are unsupported. Pause on known competing work or drift.
 
-1. Prevent new independent writes to the physical client directory and
-   drain outstanding work across aliases, prefixes and users. Include old
-   builds, helpers, startup, Play, updates, repair, recovery and uninstall.
-   Keep that exclusion effective through restart and downgrade.
-2. Before registration, resolve any legacy deployment with its owner under
-   exclusive control. Verify idle state, completed recovery, restored
-   originals, inventory and all bindings. Stop on missing evidence.
-3. Use one shared `Deployment::open_user()` store. Recheck exclusion,
-   directory identity and bindings after consent and before every operation.
-   After final removal, verify restoration and review any return separately.
-   Never automatically re-enable legacy writers.
+1. For a fresh binding use `Runtime::fresh` and `Operation::install`.
+   Require signed Standalone and an empty runtime slot. Report the blocked
+   step for an unowned `d3d12.dll`, including `external_activation` for a
+   hash match and `foreign_occupant` for other bytes. Leave the file alone.
+   Never adopt, delete or run legacy cleanup. A later clean slot needs a
+   fresh review.
+2. Keep the receipt layout on Ensure. Check references, physical identity,
+   inventory, idle state and pending work again after consent. Save the
+   checkpoint before applying. On refusal stop. On a lost reply reconcile
+   the saved checkpoint through the same owner. Recover a pending journal
+   only after review. Never invoke legacy placement as a fallback.
+3. Preserve borrowed files and restore originals on last removal. Keep
+   legacy placement disabled after removal.
 
-Coexistence would require every writer to honor a durable owner and a common
-lock on physical directory identity, including during registration, launch
-holds and recovery. A Stagehand-only lock would leave old writers unaffected.
-Keep WuWa transfer, retirement and rollback procedures out of this flow.
+The [signed fixture](../tests/fixtures/shared.rs) covers unowned runtimes,
+interruption and independent writes invalidating removal. Backline guards
+coordinate cooperating writers. The supported host must test every entry
+point with legacy placement trapped, including refusals and lost replies.
+Overtone `4a0f3b79b` still has legacy callers. Its isolated host's custody
+refusal after registration does not demonstrate their retirement. Check
+these paths in the supported build before declaring the switch complete.
+
+| Caller at that revision | Legacy path to retire for ZZZ |
+| --- | --- |
+| `overtone-launch/src/lib.rs`, `src/main.rs`, `tools/overtone/runtime.ts` | `State::launch` redeploys via `State::deploy` and `deploy::install`. CLI removal calls `deploy::remove`. Build and Play tools invoke the CLI. |
+| `overtone-elevated/src/lib.rs` | The helper reaches `deploy::place_verified`. A refusal must stop before dispatching a helper. |
+| `timbre-adapters/src/overtone/runtime.rs`, `timbre-uninstall/src/lib.rs` | The desktop and uninstall paths still reach direct install or removal. Include them when checking shared callers. |
 
 ## Manual Kuro Play for an existing binding
 
@@ -146,8 +156,8 @@ or launcher.
 
 ## Joint Overtone and Timbre cutover
 
-**Deferred.** Keep both hosts and all existing product code in place until
-the product transactions pass parity checks and a cutover is approved.
+The broader joint product switch remains deferred pending parity and
+approval. The ZZZ deployment decision above applies independently.
 The isolated runtime trial covers neither Timbre setup nor full uninstall.
 
 First exercise the [product transaction](PRODUCTS.md) with a host that can
@@ -174,8 +184,8 @@ shared operation fails. Remove an old path only after checking its last
 caller, including background updates, CLI, setup and recovery. Trace
 Overtone's Play redeploy, runtime tools, guarded placement, sounding and
 handoff. Trace Timbre's Play and settings commands, startup and hourly
-checks, payload fetches, AI app server refresh and uninstall. Keep legacy
-writers excluded before any host starts using the shared deployment path.
+checks, payload fetches, AI app server refresh and uninstall. Keep the
+separate [MCP writer checks](PRODUCTS.md#mcp-writer-exclusion).
 
 ## Remaining integration work
 
