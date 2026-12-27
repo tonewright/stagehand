@@ -1,6 +1,8 @@
 //! Windows product adapter for WuWa. Call under the product inventory lock
-//! with trusted installed-build pins and the authoritative current selection.
+//! with a complete installed writer inventory and the authoritative current selection.
 //! No untrusted request can supply an executable, qualification or approval.
+mod qualification;
+pub use qualification::{Evidence, Inventory, Qualification, Role, Verdict};
 mod storage;
 use super::{
     handoff::{
@@ -8,7 +10,6 @@ use super::{
         Writers,
     },
     native::{self, Checkpoint, Outcome},
-    valid,
 };
 use crate::{
     backline::{self, Deployment, Game, Progress, Snapshot, prelude},
@@ -20,7 +21,6 @@ use serde::{Deserialize, Serialize};
 use std::{
     fs::File,
     io::{self, Read, Write},
-    os::windows::fs::OpenOptionsExt,
     path::PathBuf,
     process::{Command, Stdio},
 };
@@ -34,89 +34,6 @@ fn idle() -> Result<()> {
         _ => backline::Activity::Unknown,
     };
     Err(backline::Error::Held(held).into())
-}
-
-/// An absolute executable path and its independently qualified SHA-256.
-#[derive(Serialize)]
-pub struct Build {
-    pub path: PathBuf,
-    pub sha256: String,
-}
-
-impl Build {
-    fn pin(&self) -> Result<(File, String)> {
-        if !self.path.is_absolute()
-            || !valid(&self.sha256)
-            || !self.path.symlink_metadata()?.is_file()
-        {
-            return Err(Error::Writers);
-        }
-        // FILE_SHARE_READ only. Keep the handle until the session ends.
-        let mut file = File::options().read(true).share_mode(1).open(&self.path)?;
-        let mut hash = ring::digest::Context::new(&ring::digest::SHA256);
-        let mut buf = [0; 65536];
-        loop {
-            let n = file.read(&mut buf)?;
-            if n == 0 {
-                break;
-            }
-            hash.update(&buf[..n]);
-        }
-        let observed = hex::encode(hash.finish());
-        if observed != self.sha256 {
-            return Err(Error::Writers);
-        }
-        Ok((file, observed))
-    }
-}
-
-/// A complete locked inventory. Empty lists mean confirmed absence.
-/// An unknown inventory cannot be used to open a session.
-#[derive(Serialize)]
-pub struct Inventory {
-    pub helper: Build,
-    pub overtone: Vec<Build>,
-    pub timbre: Vec<Build>,
-}
-
-impl Inventory {
-    /// Hash the supplied builds without starting a process, opening a store
-    /// or consulting a game. Execution always pins them again.
-    pub fn verify(&self) -> Result<()> {
-        self.pin().map(drop)
-    }
-
-    fn pin(&self) -> Result<(Program, Writers)> {
-        let path = self.helper.path.canonicalize()?;
-        let mut pins = vec![self.helper.pin()?.0];
-        if path != self.helper.path.canonicalize()? {
-            return Err(Error::Writers);
-        }
-        let mut qualify = |list: &[Build]| -> Result<Writer> {
-            if list.is_empty() {
-                return Ok(Writer::Absent);
-            }
-            let mut observed = vec![];
-            for build in list {
-                let (file, sha256) = build.pin()?;
-                pins.push(file);
-                observed.push(Build {
-                    path: build.path.clone(),
-                    sha256,
-                });
-            }
-            // All members matched their qualified digests under open handles.
-            Ok(Writer::Installed {
-                observed: revision(&observed)?,
-                qualified: revision(&list)?,
-            })
-        };
-        let writers = Writers {
-            overtone: qualify(&self.overtone)?,
-            timbre: qualify(&self.timbre)?,
-        };
-        Ok((Program { path, _pins: pins }, writers))
-    }
 }
 
 struct Program {
@@ -176,6 +93,8 @@ struct Data {
     nonce: String,
     selection: Selection,
     inventory: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    qualification: Option<Qualification>,
     change: Change,
 }
 
@@ -225,6 +144,8 @@ pub struct Executor {
     current: Selection,
     pending: Selection,
     inventory: String,
+    sources: Inventory,
+    qualification: Qualification,
     writers: Writers,
     helper: Program,
 }
@@ -240,11 +161,16 @@ impl Executor {
             return Err(Error::Stale);
         }
         idle()?;
-        let (helper, writers) = builds.pin()?;
+        let (helper, writers, qualification) = builds.pin()?;
         let approvals = Store::open(current)?;
+        if builds.inspect()? != qualification {
+            return Err(Error::Writers);
+        }
         let store = Deployment::open_user()?;
         Ok(Self {
-            inventory: revision(&("wuwa/execute/1", builds, &approvals.root))?,
+            inventory: revision(&("wuwa/execute/2", builds, &qualification, &approvals.root))?,
+            sources: builds.clone(),
+            qualification,
             store,
             approvals,
             current: current.clone(),
@@ -272,6 +198,7 @@ impl Executor {
     }
 
     fn propose(&self, change: Change) -> Result<Proposal> {
+        self.recheck_writers()?;
         self.approvals.load()?.available()?;
         let mut nonce = [0; 16];
         SystemRandom::new()
@@ -281,6 +208,7 @@ impl Executor {
             nonce: hex::encode(nonce),
             selection: self.current.clone(),
             inventory: self.inventory.clone(),
+            qualification: Some(self.qualification.clone()),
             change,
         }))
     }
@@ -298,6 +226,7 @@ impl Executor {
     /// Always preserve a compiler whose origin cannot be proved.
     pub fn release(&self, proxy: &Proxy) -> Result<Proposal> {
         idle()?;
+        self.recheck_writers()?;
         let tx = self.tx();
         let mut review = tx.release(proxy, vec![])?;
         if review.inspection.compiler == "unproven"
@@ -318,11 +247,13 @@ impl Executor {
 
     pub fn return_saved(&self) -> Result<Proposal> {
         idle()?;
+        self.recheck_writers()?;
         self.owner(self.tx().take_back(Back::Saved)?)
     }
 
     pub fn claim(&self, proxy: &Proxy) -> Result<Proposal> {
         idle()?;
+        self.recheck_writers()?;
         if self.current.owner != Owner::PendingTransfer {
             return Err(Error::Stale);
         }
@@ -341,6 +272,7 @@ impl Executor {
 
     pub fn native(&self, operation: Operation) -> Result<Proposal> {
         idle()?;
+        self.recheck_writers()?;
         self.taken()?;
         let review = game::plan(&self.store, &self.current, operation)?;
         self.propose(Change::Native {
@@ -349,8 +281,17 @@ impl Executor {
         })
     }
 
+    fn recheck_writers(&self) -> Result<()> {
+        if self.sources.inspect()? != self.qualification {
+            return Err(Error::Writers);
+        }
+        Ok(())
+    }
+
     fn check(&self, data: &Data) -> Result<()> {
+        self.recheck_writers()?;
         if self.inventory != data.inventory
+            || data.qualification.as_ref() != Some(&self.qualification)
             || revision(&self.current)? != revision(&data.selection)?
         {
             return Err(Error::Stale);
@@ -421,6 +362,7 @@ impl Executor {
             }
             _ => return Err(Error::Stale),
         }
+        self.recheck_writers()?;
         ledger.set(State::Started)?;
         self.approvals.save(&ledger)?;
         let data = ledger.require(approved, State::Started)?;

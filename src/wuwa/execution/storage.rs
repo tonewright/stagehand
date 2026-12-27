@@ -79,6 +79,7 @@ pub(super) struct Store {
     pub root: PathBuf,
     path: PathBuf,
     _lock: File,
+    _updater: File,
 }
 
 impl Store {
@@ -93,13 +94,17 @@ impl Store {
     fn at(base: PathBuf, current: &Selection) -> Result<Self> {
         let base = base.canonicalize()?;
         let root = base.join("Stagehand").join("wuwa");
+        let bin = base.join("Overtone").join("bin");
         for path in [&current.target.root, &current.target.library] {
             let path = path.canonicalize()?;
-            if path.starts_with(&root) || root.starts_with(path) {
+            if [&root, &bin]
+                .iter()
+                .any(|dir| path.starts_with(dir) || dir.starts_with(&path))
+            {
                 return Err(Error::Stale);
             }
         }
-        for path in [root.parent().unwrap(), &root] {
+        for path in [bin.parent().unwrap(), &bin, root.parent().unwrap(), &root] {
             match fs::create_dir(path) {
                 Ok(()) => (),
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => (),
@@ -110,6 +115,20 @@ impl Store {
                 return Err(Error::Stale);
             }
         }
+        // Same lock as overtone-release::place. Take it before Stagehand's
+        // session lock and before opening either deployment owner's store.
+        let updater = Self::lock(bin.join(".lock"))?;
+        let lock = Self::lock(root.join("inventory.lock"))?;
+        let path = root.join(format!("{}.json", revision(&current.id)?));
+        Ok(Self {
+            root,
+            path,
+            _lock: lock,
+            _updater: updater,
+        })
+    }
+
+    fn lock(path: PathBuf) -> Result<File> {
         let lock = File::options()
             .create(true)
             .read(true)
@@ -117,18 +136,13 @@ impl Store {
             .truncate(false)
             .custom_flags(0x00200000) // FILE_FLAG_OPEN_REPARSE_POINT
             .share_mode(3)
-            .open(root.join("inventory.lock"))?;
+            .open(path)?;
         let info = cap_std::fs::Metadata::from_file(&lock)?;
         if !info.is_file() || info.nlink() != 1 {
             return Err(Error::Stale);
         }
         lock.try_lock().map_err(io::Error::from)?;
-        let path = root.join(format!("{}.json", revision(&current.id)?));
-        Ok(Self {
-            root,
-            path,
-            _lock: lock,
-        })
+        Ok(lock)
     }
 
     pub fn load(&self) -> Result<Ledger> {
@@ -210,6 +224,20 @@ mod tests {
         let open = || Store::at(base.clone(), &selected);
         let store = open().unwrap();
         assert!(open().is_err());
+        let updater = File::options()
+            .read(true)
+            .write(true)
+            .open(base.join("Overtone/bin/.lock"))
+            .unwrap();
+        assert!(matches!(
+            updater.try_lock(),
+            Err(fs::TryLockError::WouldBlock)
+        ));
+        drop(store);
+        updater.try_lock().unwrap();
+        assert!(open().is_err());
+        drop(updater);
+        let store = open().unwrap();
         let release: Review = serde_json::from_value(json!({
             "inspection":{"status":{"identity":[1,2],"key":"mock","phase":"untouched",
                 "backline":{"state":"selected"},"writable":true},"files":[],"links":[],
@@ -224,6 +252,7 @@ mod tests {
             selection: selected.clone(),
             nonce: "one".into(),
             inventory: "mock".into(),
+            qualification: None,
             change: Change::Overtone(Box::new(release)),
         };
         let id = revision(&proposal).unwrap();

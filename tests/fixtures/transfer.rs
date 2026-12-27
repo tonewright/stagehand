@@ -25,7 +25,7 @@ impl Helper for Program<'_> {
             Path::new(asked["request"]["root"].as_str().unwrap()).canonicalize()?,
             base.canonicalize()?.join("Kuro/Wuthering Waves Game")
         );
-        let mut child = Command::new(scratch().join("overtone-handoff.exe"))
+        let mut child = Command::new(adapter::helper())
             .current_dir(base)
             .env_remove("OVERTONE_HOME")
             .env("LOCALAPPDATA", home::root())
@@ -193,6 +193,13 @@ fn run_case(case: &str) {
         .prefix("handoff-home-")
         .tempdir_in(scratch())
         .unwrap();
+    assert_eq!(
+        hex::encode(ring::digest::digest(
+            &ring::digest::SHA256,
+            &fs::read(adapter::helper()).unwrap()
+        )),
+        "bcd5bd0e293e4136d481c93e5241c79acdc18fbbccaa69ce370664cce2298f84"
+    );
     let mut command = Command::new(std::env::current_exe().unwrap());
     home::configure(&mut command, home.path());
     let status = command
@@ -226,7 +233,7 @@ fn adopt_signed_proxy_without_displaced_compiler() {
 #[ignore = "requires local overtone-handoff.exe and detached signed import"]
 fn ownership_roundtrip() {
     let Ok(case) = std::env::var(CHILD) else {
-        for case in ["private", "signed", "delegated", "adapter"] {
+        for case in ["private", "signed", "delegated", "adapter", "returned"] {
             run_case(case);
         }
         return;
@@ -281,7 +288,7 @@ fn ownership_roundtrip() {
     fs::write(&profile, "[Game.wuwa]\r\nKeep=fixture\r\n").unwrap();
     let lab = Lab::new();
     let target = lab.store.target(&lab.current.id).unwrap();
-    let private = matches!(case.as_str(), "private" | "adapter");
+    let private = matches!(case.as_str(), "private" | "adapter" | "returned");
     let detached = matches!(case.as_str(), "detached" | "adapter_copy");
     let delegated = case == "delegated";
     let signed_proxy = case == "adapter_signed";
@@ -400,6 +407,24 @@ fn ownership_roundtrip() {
     assert!(tx.claim(&review, &package).is_err());
     let approval = review.revision().unwrap();
     let review = persist(&lab, &review);
+    if case == "returned" {
+        // The older Overtone cross-test expects Delegate to work after
+        // take_back(as_it_is). Backline now protects this returned folder.
+        tx.apply(&review, &approval, Some(&package)).unwrap();
+        let back = tx.take_back(Back::AsItIs).unwrap();
+        let report = tx.apply(&back, &back.revision().unwrap(), None).unwrap();
+        assert_eq!(report.status.phase, Phase::Returned);
+        assert!(report.status.writable);
+        assert!(matches!(
+            target.plan(Intent::Delegate {
+                owner: PROVIDER.into()
+            }),
+            Err(Error::OwnedElsewhere)
+        ));
+        assert_eq!(fs::read(lab.bin.join(COMPILER)).unwrap(), b"game compiler");
+        lab.check_preserved_files();
+        return;
+    }
     assert!(tx.apply(&review, "wrong", Some(&package)).is_err());
     if private {
         let slot = lab.bin.join("version.dll");

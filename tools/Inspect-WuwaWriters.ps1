@@ -1,0 +1,60 @@
+#requires -Version 7.0
+<#
+.SYNOPSIS
+Collect a Windows inventory and ask Stagehand for a read-only qualification.
+.DESCRIPTION
+Runs only the Stagehand diagnostic. No candidate executable is launched.
+Include nonstandard writer folders with -Directory and known additional
+executables with -Required. This snapshot cannot authorize execution.
+#>
+[CmdletBinding()]
+param(
+    [string] $Helper = (Join-Path $PSScriptRoot '../target/qualification/pinned/overtone-handoff.exe'),
+    [string[]] $Directory = @(),
+    [string[]] $Required = @()
+)
+
+$ErrorActionPreference = 'Stop'
+if (-not $IsWindows) { throw 'Windows is required.' }
+$stagehand = (Get-Item -LiteralPath (Join-Path $PSScriptRoot '../target/debug/stagehand.exe')).FullName
+$names = @(
+    'overtone.exe', 'overtone-elevated.exe', 'overtone-sound.exe', 'overtone-handoff.exe',
+    'timbre.exe', 'timbre-uninstall.exe', 'timbre-simulate.exe', 'overtone-mcp.exe', 'timbre-mcp.exe'
+)
+$files = @($Required)
+foreach ($name in $names) {
+    $files += @(Get-Command -All -Name $name -CommandType Application -ErrorAction SilentlyContinue |
+        Select-Object -ExpandProperty Source)
+}
+foreach ($process in Get-Process) {
+    if (($process.ProcessName + '.exe') -notin $names) { continue }
+    if (-not $process.Path) { throw "Cannot identify active product process $($process.Id)." }
+    $files += $process.Path
+}
+
+# setup.nsh resolves the product's actual InstallLocation from the
+# uninstall key, including installations outside the default directory.
+foreach ($hive in 'HKCU:', 'HKLM:') {
+    foreach ($software in 'Software', 'Software/WOW6432Node') {
+        $uninstall = "$hive/$software/Microsoft/Windows/CurrentVersion/Uninstall"
+        foreach ($product in 'Timbre', 'Overtone') {
+            $key = "$uninstall/$product"
+            if (-not (Test-Path -LiteralPath $key)) { continue }
+            $location = (Get-ItemProperty -LiteralPath $key -Name InstallLocation).InstallLocation
+            if (-not $location) { throw "Missing install location for $product." }
+            $files += Join-Path $location.Trim('"') ($product.ToLowerInvariant() + '.exe')
+        }
+    }
+}
+
+$inventory = [ordered]@{
+    helper = [IO.Path]::GetFullPath($Helper, $PWD.ProviderPath)
+    directories = @($Directory | ForEach-Object { (Get-Item -LiteralPath $_).FullName } | Sort-Object -Unique)
+    required = @($files | ForEach-Object { [IO.Path]::GetFullPath($_, $PWD.ProviderPath) } | Sort-Object -Unique)
+}
+$request = @{version=1; command='qualify'; inventory=$inventory}
+$reply = $request | ConvertTo-Json -Compress -Depth 6 | & $stagehand | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0 -or $reply.version -ne 1 -or $null -eq $reply.result) {
+    throw "Stagehand could not verify the inventory. $($reply.message)"
+}
+[pscustomobject]@{ inventory=$inventory; qualification=$reply.result }

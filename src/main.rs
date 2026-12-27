@@ -15,6 +15,11 @@ use std::{
 #[derive(Deserialize)]
 #[serde(tag = "command", rename_all = "snake_case", deny_unknown_fields)]
 enum Request {
+    #[cfg(windows)]
+    Qualify {
+        version: u32,
+        inventory: stagehand::wuwa::execution::Inventory,
+    },
     Select {
         version: u32,
         directory: PathBuf,
@@ -85,6 +90,14 @@ fn run() -> backline::Result<Value> {
         return Err(Error::Record);
     }
     match serde_json::from_slice(&bytes).map_err(|_| Error::Record)? {
+        #[cfg(windows)]
+        Request::Qualify {
+            version: 1,
+            inventory,
+        } => {
+            let report = inventory.inspect().map_err(|_| Error::OwnershipUnknown)?;
+            Ok(json!(report))
+        }
         Request::Select {
             version: 1,
             directory,

@@ -1,21 +1,19 @@
 use super::*;
-use stagehand::wuwa::execution::{Build, Executor, Inventory, Proposal, State};
+use stagehand::wuwa::execution::{Executor, Inventory, Proposal, State, Verdict};
 
-fn writer() -> Build {
-    Build {
-        path: home::root().join("inert-writer.exe"),
-        sha256: hex::encode(ring::digest::digest(&ring::digest::SHA256, b"inert")),
-    }
+fn writer() -> PathBuf {
+    home::root().join("Overtone/bin/overtone.exe")
+}
+
+pub(super) fn helper() -> PathBuf {
+    scratch().join("qualification/pinned/overtone-handoff.exe")
 }
 
 fn builds() -> Inventory {
     Inventory {
-        helper: Build {
-            path: scratch().join("overtone-handoff.exe"),
-            sha256: "65103feacb9f2638965ce364662dc1e34861479522cc74b79e33706d1675cd73".into(),
-        },
-        overtone: vec![writer()],
-        timbre: vec![],
+        helper: helper(),
+        directories: Default::default(),
+        required: Default::default(),
     }
 }
 
@@ -25,19 +23,104 @@ fn unknown_writer_or_changed_helper_fails_preflight() {
         return;
     }
     let mut inventory = builds();
-    inventory.helper = writer(); // Never invoked.
-    fs::write(writer().path, b"inert").unwrap();
-    inventory.verify().unwrap();
-    inventory.timbre.push(Build {
-        sha256: "ff".repeat(32),
-        ..writer()
-    });
+    inventory.helper = home::root().join("overtone-handoff.exe");
+    fs::write(&inventory.helper, b"inert").unwrap();
+    fs::create_dir_all(writer().parent().unwrap()).unwrap();
+    fs::write(writer(), b"inert").unwrap();
+    let report = inventory.inspect().unwrap();
+    assert!(!report.eligible);
+    assert_eq!(report.helper.verdict, Verdict::Unrecognized);
+    assert_eq!(report.candidates.len(), 1);
+    assert_eq!(report.candidates[0].verdict, Verdict::Unrecognized);
+    let diagnostic = |request: Value| {
+        let mut cli = Command::new(env!("CARGO_BIN_EXE_stagehand"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        cli.stdin
+            .take()
+            .unwrap()
+            .write_all(request.to_string().as_bytes())
+            .unwrap();
+        let output = cli.wait_with_output().unwrap();
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()
+    };
+    let mut request = serde_json::json!({"version":1,"command":"qualify","inventory":inventory});
+    assert_eq!(
+        diagnostic(request.clone())["result"],
+        serde_json::to_value(&report).unwrap()
+    );
+    request["inventory"]["sha256"] = report.helper.sha256.clone().unwrap().into();
+    assert!(diagnostic(request).get("error").is_some());
     assert!(matches!(inventory.verify(), Err(handoff::Error::Writers)));
-    inventory.timbre.clear();
-    fs::write(writer().path, b"replaced").unwrap();
-    assert!(matches!(inventory.verify(), Err(handoff::Error::Writers)));
+    inventory.required.insert(home::root().join("timbre.exe"));
+    assert!(
+        inventory
+            .inspect()
+            .unwrap()
+            .candidates
+            .iter()
+            .any(|e| e.verdict == Verdict::Missing)
+    );
+    inventory
+        .directories
+        .insert(home::root().join("missing-root"));
+    assert!(inventory.inspect().is_err());
+    let linked = home::root().join("another");
+    fs::create_dir(&linked).unwrap();
+    let mut extra = builds();
+    extra.helper = inventory.helper;
+    extra.directories.insert(linked.clone());
+    fs::write(linked.join("TIMBRE.EXE"), b"inert").unwrap();
+    assert_eq!(extra.inspect().unwrap().candidates.len(), 2);
+    assert!(!home::root().join("Stagehand").exists());
+    assert!(!home::root().join("backline").exists());
 }
 
+// Only the qualified CLI copy can run here. The private process environment
+// has one synthetic profile, pointing at this lab and no other installation.
+fn refused_remove(lab: &Lab) {
+    let home = home::root();
+    assert_eq!(
+        lab.dir.path().canonicalize().unwrap().parent().unwrap(),
+        scratch().canonicalize().unwrap()
+    );
+    assert!(
+        lab.current
+            .target
+            .root
+            .canonicalize()
+            .unwrap()
+            .starts_with(lab.dir.path().canonicalize().unwrap())
+    );
+    let fixture = home.join("cli");
+    fs::create_dir_all(fixture.join("roaming/Overtone")).unwrap();
+    fs::write(
+        fixture.join("roaming/Overtone/settings.ini"),
+        format!(
+            "[Game.wuwa]\r\nInstall={}\r\n",
+            lab.current.target.root.display()
+        ),
+    )
+    .unwrap();
+    let output = Command::new(writer())
+        .args(["--game", "wuwa", "remove"])
+        .env_clear()
+        .env("SystemRoot", std::env::var_os("SystemRoot").unwrap())
+        .env("OVERTONE_HOME", &fixture)
+        .env("APPDATA", home.join("Roaming"))
+        .env("LOCALAPPDATA", &home)
+        .env("TEMP", &home)
+        .env("TMP", &home)
+        .env("USERPROFILE", &home)
+        .current_dir(&home)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let reason = String::from_utf8_lossy(&output.stderr);
+    assert!(reason.contains("looks after the runtime"), "{reason}");
+}
 fn approve(session: &mut Executor, proposal: Proposal) -> String {
     let id = proposal.revision().unwrap();
     session.approve(proposal, &id).unwrap();
@@ -72,12 +155,23 @@ pub(super) fn interrupt(dir: &Path) -> ! {
 pub(super) fn cycle(lab: &Lab, pkg: &Package, case: &str) {
     let adoption = case == "adapter_signed";
     let interrupt = case == "adapter";
-    fs::write(writer().path, b"inert").unwrap();
+    fs::create_dir_all(writer().parent().unwrap()).unwrap();
+    fs::copy(helper().with_file_name("overtone.exe"), writer()).unwrap();
+    let report = builds().inspect().unwrap();
+    assert!(report.eligible);
+    assert_eq!(report.candidates.len(), 1);
+    let mut swapped = builds();
+    swapped.helper = writer();
+    assert!(!swapped.inspect().unwrap().eligible);
+    let foreign = writer().with_file_name("timbre.exe");
+    fs::copy(writer(), &foreign).unwrap();
+    assert!(matches!(builds().verify(), Err(handoff::Error::Writers)));
+    fs::remove_file(&foreign).unwrap();
     let selected = pending(lab);
     let open = || Executor::open(&selected, &builds()).unwrap();
     let mut session = open();
     assert!(Executor::open(&selected, &builds()).is_err());
-    assert!(fs::write(writer().path, b"replaced").is_err());
+    assert!(fs::write(writer(), b"replaced").is_err());
     let proposal = session.release(pkg).unwrap();
     if adoption {
         let review = &serde_json::to_value(&proposal).unwrap()["change"]["overtone"];
@@ -119,11 +213,22 @@ pub(super) fn cycle(lab: &Lab, pkg: &Package, case: &str) {
     session.cancel(&id).unwrap();
     assert!(session.apply(&id, Some(pkg), |_| panic!()).is_err());
     let proposal = session.release(pkg).unwrap();
+    assert_eq!(
+        serde_json::to_value(&proposal).unwrap()["qualification"],
+        serde_json::to_value(&report).unwrap()
+    );
     let fresh = approve(&mut session, proposal);
+    fs::write(&foreign, b"new unreviewed writer").unwrap();
+    assert!(matches!(
+        session.apply(&fresh, Some(pkg), |_| panic!()),
+        Err(handoff::Error::Writers)
+    ));
+    assert_eq!(session.latest().unwrap().unwrap().state(), State::Approved);
+    fs::remove_file(&foreign).unwrap();
     assert_ne!(fresh, id);
     drop(session);
     let mut changed = builds();
-    changed.timbre.push(writer());
+    changed.directories.insert(home::root());
     assert!(
         Executor::open(&selected, &changed)
             .unwrap()
@@ -193,6 +298,7 @@ pub(super) fn cycle(lab: &Lab, pkg: &Package, case: &str) {
         session.apply(&id, Some(pkg), |_| true).unwrap(),
         State::Completed
     );
+    refused_remove(lab);
     drop(session);
     if adoption {
         for (slot, asset) in FILES {

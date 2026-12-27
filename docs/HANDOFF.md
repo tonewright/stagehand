@@ -30,12 +30,11 @@ must be available to Cargo before building offline.
   directory, library, binding list and Overtone's identity and key. The
   fixture creates a registration under exclusive control. A registration
   alone cannot prove deployment ownership.
-- Hold the coordinating inventory lock and exclude all other writers
-  throughout, including recovery. Provide the observed digest and an
-  independently trusted custody-compatible digest for each installed
-  product. Legacy, unknown, malformed or mismatched builds stop before
-  contacting the helper. The fixture models this inventory. Real product
-  discovery and signed writer qualifications are still outstanding.
+- Hold the coordinating inventory lock and exclude other writers
+  throughout, including recovery. Include every installed writer and
+  nonstandard product directory. Stagehand checks the helper and writer
+  files against [reviewed builds](QUALIFICATION.md) before contacting
+  the helper. The diagnostic snapshot alone cannot establish completeness.
 - Use trusted per-user storage with a stable local application data
   directory outside the game and library. Keep the executable directories
   protected against replacement. Reopen the same binding on restart.
@@ -43,15 +42,14 @@ must be available to Cargo before building offline.
 ## Execution and persistent approvals
 
 1. While holding the product inventory lock, build an `execution::Inventory`
-   with the helper and all installed writers. Supply absolute paths and
-   independently trusted lower-case SHA-256 pins. An empty list means the
-   product is known to be absent. Stop on unknowns. Never copy observed
-   digests into the trust list. Do not accept these inputs from a web view.
-   `Inventory::verify` checks the supplied builds without launching a
-   helper, opening a game or creating an approval store.
+   with absolute paths for the helper, additional directories and required
+   files. The caller cannot supply pins. Use `Inventory::inspect` to show
+   every verdict or `Inventory::verify` to require eligibility. Neither
+   launches the helper, opens a game or creates an approval store.
 2. Call `Executor::open` with that inventory and a fresh selection.
    The adapter checks process names before accessing the target, hashes
-   binaries while denying replacement and holds a Stagehand session lock.
+   binaries while denying replacement, takes Overtone's shared bin updater
+   lock and the Stagehand session lock, then checks the inventory again.
    It opens the shared Backline user store. This step creates state and
    **must never be used for a read-only preflight**.
 3. Use a pending transfer selection for `release`, `claim` and
@@ -62,7 +60,8 @@ must be available to Cargo before building offline.
    Stage required signed payloads before requesting layout changes.
 4. Present the full serialized `Proposal` and its revision. On explicit
    consent call `approve(proposal, approved_revision)`. The approval
-   includes a fresh nonce, selection, inventory digest and complete review.
+   includes a fresh nonce, selection, inventory digest, full qualification
+   report and complete review. Changes in writer evidence invalidate it.
    A new proposal needs fresh consent even when its steps match. Use
    `latest()` after restart. Only an unstarted approval can be cancelled.
 5. Call `apply` once with that exact revision. Pass the staged Proxy for
@@ -171,17 +170,9 @@ folder returns, require a fresh review with `can_reactivate` before
 
 Run `cargo test --locked --workspace` for the default suite. For the
 optional tests use the [signed import](ONE-WAY-IN.md#reproduction) and
-put a trusted local build of `overtone-handoff.exe` under Stagehand's
-ignored `target`. Overtone documents `cargo build --release -p overtone-handoff`
-for its own build session. This run compiled its unchanged v1 program
-locally against available fast-build libraries. Their exact provenance
-was not independently attested. No helper, private DLL or signing material
-is committed.
-
-The local helper's SHA-256 was
-`65103feacb9f2638965ce364662dc1e34861479522cc74b79e33706d1675cd73`,
-matching the test binary in Backline's handoff. This identifies the
-fixture executable only. The signed input was catalog sequence 68.
+place the [qualified helper and CLI](QUALIFICATION.md#local-build-evidence)
+in Stagehand's ignored `target/qualification/pinned`. No helper, private DLL
+or signing material is committed. The signed input was catalog sequence 68.
 
 ```powershell
 cargo test --locked --test native_wuwa transfer::ownership_roundtrip -- --ignored
@@ -190,7 +181,8 @@ cargo test --locked --test native_wuwa transfer::adopt_signed_proxy_without_disp
 ```
 
 The first test covers exact adoption, a synthetic private build with
-equal-size changes and a delegated build. It exercises stale approvals,
+equal-size changes, an existing delegation and a refused delegation after
+ownership has returned to Overtone. It exercises stale approvals,
 a lost reply, denial of deletion during Overtone removal, cancellation,
 a forced child exit mid-Backline installation, recovery and return.
 The second requires the existing isolated five-file WuWa input described
@@ -212,9 +204,9 @@ cannot substitute for the inner deployment revision. Both tests verify
 that a refused recovery leaves the transaction for the correct owner.
 
 The [execution fixture](../tests/fixtures/adapter.rs) adds a private
-build and a detached copy to the two opt-in commands above. It pins the
-specific local test helper identified here. A different helper needs
-independent review before changing the fixture pin. It exercises restart,
+build and a detached copy to the first two commands above. A copy of the
+qualified Overtone CLI refuses removal while Backline owns the fixture.
+The adapter exercises restart,
 cancel, stale inventory, corrupt state, interrupted release, forced exit
 during claim, ownership return and separate approvals for layout changes.
 
@@ -235,11 +227,11 @@ automatic cleanup.
 
 ## Before the manual Kuro test
 
-1. Qualify the helper build and every installed Overtone or Timbre writer
-   against trusted custody-compatible build digests. The fixture writer
-   inventory is simulated.
-2. Connect the execution adapter to a trusted product inventory and
-   user approval surface. Confirm the selected Kuro folder,
+1. Establish provenance for every remaining installed writer and classify
+   unrecognized companions. Check the [qualification report](QUALIFICATION.md)
+   under a complete product inventory lock.
+2. Present the adapter's proposal through a trusted user approval surface.
+   Confirm the selected Kuro folder,
    shared stores, ownership, idle state, backup availability, graphics
    tools and eligibility of the signed package. Keep administrator-only
    folders and shared bindings out of this pilot.
