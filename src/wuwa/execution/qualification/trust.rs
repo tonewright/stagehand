@@ -3,7 +3,7 @@ use dev::Enrollment;
 use stagehand_index::{Catalog, Contracts, Stamp};
 use std::process::Command;
 
-#[derive(Deserialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Releases {
     kept: PathBuf,
@@ -11,7 +11,7 @@ struct Releases {
     contracts: Contracts,
 }
 
-#[derive(Deserialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Policy {
     revision: u64,
@@ -45,7 +45,26 @@ impl Trust {
             }
             Err(e) => return Err(e.into()),
         };
-        let mut policy: Policy = serde_json::from_slice(&bytes)?;
+        Self::parse(&bytes)
+    }
+
+    pub(super) fn initial(bytes: &[u8]) -> Result<Vec<u8>> {
+        let mut policy: Policy = serde_json::from_slice(bytes)?;
+        let [dev] = policy.developers.as_mut_slice() else {
+            return Err(Error::Writers);
+        };
+        if policy.revision != 1 || dev.allow_dirty || dev.key().is_none() {
+            return Err(Error::Writers);
+        }
+        dev.identity = Some(dev.roots()?);
+        Ok(serde_json::to_vec_pretty(&policy)?)
+    }
+
+    pub(super) fn parse(bytes: &[u8]) -> Result<Self> {
+        if bytes.len() > 1024 * 1024 {
+            return Err(Error::Writers);
+        }
+        let mut policy: Policy = serde_json::from_slice(bytes)?;
         if policy.revision == 0 {
             return Err(Error::Writers);
         }
@@ -84,7 +103,7 @@ impl Trust {
         }
         Ok(Self {
             revision: policy.revision,
-            digest: sha(&bytes),
+            digest: sha(bytes),
             developers: policy.developers,
             catalog,
             contracts,

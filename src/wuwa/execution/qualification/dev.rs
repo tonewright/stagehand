@@ -7,7 +7,7 @@ const TARGET: &str = "x86_64-pc-windows-msvc";
 const DOMAIN: &[u8] = b"overtone.writer.dev.v1\0";
 const PROFILES: [&str; 4] = ["dev", "fast", "measure", "release"];
 
-#[derive(Deserialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Enrollment {
     pub home: PathBuf,
@@ -17,7 +17,10 @@ pub(super) struct Enrollment {
     profiles: BTreeSet<String>,
     bins: BTreeMap<String, Vec<String>>,
     rustc: String,
-    allow_dirty: bool,
+    pub(super) allow_dirty: bool,
+    /// Physical builder home and checkout, bound at initial enrollment.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) identity: Option<[[u64; 2]; 2]>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -87,6 +90,13 @@ fn canonical(path: &Path) -> bool {
 }
 
 impl Enrollment {
+    pub(super) fn roots(&self) -> io::Result<[[u64; 2]; 2]> {
+        Ok([
+            crate::identity(&self.home)?,
+            crate::identity(&self.checkout)?,
+        ])
+    }
+
     pub(super) fn key(&self) -> Option<Vec<u8>> {
         let der = decode(&self.spki)?;
         // Ed25519 SubjectPublicKeyInfo, absent parameters, 32-byte BIT STRING.
@@ -96,6 +106,9 @@ impl Enrollment {
             || !canonical(&self.checkout)
             || !self.home.is_dir()
             || !self.checkout.is_dir()
+            || self
+                .identity
+                .is_some_and(|ids| self.roots().ok() != Some(ids))
             || self.home.starts_with(&self.checkout)
             || self.checkout.starts_with(&self.home)
             || !hex_lower(&self.builder, 64)

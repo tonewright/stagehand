@@ -251,11 +251,6 @@ fn run_case(case: &str) {
     let serial = fs::File::create(scratch().join(fixture_dir()).join("cases.lock")).unwrap();
     serial.lock().unwrap();
     fs::create_dir(home.path().join("Stagehand")).unwrap();
-    fs::copy(
-        scratch().join(fixture_dir()).join("trust.json"),
-        home.path().join("Stagehand/writers.json"),
-    )
-    .unwrap();
     let mut command = Command::new(std::env::current_exe().unwrap());
     home::configure(&mut command, home.path());
     let status = command
@@ -339,7 +334,16 @@ fn ownership_roundtrip() {
             .unwrap(),
         home
     );
-    adapter::builds().verify().unwrap();
+    // The test authority was independently pinned when preparing this lab.
+    // Apply the same first-use policy review a host must perform before
+    // executing the actual handoff program. Crash children reuse that file.
+    let policy = fs::read(scratch().join(fixture_dir()).join("trust.json")).unwrap();
+    let builders = adapter::builds();
+    let first = stagehand::wuwa::execution::FirstEnrollment::review(&builders, &policy).unwrap();
+    assert!(first.projected.eligible);
+    let approved = first.revision().unwrap();
+    first.install(&builders, &approved).unwrap();
+    builders.verify().unwrap();
     let profile = home.join("Roaming/Overtone/settings.ini");
     fs::create_dir_all(profile.parent().unwrap()).unwrap();
     fs::write(&profile, "[Game.wuwa]\r\nKeep=fixture\r\n").unwrap();

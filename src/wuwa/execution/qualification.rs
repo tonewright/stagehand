@@ -1,6 +1,8 @@
 //! Custody v1. Only protected enrollments and an authenticated catalog
 //! can establish provenance. See docs/QUALIFICATION.md.
 mod dev;
+mod enrollment;
+pub use enrollment::FirstEnrollment;
 mod trust;
 use super::{Error, Program, Result, Writer, Writers};
 use crate::revision;
@@ -329,13 +331,17 @@ impl Drop for Publications {
 impl Publications {
     pub fn acquire(selection: &super::Selection) -> Result<Self> {
         let trust = Trust::load(&local()?)?;
+        Self::lock(&trust, &[&selection.target.root, &selection.target.library])
+    }
+
+    fn lock(trust: &Trust, excluded: &[&Path]) -> Result<Self> {
         let mut guards = Self {
-            digest: trust.digest,
+            digest: trust.digest.clone(),
             locks: vec![],
         };
-        for dev in trust.developers {
+        for dev in &trust.developers {
             let home = dev.home.canonicalize()?;
-            for dir in [&selection.target.root, &selection.target.library] {
+            for dir in excluded {
                 let target = dir.canonicalize()?;
                 if target.starts_with(&home) || home.starts_with(target) {
                     return Err(Error::Stale);
@@ -370,7 +376,15 @@ impl Inventory {
 
     fn scan(&self, held: Option<&Publications>) -> Result<(Qualification, Vec<File>)> {
         let local = local()?;
-        let mut trust = Trust::load(&local)?;
+        self.scan_with(held, Trust::load(&local)?, local)
+    }
+
+    fn scan_with(
+        &self,
+        held: Option<&Publications>,
+        mut trust: Trust,
+        local: PathBuf,
+    ) -> Result<(Qualification, Vec<File>)> {
         if held.is_some_and(|h| h.digest != trust.digest) {
             return Err(Error::Writers);
         }

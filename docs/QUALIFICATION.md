@@ -112,6 +112,25 @@ private keys or authorize source changes. The developer must trust the
 build account, reviewed tree, builder, toolchain and dependencies. A builder
 compromise requires revocation and review of outstanding operations.
 
+For the first Windows development enrollment the trusted host can use
+`execution::FirstEnrollment::review(&inventory, independent_policy)`.
+Prepare the protected Stagehand directory first. Supply the above JSON
+from an independent trusted source with revision 1, exactly one clean
+builder and no dirty builds. The review requires a verified published
+helper and records physical identities for the home and checkout. It
+shows the proposed policy and the projected inventory. Other unknown
+writers can still block deployment after enrollment.
+
+Show the full review and obtain consent for its `revision()`. Recollect
+the inventory under host coordination and call
+`install(&current_inventory, &approved_revision)`. This rechecks the
+publication under its lock, pins the files, creates `writers.json` only
+if absent and verifies readback. A changed publication, replaced checkout,
+busy builder or existing policy stops enrollment. Inspect the destination
+after a lost answer. There is no overwrite, merge or CLI enrollment.
+Existing policies remain readable. Changing or revoking trust is a separate
+host operation. Always verify the resulting inventory before deployment.
+
 The [scanner](../src/wuwa/execution/qualification.rs) includes each enrolled
 publication profile and current receipt, the helper's parent, parents of
 required paths, supplied folders, their Cargo examples, the roaming Overtone

@@ -6,6 +6,7 @@ use ring::{
     signature::{Ed25519KeyPair, KeyPair},
 };
 use serde_json::json;
+use stagehand::wuwa::execution::FirstEnrollment;
 
 struct Fixture {
     key: Ed25519KeyPair,
@@ -82,6 +83,63 @@ impl Fixture {
         let envelope = json!({"payload":STANDARD.encode(raw),"sig":STANDARD.encode(sig.as_ref())});
         fs::write(self.record(bin), envelope.to_string()).unwrap();
     }
+}
+
+#[test]
+fn first_enrollment_requires_clean_pinned_publications_and_preserves_existing_trust() {
+    if home::spawned() {
+        return;
+    }
+    let f = Fixture::new();
+    let mut policy: Value = serde_json::from_slice(&fs::read(&f.policy).unwrap()).unwrap();
+    fs::remove_file(&f.policy).unwrap();
+    let name = "overtone-handoff";
+    let mut inventory = builds();
+    inventory.helper = f.image(name);
+    let mut payload = f.publish(name, b"fixture", "a");
+    let review =
+        |policy: &Value| FirstEnrollment::review(&inventory, &serde_json::to_vec(policy).unwrap());
+    assert!(review(&policy).is_err());
+    policy["developers"][0]["allow_dirty"] = json!(false);
+    assert!(review(&policy).is_err());
+    payload["dirty"] = json!(false);
+    f.sign(name, &payload.to_string());
+    let mut wrong = policy.clone();
+    wrong["developers"][0]["builder"] = json!("c".repeat(64));
+    assert!(review(&wrong).is_err());
+    let fresh = || review(&policy).unwrap();
+    let first = fresh();
+    assert!(first.projected.eligible);
+    assert!(!inventory.inspect().unwrap().eligible);
+    assert!(first.install(&inventory, "wrong revision").is_err());
+    let plan = fresh();
+    let id = plan.revision().unwrap();
+    let lock = f.root.join("inventory.lock");
+    fs::write(&lock, "busy").unwrap();
+    assert!(plan.install(&inventory, &id).is_err());
+    assert_eq!(fs::read(&lock).unwrap(), b"busy");
+    fs::remove_file(lock).unwrap();
+    let plan = fresh();
+    let id = plan.revision().unwrap();
+    payload["generation"] = json!("c".repeat(64));
+    f.sign(name, &payload.to_string());
+    assert!(plan.install(&inventory, &id).is_err());
+    assert!(!f.policy.exists());
+    let plan = fresh();
+    let id = plan.revision().unwrap();
+    fs::write(&f.policy, b"another policy").unwrap();
+    assert!(plan.install(&inventory, &id).is_err());
+    assert_eq!(fs::read(&f.policy).unwrap(), b"another policy");
+    fs::remove_file(&f.policy).unwrap();
+    let plan = fresh();
+    let id = plan.revision().unwrap();
+    plan.install(&inventory, &id).unwrap();
+    inventory.verify().unwrap();
+    assert!(review(&policy).is_err());
+    let checkout = home::root().join("checkout");
+    fs::rename(&checkout, home::root().join("retired")).unwrap();
+    fs::create_dir(&checkout).unwrap();
+    assert!(inventory.inspect().is_err());
 }
 
 #[test]
