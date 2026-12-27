@@ -1,0 +1,302 @@
+//! Same user store, independent approved bindings. Synthetic clients only.
+use super::*;
+use stagehand::{
+    native::{self, Outcome},
+    products::{self, Bin, Build, Inventory, Platform, Request, Runtime, SetAction},
+    release::Product,
+    removal,
+};
+
+struct Fixture;
+impl Platform for Fixture {
+    fn inspect(&mut self) -> std::result::Result<Inventory, products::Error> {
+        Ok(Inventory {
+            target: "fixture".into(),
+            revision: "idle".into(),
+            timbre: None,
+            library: Default::default(),
+            remaining: Default::default(),
+        })
+    }
+    fn trusted(&mut self, _: Product, _: &Path) -> bool {
+        panic!("runtime only")
+    }
+    fn timbre(&mut self, _: Option<(&Build, &Path)>) -> std::result::Result<(), products::Error> {
+        panic!("runtime only")
+    }
+}
+
+const STOP: &str = "STAGEHAND_STOP_INSTALL";
+
+#[test]
+#[ignore = "requires detached signed import in target/copy-review/signed"]
+fn signed_native_install_repair_and_retirement() {
+    if home::spawned() {
+        return;
+    }
+    let base = home::root();
+    if std::env::var_os(STOP).is_some() {
+        let selection: Selection =
+            serde_json::from_slice(&fs::read(base.join("binding")).unwrap()).unwrap();
+        let saved = serde_json::from_slice(&fs::read(base.join("checkpoint")).unwrap()).unwrap();
+        assert_eq!(
+            selection.target.root,
+            base.join(format!("{:?}", selection.target.game))
+                .join("root")
+        );
+        native::apply(&home::store(), &selection, &saved, |progress| {
+            if progress.completed == 1 {
+                std::process::exit(42);
+            }
+            true
+        })
+        .unwrap();
+        panic!("no interruption");
+    }
+    let products = Bin::create(&base.join("products")).unwrap();
+    for game in [Game::Wuwa, Game::Zzz] {
+        signed_local_cycle(game, &products);
+    }
+    let store = home::store();
+    let request = Request::default();
+    let final_plan = products
+        .plan_set(SetAction::Remove, &request, Some(&store), &mut Fixture)
+        .unwrap();
+    products
+        .apply_set(
+            SetAction::Remove,
+            &request,
+            Some(&store),
+            &final_plan.revision,
+            &mut Fixture,
+        )
+        .unwrap();
+    assert!(
+        products
+            .inspect()
+            .unwrap()
+            .products
+            .unwrap()
+            .current
+            .runtime
+            .is_none()
+    );
+}
+
+fn signed_local_cycle(game: Game, products: &Bin) {
+    let store = home::store();
+    let base = home::root().join(format!("{game:?}"));
+    let root = base.join("root");
+    let bin = layout(game, &root);
+    let library = base.join("mods");
+    fs::create_dir(&library).unwrap();
+    fs::write(library.join("profile"), "save").unwrap();
+    fs::write(library.join("archive.zip"), "archive").unwrap();
+    let target = Target {
+        game,
+        root,
+        library,
+        placement: Placement::GameLocal,
+        #[cfg(windows)]
+        environment: Environment::Windows,
+        #[cfg(target_os = "linux")]
+        environment: prefix::prefix(&base, "prefix"),
+    };
+    let review = store.review_registration(&target).unwrap();
+    let id = store
+        .register_reviewed(target.clone(), &review.revision)
+        .unwrap()
+        .id()
+        .to_owned();
+    let selection = Selection {
+        users: [(id.clone(), [native::PROVIDER.into()].into())].into(),
+        id,
+        target,
+        owner: Owner::Backline,
+    };
+    let import = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/copy-review/signed");
+    let install = Operation::install("26.1224.0");
+
+    products
+        .accept(
+            &fs::read(import.join("index.toml")).unwrap(),
+            &fs::read_to_string(import.join("index.toml.sig")).unwrap(),
+            &[],
+        )
+        .unwrap();
+    let request = Request {
+        priority: vec![Product::Runtime],
+        runtime: Some(Runtime::fresh(game)),
+        ..Default::default()
+    };
+    let selected = products.resolve_set(&request, Some(&store)).unwrap();
+    products
+        .stage_set(
+            &request,
+            Some(&store),
+            &selected.revision,
+            &import,
+            &Default::default(),
+            |_, _| panic!(),
+        )
+        .unwrap();
+    let activate = SetAction::Activate {
+        acquisition: selected.revision,
+    };
+    let product_plan = products
+        .plan_set(activate.clone(), &request, Some(&store), &mut Fixture)
+        .unwrap();
+    let outcome = products
+        .apply_set(
+            activate,
+            &request,
+            Some(&store),
+            &product_plan.revision,
+            &mut Fixture,
+        )
+        .unwrap();
+    assert_eq!(
+        outcome,
+        if game == Game::Wuwa {
+            products::Outcome::Committed
+        } else {
+            products::Outcome::Unchanged
+        }
+    );
+    assert!(!bin.join("d3d12.dll").exists());
+    let approved = products.resolve_set(&request, Some(&store)).unwrap();
+    let compiler = bin.join("dxcompiler.dll");
+    let schema = bin.join("overtone.settings.json");
+    fs::write(&compiler, b"game original").unwrap();
+    fs::copy(import.join("overtone.settings.json"), &schema).unwrap();
+    let approval = |op| {
+        let review = plan(&store, &selection, op).unwrap();
+        assert!(review.blockers.is_empty());
+        let approved = native::checkpoint(&review).unwrap();
+        serde_json::from_slice(&serde_json::to_vec(&approved).unwrap()).unwrap()
+    };
+    let mut incomplete = plan(&store, &selection, install.clone()).unwrap();
+    incomplete.deployment.as_mut().unwrap().local = None;
+    assert!(matches!(
+        native::checkpoint(&incomplete),
+        Err(Error::Blocked)
+    ));
+    let approved_review = products
+        .review_runtime(&request, &store, &approved.revision, &selection)
+        .unwrap();
+    assert_eq!(
+        approved_review.revision,
+        plan(&store, &selection, install).unwrap().revision
+    );
+    let saved = native::checkpoint(&approved_review).unwrap();
+    let mut shared = selection.clone();
+    shared
+        .users
+        .get_mut(&shared.id)
+        .unwrap()
+        .insert("timbre".into());
+    assert!(native::apply(&store, &shared, &saved, |_| panic!()).is_err());
+    assert_eq!(fs::read(&compiler).unwrap(), b"game original");
+    // Terminate after the first real rename in this private fixture.
+    fs::write(
+        home::root().join("binding"),
+        serde_json::to_vec(&selection).unwrap(),
+    )
+    .unwrap();
+    fs::write(
+        home::root().join("checkpoint"),
+        serde_json::to_vec(&saved).unwrap(),
+    )
+    .unwrap();
+    let exit = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "shared::signed_native_install_repair_and_retirement",
+            "--ignored",
+            "--nocapture",
+        ])
+        .env(STOP, "1")
+        .status()
+        .unwrap();
+    assert_eq!(exit.code(), Some(42));
+    let reopened = home::store();
+    assert_eq!(
+        native::reconcile(&reopened, &selection, &saved).unwrap(),
+        Outcome::RecoveryRequired
+    );
+    native::recover(&reopened, &selection, &saved).unwrap();
+    assert_eq!(fs::read(&compiler).unwrap(), b"game original");
+    assert!(!bin.join("d3d12.dll").exists());
+    assert_eq!(
+        native::apply(&store, &selection, &saved, |_| true).unwrap(),
+        Outcome::Committed
+    );
+    assert_eq!(
+        native::reconcile(&store, &selection, &saved).unwrap(),
+        Outcome::Committed
+    );
+    let current = inspect(&store, &selection).unwrap();
+    assert_eq!(current.status.layout, Some(RuntimeLayout::Standalone));
+    assert!(current.status.rollback_release.is_none());
+    let keep = approval(Operation::Ensure {
+        release: "26.1224.0".into(),
+    });
+    assert_eq!(
+        native::apply(&store, &selection, &keep, |_| true).unwrap(),
+        Outcome::Unchanged
+    );
+    assert!(plan(&store, &selection, Operation::RollbackLayout).is_err());
+    fs::remove_file(&schema).unwrap();
+    let missing = plan(&store, &selection, Operation::Repair).unwrap();
+    assert!(matches!(missing.disposition, Disposition::Blocked));
+    assert!(native::checkpoint(&missing).is_err());
+    fs::copy(import.join("overtone.settings.json"), &schema).unwrap();
+    fs::remove_file(bin.join("d3d12.dll")).unwrap();
+    let repair = approval(Operation::Repair);
+    assert_eq!(
+        native::apply(&store, &selection, &repair, |_| true).unwrap(),
+        Outcome::Committed
+    );
+    assert_eq!(
+        fs::read(bin.join("d3d12.dll")).unwrap(),
+        fs::read(import.join("overtone-d3d12-runtime.dll")).unwrap()
+    );
+    assert!(!bin.join("version.dll").exists() && !bin.join("dxgi.dll").exists());
+    let retirement = removal::Request {
+        product: native::PROVIDER.into(),
+        scope: removal::Scope::Games,
+        games: vec![selection.clone()],
+    };
+    let approved = removal::review(&store, &retirement)
+        .unwrap()
+        .revision
+        .unwrap();
+    let fresh = removal::recheck(&store, &retirement, &approved).unwrap();
+    let removal::Target::Reviewed { review } = &fresh.targets[0] else {
+        panic!("expected game review")
+    };
+    let removal = native::checkpoint(review).unwrap();
+    assert_eq!(
+        native::apply(&store, &selection, &removal, |_| true).unwrap(),
+        Outcome::Committed
+    );
+    assert!(matches!(
+        removal::recheck(&store, &retirement, &approved),
+        Err(Error::Stale)
+    ));
+    assert_eq!(fs::read(&compiler).unwrap(), b"game original");
+    assert_eq!(
+        fs::read(&schema).unwrap(),
+        fs::read(import.join("overtone.settings.json")).unwrap()
+    );
+    assert_eq!(fs::read_dir(bin).unwrap().count(), 3);
+    assert_eq!(
+        fs::read(selection.target.library.join("archive.zip")).unwrap(),
+        b"archive"
+    );
+    store.target(&selection.id).unwrap().unregister().unwrap();
+    assert_eq!(
+        fs::read(selection.target.library.join("profile")).unwrap(),
+        b"save"
+    );
+}

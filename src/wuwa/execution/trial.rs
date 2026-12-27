@@ -101,6 +101,9 @@ impl Executor {
     }
 
     fn current_trial(&self) -> Result<KuroReview> {
+        if !self.current.target.supports_external_trial() {
+            return Err(Error::Stale);
+        }
         self.route()?.review(&self.store.target(&self.current.id)?)
     }
 

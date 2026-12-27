@@ -264,6 +264,58 @@ fn setup_interruption_or_lost_reply_never_relaunches() {
 }
 
 #[test]
+fn rollback_and_removal_reconcile_the_actual_setup_result_on_restart() {
+    for action in [SetAction::Rollback, SetAction::Remove] {
+        for mode in ["before", "after"] {
+            let (d, bin, _) = fixture();
+            let mut h = Host::new(d.path());
+            for n in 1..=2 {
+                let (req, plan) = prepare(&bin, n, &mut h);
+                run(&bin, &req, &plan, &mut h).unwrap();
+            }
+            let req = Request::default();
+            let plan = bin.plan_set(action.clone(), &req, None, &mut h).unwrap();
+            h.mode = mode;
+            assert!(matches!(
+                run(&bin, &req, &plan, &mut h),
+                Err(Error::Recovery)
+            ));
+            drop(bin);
+            let bin = Bin::open(&d.path().join("bin")).unwrap();
+            h.mode = "busy";
+            assert!(matches!(
+                bin.recover_set(&plan.revision, &mut h),
+                Err(Error::Active)
+            ));
+            h.mode = "normal";
+            h.inventory.remaining.insert("new binding".into());
+            assert!(matches!(
+                bin.recover_set(&plan.revision, &mut h),
+                Err(Error::Stale)
+            ));
+            assert!(bin.inspect().unwrap().recovery_required);
+            h.inventory.remaining.clear();
+            let result = bin.recover_set(&plan.revision, &mut h).unwrap();
+            if mode == "before" {
+                assert_eq!(result, Outcome::Restored);
+                check(&bin, &h, 2);
+            } else {
+                assert_eq!(result, Outcome::Committed);
+                if matches!(action, SetAction::Remove) {
+                    assert!(!h.installed.exists() && !bin.root.join(ACTIVE).exists());
+                    let set = bin.inspect().unwrap().products.unwrap();
+                    assert_eq!(set.current, ProductSet::default());
+                    assert!(set.previous.is_none());
+                } else {
+                    check(&bin, &h, 1);
+                }
+            }
+            assert_eq!(h.calls, 3);
+        }
+    }
+}
+
+#[test]
 fn tampered_journal_and_changed_server_are_preserved() {
     let (d, bin, _) = fixture();
     let mut h = Host::new(d.path());
@@ -342,4 +394,51 @@ fn unchanged_pair_and_held_development_build_do_not_trigger_setup() {
         .unwrap();
     assert_eq!(run(&bin, &dev, &plan, &mut h).unwrap(), Outcome::Unchanged);
     assert_eq!(h.calls, 1);
+}
+
+#[test]
+fn format_one_direct_server_can_join_and_roll_back_without_download() {
+    let (d, bin, mut context) = fixture();
+    context.pinned.clear();
+    let mut host = Host::new(d.path());
+    catalog(&bin, 1, false);
+    let first = bin.plan(Action::InstallOrUpdate, &context).unwrap();
+    let saved = bin.package(&first.after.as_ref().unwrap().sha256);
+    bin.apply(
+        Action::InstallOrUpdate,
+        &context,
+        &first.revision,
+        b"server 1.0.1",
+        |_| true,
+    )
+    .unwrap();
+    assert!(!saved.exists());
+    catalog(&bin, 2, false);
+    let req = Request {
+        priority: vec![Mcp],
+        ..Default::default()
+    };
+    let selected = bin.resolve_set(&req, None).unwrap();
+    let data = [(Mcp, b"server 1.0.2".to_vec())].into();
+    bin.stage_set(&req, None, &selected.revision, d.path(), &data, |_, _| true)
+        .unwrap();
+    let next = bin
+        .plan_set(
+            SetAction::Activate {
+                acquisition: selected.revision,
+            },
+            &req,
+            None,
+            &mut host,
+        )
+        .unwrap();
+    run(&bin, &req, &next, &mut host).unwrap();
+    assert_eq!(fs::read(&saved).unwrap(), b"server 1.0.1");
+    assert_eq!(fs::read(bin.root.join(ACTIVE)).unwrap(), b"server 1.0.2");
+    let rollback = bin
+        .plan_set(SetAction::Rollback, &req, None, &mut host)
+        .unwrap();
+    run(&bin, &req, &rollback, &mut host).unwrap();
+    assert_eq!(fs::read(bin.root.join(ACTIVE)).unwrap(), b"server 1.0.1");
+    assert_eq!(host.calls, 0);
 }

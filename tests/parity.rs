@@ -1,6 +1,12 @@
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 #[path = "fixtures/home.rs"]
 mod home;
+#[cfg(target_os = "linux")]
+#[path = "fixtures/prefix.rs"]
+mod prefix;
+#[cfg(any(windows, target_os = "linux"))]
+#[path = "fixtures/shared.rs"]
+mod shared;
 use stagehand::{
     backline::{prelude::Entry, *},
     discovery::{Source::*, Sources, discover},
@@ -410,7 +416,7 @@ fn signed_zzz_uses_the_same_fresh_install_default() {
     fs::write(&cached, original).unwrap();
     let resolved = stage().unwrap().runtime.unwrap();
     assert_eq!(Some(&resolved), plan_set.runtime.as_ref());
-    // Direct Backline parity only. This pin does not supply ZZZ checkpoint inventories.
+    // The catalog refusal and cache checks above are independent of the layout.
     let review = products
         .review_runtime(&request, &store, &plan_set.revision, &selection)
         .unwrap();
@@ -418,7 +424,9 @@ fn signed_zzz_uses_the_same_fresh_install_default() {
         review.revision,
         plan(&store, &selection, install).unwrap().revision
     );
-    assert!(review.deployment.as_ref().unwrap().local.is_none());
+    let local = review.deployment.as_ref().unwrap().local.as_ref().unwrap();
+    assert!(local.before.files.is_empty());
+    assert_eq!(local.after.layout, Some(RuntimeLayout::Standalone));
     assert!(review.blockers.is_empty());
     let preview = review.deployment.unwrap();
     assert_eq!(preview.layout, Some(RuntimeLayout::Standalone));
@@ -443,119 +451,6 @@ fn signed_zzz_uses_the_same_fresh_install_default() {
         .apply(Intent::Remove, &removal.deployment.unwrap().revision)
         .unwrap();
     assert_eq!(fs::read_dir(bin).unwrap().count(), 1);
-    assert_eq!(
-        fs::read(selection.target.library.join("profile")).unwrap(),
-        b"save"
-    );
-}
-
-#[cfg(windows)]
-#[test]
-#[ignore = "requires detached signed import in target/copy-review/signed"]
-fn signed_native_install_repair_and_retirement() {
-    if home::spawned() {
-        return;
-    }
-    use stagehand::{
-        native::{self, Outcome},
-        removal,
-    };
-    let d = scratch();
-    let (store, mut selection, bin) = registered(d.path(), Game::Wuwa);
-    selection
-        .users
-        .insert(selection.id.clone(), [native::PROVIDER.into()].into());
-    let import = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/copy-review/signed");
-    let install = Operation::install("26.1224.0");
-    native::stage(&store, &selection, &install, &import).unwrap();
-    let compiler = bin.join("dxcompiler.dll");
-    let schema = bin.join("overtone.settings.json");
-    fs::write(&compiler, b"game original").unwrap();
-    fs::copy(import.join("overtone.settings.json"), &schema).unwrap();
-    let approval = |op| {
-        let review = plan(&store, &selection, op).unwrap();
-        assert!(review.blockers.is_empty());
-        let approved = native::checkpoint(&review).unwrap();
-        serde_json::from_slice(&serde_json::to_vec(&approved).unwrap()).unwrap()
-    };
-    let mut incomplete = plan(&store, &selection, install.clone()).unwrap();
-    incomplete.deployment.as_mut().unwrap().local = None;
-    assert!(matches!(
-        native::checkpoint(&incomplete),
-        Err(Error::Blocked)
-    ));
-    let saved = approval(install);
-    let mut shared = selection.clone();
-    shared
-        .users
-        .get_mut(&shared.id)
-        .unwrap()
-        .insert("timbre".into());
-    assert!(native::apply(&store, &shared, &saved, |_| panic!()).is_err());
-    assert_eq!(fs::read(&compiler).unwrap(), b"game original");
-    assert_eq!(
-        native::apply(&store, &selection, &saved, |_| true).unwrap(),
-        Outcome::Committed
-    );
-    assert_eq!(
-        native::reconcile(&store, &selection, &saved).unwrap(),
-        Outcome::Committed
-    );
-    let current = inspect(&store, &selection).unwrap();
-    assert_eq!(current.status.layout, Some(RuntimeLayout::Standalone));
-    assert!(current.status.rollback_release.is_none());
-    let keep = approval(Operation::Ensure {
-        release: "26.1224.0".into(),
-    });
-    assert_eq!(
-        native::apply(&store, &selection, &keep, |_| true).unwrap(),
-        Outcome::Unchanged
-    );
-    assert!(plan(&store, &selection, Operation::RollbackLayout).is_err());
-    fs::remove_file(&schema).unwrap();
-    let missing = plan(&store, &selection, Operation::Repair).unwrap();
-    assert!(matches!(missing.disposition, Disposition::Blocked));
-    assert!(native::checkpoint(&missing).is_err());
-    fs::copy(import.join("overtone.settings.json"), &schema).unwrap();
-    fs::remove_file(bin.join("d3d12.dll")).unwrap();
-    let repair = approval(Operation::Repair);
-    assert_eq!(
-        native::apply(&store, &selection, &repair, |_| true).unwrap(),
-        Outcome::Committed
-    );
-    assert_eq!(
-        fs::read(bin.join("d3d12.dll")).unwrap(),
-        fs::read(import.join("overtone-d3d12-runtime.dll")).unwrap()
-    );
-    assert!(!bin.join("version.dll").exists() && !bin.join("dxgi.dll").exists());
-    let retirement = removal::Request {
-        product: native::PROVIDER.into(),
-        scope: removal::Scope::Games,
-        games: vec![selection.clone()],
-    };
-    let approved = removal::review(&store, &retirement)
-        .unwrap()
-        .revision
-        .unwrap();
-    let fresh = removal::recheck(&store, &retirement, &approved).unwrap();
-    let removal::Target::Reviewed { review } = &fresh.targets[0] else {
-        panic!("expected game review")
-    };
-    let removal = native::checkpoint(review).unwrap();
-    assert_eq!(
-        native::apply(&store, &selection, &removal, |_| true).unwrap(),
-        Outcome::Committed
-    );
-    assert!(matches!(
-        removal::recheck(&store, &retirement, &approved),
-        Err(Error::Stale)
-    ));
-    assert_eq!(fs::read(&compiler).unwrap(), b"game original");
-    assert_eq!(
-        fs::read(&schema).unwrap(),
-        fs::read(import.join("overtone.settings.json")).unwrap()
-    );
-    assert_eq!(fs::read_dir(bin).unwrap().count(), 3);
     assert_eq!(
         fs::read(selection.target.library.join("profile")).unwrap(),
         b"save"

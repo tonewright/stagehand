@@ -19,7 +19,7 @@ pub struct Sources {
     pub manual: Vec<PathBuf>,
     #[cfg(windows)]
     pub kuro: Vec<PathBuf>,
-    /// Paths supplied by the caller from Prelude's HoYoPlay reader for nap_global.
+    /// Paths from Prelude's HoYoPlay reader for the catalog's hoyoplay_id.
     pub hoyoplay: Vec<PathBuf>,
     #[cfg(windows)]
     pub epic: Vec<PathBuf>,
@@ -304,8 +304,9 @@ fn scan(game: Game, sources: &Sources, description: &mut Search) -> backline::Re
     for path in &sources.manual {
         out.add(Manual, path, description.locate(path));
     }
+    let hints = game.discovery_hints();
     #[cfg(windows)]
-    if game == Game::Wuwa {
+    if hints.is_some_and(|h| h.kuro) {
         for file in &sources.kuro {
             out.add(
                 Kuro,
@@ -314,7 +315,7 @@ fn scan(game: Game, sources: &Sources, description: &mut Search) -> backline::Re
             );
         }
     }
-    if game == Game::Zzz {
+    if hints.and_then(|h| h.hoyoplay_id).is_some() {
         for path in &sources.hoyoplay {
             out.add(Hoyoplay, path, description.locate(path));
         }
@@ -327,7 +328,7 @@ fn scan(game: Game, sources: &Sources, description: &mut Search) -> backline::Re
             prelude::records::epic(file).and_then(|p| description.locate(p)),
         );
     }
-    if game == Game::Wuwa {
+    if let Some(folder) = hints.and_then(|h| h.steam_folder) {
         let survey = description.steam(prelude::Steam::roots(&sources.steam));
         for p in survey.problems() {
             out.problem(Steam, &p.path, &p.error);
@@ -338,7 +339,7 @@ fn scan(game: Game, sources: &Sources, description: &mut Search) -> backline::Re
         }
         // The current picker also accepts a known folder without an appmanifest.
         for library in &sources.steam {
-            let root = library.join("steamapps/common/Wuthering Waves");
+            let root = library.join("steamapps/common").join(folder);
             match root.try_exists() {
                 Ok(true) => out.add(Steam, &root, description.locate(&root)),
                 Err(e) => out.problem(Steam, &root, &e),
@@ -346,11 +347,7 @@ fn scan(game: Game, sources: &Sources, description: &mut Search) -> backline::Re
             }
         }
     }
-    let word = match game {
-        Game::Wuwa => "wuthering",
-        Game::Zzz => "zenless",
-        Game::Example => return Ok(out),
-    };
+    let Some(hints) = hints else { return Ok(out) };
     for dir in &sources.named {
         let entries = match dir.read_dir() {
             Ok(entries) => entries,
@@ -362,14 +359,7 @@ fn scan(game: Game, sources: &Sources, description: &mut Search) -> backline::Re
         let mut paths = Vec::new();
         for entry in entries {
             match entry {
-                Ok(e)
-                    if e.file_name()
-                        .to_string_lossy()
-                        .to_ascii_lowercase()
-                        .contains(word) =>
-                {
-                    paths.push(e.path())
-                }
+                Ok(e) if hints.matches_folder_name(e.file_name()) => paths.push(e.path()),
                 Err(e) => out.problem(Named, dir, &e),
                 _ => (),
             }

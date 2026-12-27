@@ -185,10 +185,7 @@ pub fn plan(store: &Deployment, selection: &Selection, operation: Operation) -> 
     let mut guard = install.read_guard()?;
     let status = install.status(&Snapshot::capture())?;
     let registered = match guard.registration() {
-        Err(Error::Stale)
-            if selection.target.game == Game::Wuwa
-                && selection.target.placement == Placement::GameLocal =>
-        {
+        Err(Error::Stale) if selection.target.supports_replacement_review() => {
             drop(guard);
             let old = install.retirement()?;
             return Err(
@@ -264,9 +261,9 @@ pub fn plan(store: &Deployment, selection: &Selection, operation: Operation) -> 
     // A remove preview is informative even on a new registration. A plan never transfers ownership.
     let preview = if let Some(intent) = intent.filter(|_| status.external_owner.is_none()) {
         guard.check()?;
-        // A WuWa plan now takes Overtone's custody lock before Backline's
+        // Custody-aware plans take Overtone's lock before Backline's
         // registry locks. Avoid holding our reader lease in the opposite order.
-        if registered.target.game == Game::Wuwa {
+        if registered.target.game.uses_overtone_custody() {
             drop(guard);
             let preview = install.plan(intent)?;
             guard = install.read_guard()?;

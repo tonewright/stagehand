@@ -3,8 +3,8 @@
 ## One lock and one signed selection
 
 Use [products::Bin](../src/products.rs) for the private updater bin. Existing
-`mcp::Bin` handles use the same lock, format-1 record and cache. The existing
-record continues to track only MCP placement and the shared catalog floor.
+`mcp::Bin` handles use the same lock, record and cache. Format 1 tracks MCP
+placement and the shared catalog floor. Format 2 adds the coordinated set.
 `inspect` reports the last recorded builds, floor and need for recovery.
 A pending record requires recovery before any new set can be prepared.
 
@@ -62,7 +62,7 @@ checks conflicting floors and damaged evidence and installs and removes
 the signed Standalone fixture through Backline. The separate
 `cargo test --locked --test parity signed_native -- --ignored` exercises
 Stagehand's checkpoint, shared-user refusal, repair, aggregate removal review,
-original restoration and borrowed settings on WuWa. No setup executable runs.
+original restoration and borrowed settings for WuWa and ZZZ in one bin. No setup executable runs.
 
 ## Coordinated product changes
 
@@ -71,6 +71,9 @@ lock as acquisition. The first coordinated change upgrades the private bin
 record to format 2. A format 1 reader refuses it. An old standalone MCP call
 cannot change one member of a managed set. Never open an existing product
 directory as a new bin or infer adoption from an executable name.
+When upgrading an MCP server tracked by a format 1 bin, Stagehand verifies
+and caches any uncached active bytes before replacement. The previous
+server can then be restored offline if the signed catalog still permits it.
 
 1. Supply a trusted `Platform` with an inventory lease covering the operation.
    Its inspection identifies the installation, revision of external consumers,
@@ -83,7 +86,8 @@ directory as a new bin or infer adoption from an executable name.
    target. Refresh observations and pass the placement revision to `apply_set`.
    Every selected version must agree on shared contracts. A library stamp
    newer than a reader blocks the change. The new products own any library
-   migration. A runtime selection refers to Backline's verified cache.
+   migration. A runtime selection records the signed release manifest. Backline
+   supplies the verified cache and per-game artifact mapping.
    A game still requires its own approved deployment. The same product
    release can serve different compatible game layouts.
 3. Stagehand rechecks the signed bytes, platform trust, inventory and floor,
@@ -106,7 +110,8 @@ directory as a new bin or infer adoption from an executable name.
    backups and Backline's cache. An upgrade never invokes removal.
 
 Run `cargo test --locked --lib products::transaction_tests` for install,
-upgrade, offline rollback, preservation, refusal and lost replies. The
+upgrade, offline rollback, preservation, refusal and lost replies during
+upgrade, rollback and removal. The
 adapter in these tests installs only an inert version marker. No system
 installer is started.
 

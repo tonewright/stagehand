@@ -8,7 +8,7 @@ write a deployment. Exercise changes only on disposable folders.
 
 The reference contracts are Overtone's `docs/HANDED-OVER.md` and
 `docs/WRITER-IDENTITY.md` at `3f02cb492`. Backline
-`41bd7bc` includes the external trial API and the custody and recovery implementation from
+`dc16156` includes the external trial API and the custody and recovery implementation from
 `bb902ad`. Prelude is pinned at `d9ef142`. These local Git revisions
 must be available to Cargo before building offline.
 

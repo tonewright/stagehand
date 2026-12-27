@@ -15,7 +15,7 @@ Renderer evidence from a previous run cannot establish the next run's
 arguments. Overtone findings 514 and 602 cover explicit DX11 and a
 client that used DX11 despite the launcher's DX12 preference.
 
-Backline `41bd7bc` keeps direct preflight strict. For an explicitly
+Backline `dc16156` keeps direct preflight strict. For an explicitly
 approved external Kuro trial, a known tier with no graphics override
 produces `ImplicitUnconfirmed`. A single DX12 option produces
 `ExplicitDx12`. Both require fresh evidence of the renderer in the new

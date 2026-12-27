@@ -266,13 +266,14 @@ impl Bin {
             return Err(Error::Stale);
         }
         let release = runtime.version().to_owned();
-        if self.idle()?.suite.is_some_and(|record| {
-            record
-                .current
-                .runtime
-                .as_ref()
-                .is_some_and(|selected| selected.version != release)
-        }) {
+        let state = self.idle()?;
+        if let Some(selected) = state
+            .suite
+            .as_ref()
+            .and_then(|s| s.current.runtime.as_ref())
+            && *selected
+                != RuntimeBuild::selected(&self.catalog(&state, &request.floors)?, &release)?
+        {
             return Err(Error::Stale);
         }
         let (operation, previous) = match request.installed.get(&Product::Runtime) {

@@ -10,9 +10,20 @@ use std::collections::BTreeMap;
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RuntimeBuild {
-    pub target: Runtime,
     pub version: String,
-    pub artifacts: String,
+    /// The product is one signed release. Backline selects its payload for
+    /// each game independently, including any pinned external dependencies.
+    pub manifest: String,
+}
+
+impl RuntimeBuild {
+    pub(super) fn selected(index: &Catalog, version: &str) -> Result<Self> {
+        let row = live(index, Product::Runtime, version)?;
+        Ok(Self {
+            version: version.into(),
+            manifest: crate::revision(row)?,
+        })
+    }
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
@@ -130,7 +141,7 @@ impl ProductSet {
         }) && self
             .runtime
             .as_ref()
-            .is_none_or(|r| valid_digest(&r.artifacts) && !r.version.is_empty())
+            .is_none_or(|r| valid_digest(&r.manifest) && !r.version.is_empty())
     }
     fn timbre_version(&self) -> Option<&str> {
         self.timbre.as_ref().map(|b| b.version.as_str())
@@ -322,15 +333,8 @@ impl Bin {
                     }
                 }
                 if let Some(runtime) = plan.runtime {
-                    let target = request.runtime.ok_or(Error::Conflict)?;
-                    if before.runtime.as_ref().is_some_and(|r| r.target != target) {
-                        return Err(Error::Stale);
-                    }
-                    next.runtime = Some(RuntimeBuild {
-                        target,
-                        version: runtime.version().into(),
-                        artifacts: crate::revision(&runtime.artifacts())?,
-                    });
+                    let index = self.catalog(&state, &request.floors)?;
+                    next.runtime = Some(RuntimeBuild::selected(&index, runtime.version())?);
                 }
                 next
             }
@@ -392,28 +396,47 @@ impl Bin {
                 if build(&row.version, file) != *b {
                     return Err(Error::Conflict);
                 }
-                b.check(&read(&self.package(&b.sha256), LIMIT)?)?;
+                let path = self.package(&b.sha256);
+                if product == Product::Mcp && state.active.as_ref() == Some(b) && !regular(&path)? {
+                    // A format 1 bin may have installed the verified file directly.
+                    b.check(&read(&self.root.join(ACTIVE), LIMIT)?)?;
+                } else {
+                    b.check(&read(&path, LIMIT)?)?;
+                }
             }
         }
         if let Some(rt) = &after.runtime {
+            let row = live(&index, Product::Runtime, &rt.version)?;
+            agree(row)?;
+            if crate::revision(row)? != rt.manifest {
+                return Err(Error::Stale);
+            }
+            let Some(target) = request.runtime else {
+                // An installer-only change can leave the selected runtime in
+                // place. A rollback to a different runtime must verify its cache.
+                if state
+                    .suite
+                    .as_ref()
+                    .and_then(|s| s.current.runtime.as_ref())
+                    != Some(rt)
+                {
+                    return Err(Error::Conflict);
+                }
+                return Ok(());
+            };
             let store = store.ok_or(Error::Conflict)?;
             let observed = store.accepted_catalog()?.ok_or(Error::Stale)?;
             if acquisition::stamp(&observed) != *index.stamp() {
                 return Err(Error::Stale);
             }
-            let row = live(&index, Product::Runtime, &rt.version)?;
-            agree(row)?;
             let source = store
-                .source(rt.target.game, Some(rt.target.layout))?
+                .source(target.game, Some(target.layout))?
                 .at_catalog(&observed);
             if !source.missing(&rt.version)?.is_empty() {
                 return Err(Error::Conflict);
             }
             let runtime = source.stage(&rt.version, Path::new(""))?;
-            acquisition::match_runtime(row, rt.target, &runtime)?;
-            if crate::revision(&runtime.artifacts())? != rt.artifacts {
-                return Err(Error::Stale);
-            }
+            acquisition::match_runtime(row, target, &runtime)?;
         }
         Ok(())
     }
@@ -435,6 +458,22 @@ impl Bin {
         }
         if plan.before == plan.after {
             return Ok(Outcome::Unchanged);
+        }
+        // A standalone server can predate package caching. Preserve its
+        // exact bytes for a later reviewed rollback, never an unknown file.
+        if !matches!(plan.action, SetAction::Remove)
+            && let Some(old) = &plan.before.mcp
+        {
+            let cache = self.package(&old.sha256);
+            if !regular(&cache)? {
+                let bytes = read(&self.root.join(ACTIVE), LIMIT)?;
+                old.check(&bytes)?;
+                staged(&self.root, &bytes)?
+                    .persist_noclobber(cache)
+                    .map_err(|e| e.error)?;
+            } else {
+                old.check(&read(&cache, LIMIT)?)?;
+            }
         }
         let mut server = None;
         for (product, before, after) in [
