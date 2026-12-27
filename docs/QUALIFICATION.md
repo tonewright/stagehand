@@ -1,6 +1,6 @@
 # WuWa executable qualification on Windows
 
-Stagehand implements Overtone's `docs/WRITER-IDENTITY.md` at `c0bb5fdc6`.
+Stagehand implements Overtone's `docs/WRITER-IDENTITY.md` at `3f02cb492`.
 The [adapter](HANDOFF.md) checks two kinds of evidence. A release needs
 a signed file claim and Windows platform trust. A developer publication
 needs a current receipt from a separately enrolled builder. The old
@@ -18,22 +18,50 @@ $snapshot.qualification.candidates | Format-Table role, verdict, path
 $snapshot.qualification.eligible
 ```
 
-The [script](../tools/Inspect-WuwaWriters.ps1) checks the shared-bin helper
-by default. Use `-Helper` for another publication, `-Directory` for additional
-product directories and `-Required` for exact paths that must be present.
-It supplements the list with product uninstall locations, named processes
-and PATH. Keep reports private because they contain absolute paths.
+For a development machine, use one trusted checkout per repository.
 
-Pass one or more Cargo target roots to `-DevelopmentTarget` to include
-development outputs. The script adds existing debug, fast, measure,
-release and release-next folders, both native and under the Windows x64
-target triple, and product copies published under `ready`. The library
-also checks examples. Include each relevant worktree and custom output
-location. Run the final diagnostic after the fixture processes exit so
-their temporary helper paths do not enter the running process inventory.
-Ordinary Cargo outputs cannot inherit the evidence of a published build.
-Check the source ancestry separately before asking Overtone's builder
-to publish. A branch name or commit alone cannot identify existing bytes.
+```powershell
+$snapshot = ./tools/Inspect-WuwaWriters.ps1 -Checkout $repo
+$snapshot.qualification.candidates | Group-Object output,role,verdict
+$snapshot.processes
+$snapshot.changed
+```
+
+The [script](../tools/Inspect-WuwaWriters.ps1) reads Git's linked worktrees,
+including pooled checkouts, on each invocation. It includes their normal
+Cargo targets and the inspecting shell's CARGO_TARGET_DIR. Add nonstandard
+or detached roots with `-DevelopmentTarget`, extra product folders with
+`-Directory` and specific mandatory executables with `-Required`. Check
+other sessions' overrides and private builder caches separately. The
+script checks product uninstall entries, named processes and PATH. If
+the shared helper is missing, a single verified development helper can
+be selected automatically. Choose among multiple helpers with `-Helper`.
+Keep these reports private.
+
+The CLI accepts optional absolute root and image sets `development` and
+`running`. The latter comes from the trusted host. Running instances
+share one path observation. A qualified companion can remain active.
+Active writers and pending swaps stop transfer. A running image needs
+independent verification against the actual loaded generation by the
+host. A process path alone cannot establish that.
+
+The library distinguishes developer output from an installed product.
+It walks the supplied targets at each check, including new profiles,
+ready copies, examples, build directories and deps. A missing target
+can be a checkout awaiting its first build. A missing mandatory product
+directory still fails. Root identities, physical image identities, paths,
+origins, activity and proofs enter the review. Cache and profile names
+are diagnostic only. Ordinary object and library rebuilds do not change
+this review. Unexplained executable outputs remain blockers, including
+copies and hard links to known bytes. A full diagnostic can be expensive
+on active worktrees. Files disappearing mid-scan, source changes or
+any incomplete observation require a fresh review.
+
+The script samples worktrees and processes again after verification.
+It cannot see all callers, prevent a racing build, or exclude a retired
+checkout's surviving writers. Run outside the fixture processes. Refresh
+external sources under coordination on every use. See the [pilot
+procedure](KURO-PILOT.md) for what still blocks actual use.
 
 The Windows CLI accepts one request such as
 
@@ -141,10 +169,12 @@ administrator-only folder eligible.
 
 ## Disposable lifecycle
 
-The default suite uses ephemeral fixture keys and inert files. For the
-[optional Windows suite](HANDOFF.md#fixture-evidence), use a separate
+The default suite uses ephemeral fixture keys and inert files. After a
+Windows build, run `pwsh -NoProfile -File tests/fixtures/worktrees.ps1`
+for disposable Git discovery, simulated activity and a pending swap.
+For the [optional Windows suite](HANDOFF.md#fixture-evidence), use a separate
 disposable Windows build authority. The local run used Overtone
-`c0bb5fdc66e33c27d678f87fda5dcd13ae05af30`, nightly 2026-10-05 MSVC,
+`3f02cb492f7ed9882159fadfb7c41881c2920083`, nightly 2026-10-05 MSVC,
 Node 22.18 and frozen dependencies. From a disposable clone in ignored
 `target/wp/src`, follow Overtone's writer instructions with sibling
 `target/wp/auth` in a private lab. Review the tree, publish
@@ -159,7 +189,8 @@ The reference builder's two receipts verified. The cross-project tests
 against Backline `a60c13b` passed signed adoption, private restoration and
 the separately delegated case. The adapter also checks two publications
 from a second ephemeral builder, including changed bytes and identical
-bytes with a new generation. The real CLI refuses removal on a synthetic
+bytes with a new generation. The real CLI can read status and refuses deployment and
+removal on a synthetic
 Backline-owned folder. No game or runtime DLL is launched.
 
 Signed catalog 68 supplies runtime `26.1224.0` without any writer claims.

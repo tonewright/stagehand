@@ -156,12 +156,20 @@ const FILES: [(&str, &str); 5] = [
 // slots and the engine config are data in a synthetic game.
 const COPY_ID: &str = "STAGEHAND_WUWA_COPY_ID";
 
+fn fixture_dir() -> &'static str {
+    if std::env::var_os("STAGEHAND_LANDED_FIXTURE").is_some() {
+        "pilot"
+    } else {
+        "wp"
+    }
+}
+
 fn copy_name(id: &str) -> Option<String> {
     (id.len() == 64
         && id
             .bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
-    .then(|| format!("wp/copy-{id}"))
+    .then(|| format!("{}/copy-{id}", fixture_dir()))
 }
 
 fn digest(bytes: &[u8]) -> String {
@@ -240,11 +248,11 @@ fn run_case(case: &str) {
         .unwrap();
     // The opt-in cases share a disposable builder publication. Serialize
     // the outer drivers, including their crash/restart children.
-    let serial = fs::File::create(scratch().join("wp/cases.lock")).unwrap();
+    let serial = fs::File::create(scratch().join(fixture_dir()).join("cases.lock")).unwrap();
     serial.lock().unwrap();
     fs::create_dir(home.path().join("Stagehand")).unwrap();
     fs::copy(
-        scratch().join("wp/trust.json"),
+        scratch().join(fixture_dir()).join("trust.json"),
         home.path().join("Stagehand/writers.json"),
     )
     .unwrap();

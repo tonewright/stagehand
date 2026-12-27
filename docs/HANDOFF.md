@@ -7,7 +7,7 @@ interface. The JSON CLI cannot issue an approval, run a helper or
 write a deployment. Exercise changes only on disposable folders.
 
 The reference contracts are Overtone's `docs/HANDED-OVER.md` and
-`docs/WRITER-IDENTITY.md` at `c0bb5fdc6`. Backline
+`docs/WRITER-IDENTITY.md` at `3f02cb492`. Backline
 `a60c13b` includes the custody and recovery implementation from
 `bb902ad`. Prelude remains at `40008b6`. These local Git revisions
 must be available to Cargo before building offline.
@@ -243,7 +243,20 @@ The fixture checks that refusal and disposes of the isolated user
 directory at the end. Never unregister a returned installation as
 automatic cleanup.
 
+The landed-builder rehearsal sets `STAGEHAND_LANDED_FIXTURE=1` to select
+`target/pilot` instead of `target/wp` for the whole fixture, including
+the private authority, policy, cross-test lock and detached copy.
+The directory choice is fixed and no request can supply a path. With
+Overtone `3f02cb492` the detached inputs differed from catalog 68 in
+all three activation DLLs and the settings schema. Both the low-level
+round trip and the execution adapter checked the six original digests
+after the return. The qualified CLI could read status while its explicit
+deployment and removal requests failed the custody check.
+
 ## Before the manual Kuro test
+
+See [the pilot procedure](KURO-PILOT.md) for the developer inventory,
+one-time enrollment, manual observations and failure handling.
 
 1. Establish provenance for every installed writer and companion, including
    the intended helper. Check the [qualification report](QUALIFICATION.md)

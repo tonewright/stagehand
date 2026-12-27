@@ -157,7 +157,7 @@ The [Windows transfer tests](HANDOFF.md) cover the following interfaces.
 
 | Owner | Interface exercised | Remaining work |
 | --- | --- | --- |
-| Overtone `c0bb5fdc6` | Reviewed v1 handoff, separate delegation case and [writer qualification](QUALIFICATION.md). | Supply trusted published writers and coordinate the installed inventory. |
+| Overtone `3f02cb492` | Reviewed v1 handoff, separate delegation case and [writer qualification](QUALIFICATION.md). | Supply trusted published writers and coordinate the installed inventory. |
 | Backline `a60c13b` | Native signed layouts, shared custody locks, reviewed replacement registration and revision-bound recovery. | Qualify the physical binding and shared user store before live deployment. |
 | Prelude `40008b6` | Kuro parent discovery, directory identity and activity through Backline. | Keep an independently started Kuro session observable. No change to dispatch is needed for this comparison. Process visibility cannot confirm runtime initialization. |
 

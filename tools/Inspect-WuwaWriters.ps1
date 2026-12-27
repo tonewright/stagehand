@@ -3,8 +3,9 @@
 .SYNOPSIS
 Collect a Windows inventory and ask Stagehand for a read-only qualification.
 .DESCRIPTION
-Runs only the Stagehand diagnostic. No candidate executable is launched.
-Use -DevelopmentTarget for each Cargo target root, -Directory for other
+Runs the Stagehand diagnostic and optionally Git. No candidate executable is launched.
+Use -Checkout for Overtone Git worktrees, -DevelopmentTarget for additional
+Cargo targets or private build caches, -Directory for other
 writer folders and -Required for specific additional executables. This
 snapshot cannot authorize execution.
 #>
@@ -13,6 +14,7 @@ param(
     [string] $Helper = (Join-Path $env:LOCALAPPDATA 'Overtone/bin/overtone-handoff.exe'),
     [string[]] $Directory = @(),
     [string[]] $Required = @(),
+    [string[]] $Checkout = @(),
     [string[]] $DevelopmentTarget = @()
 )
 
@@ -29,11 +31,36 @@ foreach ($name in $names) {
     $files += @(Get-Command -All -Name $name -CommandType Application -ErrorAction SilentlyContinue |
         Select-Object -ExpandProperty Source)
 }
-foreach ($process in Get-Process) {
-    if (($process.ProcessName + '.exe') -notin $names -and
-        $process.ProcessName -notmatch '^(overtone|timbre|spike_d3d12).*\.exe\.old-') { continue }
-    if (-not $process.Path) { throw "Cannot identify active product process $($process.Id)." }
-    $files += $process.Path
+function Read-Running {
+    foreach ($process in Get-Process) {
+        if (($process.ProcessName.Replace('_','-') + '.exe') -notin $names -and
+            ($process.ProcessName + '.exe') -notin $names -and
+            $process.ProcessName -notmatch '^(overtone|timbre|spike_d3d12).*\.exe\.old-') { continue }
+        $image = $process.Path
+        if (!$image) { throw "Cannot identify active product process $($process.Id)." }
+        [pscustomobject]@{ id=$process.Id; path=$image }
+    }
+}
+$running = @(Read-Running)
+
+function Read-Qualification($inventory) {
+    $request = @{version=1; command='qualify'; inventory=$inventory}
+    $reply = $request | ConvertTo-Json -Compress -Depth 6 | & $stagehand | ConvertFrom-Json
+    if ($LASTEXITCODE -ne 0 -or $reply.version -ne 1 -or $null -eq $reply.result) {
+        throw "Stagehand could not verify the inventory. $($reply.message)"
+    }
+    $reply.result
+}
+
+# Discover only through the verifier's enrolled homes. Never select by
+# timestamp, PATH order or a checkout's assertion of its own authority.
+if (!$PSBoundParameters.ContainsKey('Helper') -and !(Test-Path -LiteralPath $Helper)) {
+    $probe = Read-Qualification @{helper=$Helper; directories=@(); required=@()}
+    $choices = @($probe.candidates | Where-Object {
+        $_.role -eq 'helper' -and $_.verdict -eq 'qualified' -and $_.proof.kind -eq 'dev'
+    })
+    if ($choices.Count -gt 1) { throw 'Several verified helpers. Select one publication with -Helper.' }
+    if ($choices.Count -eq 1) { $Helper = $choices[0].path }
 }
 
 # setup.nsh resolves the product's actual InstallLocation from the
@@ -51,39 +78,42 @@ foreach ($hive in 'HKCU:', 'HKLM:') {
     }
 }
 
-# Include the normal Cargo profile folders and the copies forte can
-# start from ready. The Rust scanner also inspects each examples folder.
-# Build caches and test harnesses under deps are not published programs.
-foreach ($target in $DevelopmentTarget) {
-    $root = Get-Item -LiteralPath $target -Force
-    if (-not $root.PSIsContainer -or $root.Attributes -band [IO.FileAttributes]::ReparsePoint) {
-        throw "Expected a plain development target directory at $target."
-    }
-    $folders = @($root.FullName)
-    foreach ($child in Get-ChildItem -LiteralPath $root.FullName -Directory -Force) {
-        if ($child.Name -notin 'ready','x86_64-pc-windows-msvc') { continue }
-        if ($child.Attributes -band [IO.FileAttributes]::ReparsePoint) {
-            throw "Unexpected redirected development directory at $($child.FullName)."
-        }
-        if ($child.Name -eq 'ready') {
-            $Directory += @(Get-ChildItem -LiteralPath $child.FullName -Directory -Force |
-                Where-Object Name -Match '^(overtone|timbre|spike_d3d12).*@' | Select-Object -ExpandProperty FullName)
-        } else {
-            $folders += $child.FullName
+# Git owns the worktree list. Read it again on each review, including
+# pooled checkouts without a target yet. Do not invoke Cargo or forte.
+function Read-Worktrees {
+    foreach ($repo in $Checkout) {
+        $base = (Get-Item -LiteralPath $repo).FullName
+        $listing = git --no-optional-locks -C $base -c core.quotePath=false worktree list --porcelain
+        if ($LASTEXITCODE -ne 0 -or !$listing) { throw "Cannot enumerate $base." }
+        foreach ($row in $listing) {
+            if (!$row.StartsWith('worktree ')) { continue }
+            $path = $row.Substring(9)
+            if (![IO.Path]::IsPathFullyQualified($path)) { throw "Ambiguous checkout in $base." }
+            (Get-Item -LiteralPath $path -Force).FullName
         }
     }
-    $Directory += @(Get-ChildItem -LiteralPath $folders -Directory -Force |
-        Where-Object Name -In 'debug','fast','measure','release','release-next' | Select-Object -ExpandProperty FullName)
 }
-
+$trees = @(Read-Worktrees | Sort-Object -Unique)
+$targets = @($DevelopmentTarget | ForEach-Object { (Get-Item -LiteralPath $_ -Force).FullName })
+foreach ($tree in $trees) {
+    $targets += Join-Path $tree 'target'
+    if ($env:CARGO_TARGET_DIR) {
+        $targets += [IO.Path]::GetFullPath($env:CARGO_TARGET_DIR, $tree)
+    }
+}
 $inventory = [ordered]@{
     helper = [IO.Path]::GetFullPath($Helper, $PWD.ProviderPath)
+    development = @($targets | Sort-Object -Unique)
+    running = @($running | ForEach-Object { $_.path } | Sort-Object -Unique)
     directories = @($Directory | ForEach-Object { (Get-Item -LiteralPath $_).FullName } | Sort-Object -Unique)
     required = @($files | ForEach-Object { [IO.Path]::GetFullPath($_, $PWD.ProviderPath) } | Sort-Object -Unique)
 }
-$request = @{version=1; command='qualify'; inventory=$inventory}
-$reply = $request | ConvertTo-Json -Compress -Depth 6 | & $stagehand | ConvertFrom-Json
-if ($LASTEXITCODE -ne 0 -or $reply.version -ne 1 -or $null -eq $reply.result) {
-    throw "Stagehand could not verify the inventory. $($reply.message)"
+$qualification = Read-Qualification $inventory
+$changed = @()
+if (Compare-Object $trees @(Read-Worktrees | Sort-Object -Unique)) { $changed += 'worktrees' }
+if (Compare-Object $running @(Read-Running) -Property id,path) { $changed += 'processes' }
+if ($changed.Count -and $qualification.eligible) { throw 'Sources changed. Repeat inspection.' }
+[pscustomobject]@{
+    inventory=$inventory; qualification=$qualification; worktrees=$trees
+    processes=$running; changed=$changed
 }
-[pscustomobject]@{ inventory=$inventory; qualification=$reply.result }

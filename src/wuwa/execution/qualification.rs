@@ -4,6 +4,7 @@ mod dev;
 mod trust;
 use super::{Error, Program, Result, Writer, Writers};
 use crate::revision;
+use cap_fs_ext::MetadataExt as _;
 use serde::{Deserialize, Serialize};
 use stagehand_index::{Artifact, Contracts, Product, Stamp};
 use std::{
@@ -27,6 +28,12 @@ pub struct Inventory {
     pub helper: PathBuf,
     pub directories: BTreeSet<PathBuf>,
     pub required: BTreeSet<PathBuf>,
+    /// Cargo targets, including not-yet-built worktrees. Rescan at every boundary.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub development: BTreeSet<PathBuf>,
+    /// Snapshot from the coordinator under its inventory lock.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub running: BTreeSet<PathBuf>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, Eq, PartialEq)]
@@ -36,6 +43,8 @@ pub struct Qualification {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub policy_revision: Option<u64>,
     pub directories: BTreeSet<PathBuf>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub targets: Vec<(PathBuf, Option<[u64; 2]>)>,
     pub helper: Evidence,
     pub candidates: Vec<Evidence>,
     pub eligible: bool,
@@ -45,11 +54,27 @@ pub struct Qualification {
 #[serde(deny_unknown_fields)]
 pub struct Evidence {
     pub path: PathBuf,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub physical: Option<(PathBuf, [u64; 2])>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output: Option<Output>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub running: bool,
     pub role: Role,
     pub sha256: Option<String>,
     pub verdict: Verdict,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proof: Option<Proof>,
+}
+
+/// Origin is a diagnostic hint only. Even a test-looking name can be a writer.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum Output {
+    Cargo,
+    Example,
+    Cache,
+    Ready,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, Eq, PartialEq)]
@@ -69,6 +94,8 @@ pub enum Verdict {
     Missing,
     Unreadable,
     Unrecognized,
+    ActiveWriter,
+    Replacement,
 }
 
 fn name(path: &Path) -> String {
@@ -87,6 +114,17 @@ fn role(path: &Path) -> Role {
         "timbre.exe" => Role::Timbre,
         "overtone-mcp.exe" | "timbre-mcp.exe" => Role::Companion,
         _ => Role::Unknown,
+    }
+}
+
+// Cargo's unpromoted artifacts can use rustc's underscore spelling.
+// Classify them for review only. observe still requires the exact product name.
+fn candidate_role(path: &Path) -> Role {
+    match name(path).as_str() {
+        "overtone_handoff.exe" => Role::Helper,
+        "overtone_elevated.exe" | "overtone_sound.exe" => Role::Overtone,
+        "overtone_mcp.exe" | "timbre_mcp.exe" => Role::Companion,
+        _ => role(path),
     }
 }
 
@@ -141,9 +179,13 @@ fn directory(path: &Path, required: bool) -> Result<bool> {
 
 fn pinned(path: &Path) -> io::Result<File> {
     // FILE_SHARE_READ denies replacement until the owner finishes.
+    open_image(path, 1)
+}
+
+fn open_image(path: &Path, sharing: u32) -> io::Result<File> {
     let f = File::options()
         .read(true)
-        .share_mode(1)
+        .share_mode(sharing)
         .custom_flags(0x00200000)
         .open(path)?;
     let info = f.metadata()?;
@@ -163,8 +205,14 @@ fn limited(path: &Path, limit: u64) -> io::Result<(File, Vec<u8>)> {
     Ok((f, bytes))
 }
 
-fn read(path: &Path) -> io::Result<(File, u64, String)> {
-    let mut file = pinned(path)?;
+fn read(path: &Path, diagnostic_only: bool) -> io::Result<(File, u64, String)> {
+    // Let Cargo replace untrusted build outputs during a diagnostic. These
+    // observations can only block, never establish a writer identity.
+    let mut file = if diagnostic_only {
+        open_image(path, 7)?
+    } else {
+        pinned(path)?
+    };
     let size = file.metadata()?.len();
     let mut hash = ring::digest::Context::new(&ring::digest::SHA256);
     let mut buf = [0; 65536];
@@ -183,20 +231,41 @@ fn observe(
     expected: Role,
     pins: &mut Vec<File>,
     trust: &mut Trust,
+    inventory: &Inventory,
 ) -> Result<Evidence> {
     if !path.is_absolute() {
         return Err(Error::Writers);
     }
+    let running = inventory.running.contains(&path);
+    let output = inventory.development.iter().find_map(|root| {
+        let rel = path.strip_prefix(root).ok()?;
+        Some(if rel.starts_with("ready") {
+            Output::Ready
+        } else if rel.iter().any(|part| part == "deps" || part == "build") {
+            Output::Cache
+        } else if rel.iter().any(|part| part == "examples") {
+            Output::Example
+        } else {
+            Output::Cargo
+        })
+    });
     let mut e = Evidence {
         path,
+        physical: None,
+        output,
+        running,
         role: expected,
         sha256: None,
         verdict: Verdict::Unrecognized,
         proof: None,
     };
-    match read(&e.path) {
+    let diagnostic_only = output.is_some() && (expected == Role::Unknown || trust.revision == 0);
+    match read(&e.path, diagnostic_only) {
         Ok((file, size, digest)) => {
-            if role(&e.path) == expected
+            let info = cap_std::fs::Metadata::from_file(&file)?;
+            e.physical = Some((e.path.canonicalize()?, [info.dev(), info.ino()]));
+            if !diagnostic_only
+                && role(&e.path) == expected
                 && expected != Role::Unknown
                 && let Some(proof) = trust.qualify(&e.path, size, &digest, pins)
             {
@@ -205,11 +274,45 @@ fn observe(
                 pins.push(file);
             }
             e.sha256 = Some(digest);
+            if name(&e.path).contains(".exe.") {
+                e.verdict = Verdict::Replacement;
+            } else if running && expected != Role::Companion {
+                e.verdict = Verdict::ActiveWriter;
+            }
         }
         Err(err) if err.kind() == io::ErrorKind::NotFound => e.verdict = Verdict::Missing,
         Err(_) => e.verdict = Verdict::Unreadable,
     }
     Ok(e)
+}
+
+// Cargo leaves runnable copies beside harnesses, even after retiring a
+// profile. Never follow a junction out of the selected target tree.
+fn development_files(root: &Path, paths: &mut BTreeSet<PathBuf>) -> Result<()> {
+    let mut pending = vec![root.to_owned()];
+    while let Some(dir) = pending.pop() {
+        directory(&dir, true)?;
+        for item in dir.read_dir()? {
+            let item = item?;
+            let path = item.path();
+            let info = item.metadata()?;
+            if info.file_attributes() & REPARSE_POINT != 0 {
+                return Err(Error::Writers);
+            }
+            if info.is_dir() {
+                pending.push(path);
+            } else {
+                let file = name(&path);
+                if file.is_empty() {
+                    return Err(Error::Writers);
+                }
+                if file.ends_with(".exe") || file.contains(".exe.") {
+                    paths.insert(path);
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Exclusive create matches the builder. Delete-on-close also releases
@@ -284,13 +387,33 @@ impl Inventory {
             local.join("Programs").join("Overtone"),
         ]);
         let mut paths = self.required.clone();
+        paths.extend(self.running.iter().cloned());
+        let mut targets = Vec::new();
+        for root in &self.development {
+            let id = if directory(root, false)? {
+                let id = crate::identity(root)?;
+                development_files(root, &mut paths)?;
+                if crate::identity(root)? != id {
+                    return Err(Error::Writers);
+                }
+                Some(id)
+            } else {
+                None
+            };
+            targets.push((root.clone(), id));
+        }
         for dev in &trust.developers {
             if held.is_none() && dev.home.join("inventory.lock").try_exists()? {
                 return Err(Error::Writers);
             }
             dev.discover(&mut directories, &mut paths)?;
         }
-        for path in self.required.iter().chain([&self.helper]) {
+        for path in self
+            .required
+            .iter()
+            .chain(&self.running)
+            .chain([&self.helper])
+        {
             if !path.is_absolute() {
                 return Err(Error::Writers);
             }
@@ -327,12 +450,18 @@ impl Inventory {
         }
         paths.remove(&self.helper);
         let mut pins = Vec::new();
-        let helper = observe(self.helper.clone(), Role::Helper, &mut pins, &mut trust)?;
+        let helper = observe(
+            self.helper.clone(),
+            Role::Helper,
+            &mut pins,
+            &mut trust,
+            self,
+        )?;
         let candidates = paths
             .into_iter()
             .map(|path| {
-                let kind = role(&path);
-                observe(path, kind, &mut pins, &mut trust)
+                let kind = candidate_role(&path);
+                observe(path, kind, &mut pins, &mut trust, self)
             })
             .collect::<Result<Vec<_>>>()?;
         let eligible = helper.verdict == Verdict::Qualified
@@ -342,6 +471,7 @@ impl Inventory {
                 source: trust.digest,
                 policy_revision: Some(trust.revision),
                 directories,
+                targets,
                 helper,
                 candidates,
                 eligible,

@@ -9,7 +9,7 @@ fn writer() -> PathBuf {
 
 pub(super) fn helper() -> PathBuf {
     scratch()
-        .join("wp")
+        .join(fixture_dir())
         .join("auth")
         .join("bin")
         .join("dev")
@@ -21,6 +21,8 @@ pub(super) fn builds() -> Inventory {
         helper: helper(),
         directories: Default::default(),
         required: Default::default(),
+        development: Default::default(),
+        running: Default::default(),
     }
 }
 
@@ -88,7 +90,7 @@ fn unknown_writer_or_changed_helper_fails_preflight() {
 
 // Only the qualified CLI copy can run here. The private process environment
 // has one synthetic profile, pointing at this lab and no other installation.
-fn refused_remove(lab: &Lab) {
+fn check_cli_during_custody(lab: &Lab) {
     let home = home::root();
     assert_eq!(
         lab.dir.path().canonicalize().unwrap().parent().unwrap(),
@@ -107,27 +109,40 @@ fn refused_remove(lab: &Lab) {
     fs::write(
         fixture.join("roaming/Overtone/settings.ini"),
         format!(
-            "[Game.wuwa]\r\nInstall={}\r\n",
-            lab.current.target.root.display()
+            "[Overtone]\r\nAddon={}\r\n[Game.wuwa]\r\nInstall={}\r\nLibrary={}\r\n",
+            signed().join("overtone-dxgi.dll").display(),
+            lab.current.target.root.display(),
+            lab.current.target.library.display()
         ),
     )
     .unwrap();
-    let output = Command::new(writer())
-        .args(["--game", "wuwa", "remove"])
-        .env_clear()
-        .env("SystemRoot", std::env::var_os("SystemRoot").unwrap())
-        .env("OVERTONE_HOME", &fixture)
-        .env("APPDATA", home.join("Roaming"))
-        .env("LOCALAPPDATA", &home)
-        .env("TEMP", &home)
-        .env("TMP", &home)
-        .env("USERPROFILE", &home)
-        .current_dir(&home)
-        .output()
-        .unwrap();
-    assert_eq!(output.status.code(), Some(1), "{output:?}");
-    let reason = String::from_utf8_lossy(&output.stderr);
-    assert!(reason.contains("looks after the runtime"), "{reason}");
+    let run = |action: &str| {
+        Command::new(writer())
+            .args(["--game", "wuwa", action])
+            .env_clear()
+            .env("SystemRoot", std::env::var_os("SystemRoot").unwrap())
+            .env("OVERTONE_HOME", &fixture)
+            .env("APPDATA", home.join("Roaming"))
+            .env("LOCALAPPDATA", &home)
+            .env("TEMP", &home)
+            .env("TMP", &home)
+            .env("USERPROFILE", &home)
+            .current_dir(&home)
+            .output()
+            .unwrap()
+    };
+    for action in ["deploy", "remove"] {
+        let output = run(action);
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        let reason = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            reason.contains("looks after the runtime"),
+            "{action}: {reason}"
+        );
+    }
+    let output = run("status");
+    assert!(output.status.success(), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stdout).contains("library"));
 }
 fn approve(session: &mut Executor, proposal: Proposal) -> String {
     let id = proposal.revision().unwrap();
@@ -183,7 +198,9 @@ pub(super) fn cycle(lab: &Lab, pkg: &Package, case: &str) {
     let mut session = open();
     assert!(Executor::open(&selected, &builds()).is_err());
     assert!(fs::File::options().write(true).open(writer()).is_err());
-    assert!(fs::File::create_new(scratch().join("wp/auth/inventory.lock")).is_err());
+    assert!(
+        fs::File::create_new(scratch().join(fixture_dir()).join("auth/inventory.lock")).is_err()
+    );
     let proposal = session.release(pkg).unwrap();
     if adoption {
         let review = &serde_json::to_value(&proposal).unwrap()["change"]["overtone"];
@@ -310,7 +327,7 @@ pub(super) fn cycle(lab: &Lab, pkg: &Package, case: &str) {
         session.apply(&id, Some(pkg), |_| true).unwrap(),
         State::Completed
     );
-    refused_remove(lab);
+    check_cli_during_custody(lab);
     drop(session);
     for (slot, asset) in FILES {
         assert_eq!(

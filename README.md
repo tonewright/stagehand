@@ -20,7 +20,7 @@ The [WuWa and Kuro investigation](docs/KURO.md) checks whether the existing star
 
 The [ONE-WAY-IN integration](docs/ONE-WAY-IN.md) uses Backline for signed WuWa Proxy and Standalone deployments, migration, rollback, repair, recovery and removal. The separate delegated pilot exercises an external owner. Both use disposable fixtures. The CLI has no game writer.
 
-The [Windows execution adapter](docs/HANDOFF.md#execution-and-persistent-approvals) connects Overtone's v1 handoff program to Backline. It binds [signed release claims or enrolled development receipts](docs/QUALIFICATION.md) to each WuWa approval and reconciles interrupted operations. Rebuilding requires fresh consent even when the bytes match. Use the library with a locked product inventory on disposable folders. The Windows CLI's `qualify` command only reports evidence.
+The [Windows execution adapter](docs/HANDOFF.md#execution-and-persistent-approvals) connects Overtone's v1 handoff program to Backline. It binds [signed release claims or enrolled development receipts](docs/QUALIFICATION.md) to each WuWa approval and reconciles interrupted operations. Rebuilding requires fresh consent even when the bytes match. Use the library with a locked product inventory on disposable folders. The Windows CLI's `qualify` command only reports evidence. See [the Kuro pilot](docs/KURO-PILOT.md) for the remaining trust and recovery checks.
 
 The [deployment lifecycle suite](docs/LIFECYCLE.md) checks install, upgrade, rollback, repair, recovery and retirement with disposable Backline Example releases.
 

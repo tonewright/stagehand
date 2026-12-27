@@ -3,7 +3,7 @@
 //! No untrusted request can supply an executable, qualification or approval.
 mod qualification;
 use qualification::Publications;
-pub use qualification::{Evidence, Inventory, Proof, Qualification, Role, Verdict};
+pub use qualification::{Evidence, Inventory, Output, Proof, Qualification, Role, Verdict};
 mod storage;
 use super::{
     handoff::{

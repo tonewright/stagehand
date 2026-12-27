@@ -170,6 +170,135 @@ fn signed_dirty_rebuilds_require_the_enrolled_scope_and_current_receipt() {
     assert!(!inventory.inspect().unwrap().eligible);
 }
 
+#[test]
+fn independent_profiles_and_revisions_can_share_custody() {
+    if home::spawned() {
+        return;
+    }
+    let f = Fixture::new();
+    let mut policy: Value = serde_json::from_slice(&fs::read(&f.policy).unwrap()).unwrap();
+    policy["developers"][0]["profiles"] = json!(["dev", "fast"]);
+    fs::write(&f.policy, policy.to_string()).unwrap();
+    let mut inventory = builds();
+    inventory.helper = f.image("overtone-handoff");
+    f.publish("overtone-handoff", b"helper", "a");
+    fs::create_dir(f.root.join("bin").join("fast")).unwrap();
+    fs::create_dir(f.root.join("current").join("fast")).unwrap();
+    for bin in ["timbre", "overtone-mcp"] {
+        let mut newer = f.publish(bin, b"fast", "b");
+        let fast = f.root.join("bin").join("fast").join(format!("{bin}.exe"));
+        newer["profile"] = json!("fast");
+        newer["revision"] = json!("2".repeat(40));
+        newer["tree"] = json!("3".repeat(64));
+        newer["path"] = json!(fast);
+        f.sign(bin, &newer.to_string());
+        fs::rename(f.image(bin), &fast).unwrap();
+        fs::rename(
+            f.record(bin),
+            f.root
+                .join("current")
+                .join("fast")
+                .join(format!("{bin}.json")),
+        )
+        .unwrap();
+        f.publish(bin, b"development", "c");
+        if bin == "overtone-mcp" {
+            inventory.running.extend([fast, f.image(bin)]);
+        }
+    }
+    let review = inventory.inspect().unwrap();
+    assert!(review.eligible, "{review:?}");
+    assert_eq!(review.candidates.len(), 4);
+    assert_eq!(review.candidates.iter().filter(|e| e.running).count(), 2);
+    policy["developers"][0]["profiles"] = json!(["dev"]);
+    fs::write(f.policy, policy.to_string()).unwrap();
+    assert!(!inventory.inspect().unwrap().eligible);
+}
+
+#[test]
+fn ordinary_outputs_are_distinct_from_publications_and_cannot_borrow_their_trust() {
+    if home::spawned() {
+        return;
+    }
+    use stagehand::wuwa::execution::Output;
+    let f = Fixture::new();
+    let mut inventory = builds();
+    inventory.helper = f.image("overtone-handoff");
+    f.publish("overtone-handoff", b"helper", "a");
+    f.publish("overtone-mcp", b"library tools", "b");
+    f.publish("timbre", b"writer", "c");
+    inventory.running.insert(f.image("overtone-mcp"));
+    let root = home::root().join("pooled/target");
+    inventory.development.insert(root.clone());
+    let other = home::root().join("other/target");
+    inventory.development.insert(other.clone());
+    let absent = inventory.inspect().unwrap();
+    assert!(absent.eligible);
+    fs::create_dir_all(root.join("debug/deps")).unwrap();
+    let object = root.join("debug/deps/history.rlib");
+    fs::write(&object, b"old compiler data").unwrap();
+    let before = inventory.inspect().unwrap();
+    assert!(before.eligible);
+    assert_ne!(before, absent);
+    fs::write(object, b"ordinary rebuild").unwrap();
+    assert_eq!(before, inventory.inspect().unwrap());
+    fs::rename(&root, root.with_file_name("retired")).unwrap();
+    fs::create_dir(&root).unwrap();
+    assert_ne!(before, inventory.inspect().unwrap());
+    inventory.running.insert(f.image("timbre"));
+    let active = inventory.inspect().unwrap();
+    assert!(!active.eligible);
+    assert!(
+        active
+            .candidates
+            .iter()
+            .any(|e| e.verdict == Verdict::ActiveWriter && e.proof.is_some())
+    );
+    inventory.running.remove(&f.image("timbre"));
+    for (relative, origin, verdict) in [
+        (
+            "ready/timbre@older/timbre.exe",
+            Output::Ready,
+            Verdict::Unrecognized,
+        ),
+        (
+            "ready/timbre@other/timbre.exe.next",
+            Output::Ready,
+            Verdict::Replacement,
+        ),
+        (
+            "x86_64-pc-windows-msvc/measure/examples/spike_d3d12.exe",
+            Output::Example,
+            Verdict::Unrecognized,
+        ),
+        ("fast/timbre.exe", Output::Cargo, Verdict::Unrecognized),
+        (
+            "release/deps/innocent-123.exe",
+            Output::Cache,
+            Verdict::Unrecognized,
+        ),
+    ] {
+        let path = other.join(relative);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::hard_link(f.image("timbre"), &path).unwrap();
+        let review = inventory.inspect().unwrap();
+        assert!(!review.eligible);
+        let found = review.candidates.iter().find(|e| e.path == path).unwrap();
+        assert_eq!(found.output, Some(origin));
+        assert_eq!(found.verdict, verdict);
+        let original = review
+            .candidates
+            .iter()
+            .find(|e| e.path == f.image("timbre"))
+            .unwrap();
+        assert_eq!(
+            found.physical.as_ref().unwrap().1,
+            original.physical.as_ref().unwrap().1
+        );
+        assert!(found.proof.is_none());
+    }
+}
+
 // Exercise a second enrolled checkout across a persistent approval, without
 // touching the real builder's publication or running a synthetic writer.
 pub(super) fn rebuild(selected: &Selection, pkg: &Package) {
@@ -177,7 +306,26 @@ pub(super) fn rebuild(selected: &Selection, pkg: &Package) {
     let saved = fs::read(&config).unwrap();
     let f = Fixture::new();
     f.publish("timbre", b"MZ1", "a");
-    let open = || Executor::open(selected, &builds()).unwrap();
+    let mut sources = builds();
+    let root = home::root().join("new/target");
+    sources.development.insert(root.clone());
+    let open = || Executor::open(selected, &sources).unwrap();
+    let mut session = open();
+    let review = session.release(pkg).unwrap();
+    let approved = approve(&mut session, review);
+    let cache = root.join("ready/timbre@new");
+    fs::create_dir_all(&cache).unwrap();
+    fs::write(cache.join("timbre.exe"), b"stale").unwrap();
+    assert!(session.apply(&approved, Some(pkg), |_| panic!()).is_err());
+    drop(session);
+    fs::remove_file(cache.join("timbre.exe")).unwrap();
+    let mut session = open();
+    assert!(matches!(
+        session.apply(&approved, Some(pkg), |_| panic!()),
+        Err(handoff::Error::Stale)
+    ));
+    session.cancel(&approved).unwrap();
+    drop(session);
     for (bytes, generation) in [(b"MZ2", "b"), (b"MZ2", "c")] {
         let mut executor = open();
         let review = executor.release(pkg).unwrap();
