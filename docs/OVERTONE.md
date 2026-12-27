@@ -128,8 +128,10 @@ product compatibility and grants no runtime authority.
    guarantee. Overtone supports `fast`, `measure` and `release`. A local
    `release` profile still represents a development build.
 3. Match the ID, game, profile, source and generation to the approved
-   inputs. Verify the provenance bytes and both payloads by role. The host
-   reviews the source, dependencies, toolchain and local edits.
+   inputs. The source digest covers the exact bytes of `provenance.json`.
+   Pass those bytes directly to Backline and verify both payloads by role.
+   The producer and host must check that the snapshot covers the reviewed
+   checkout, local edits, dependencies, toolchain and build arguments.
 4. Supply a runtime-only `products::Request` with priority `[Product::Runtime]`,
    `runtime: Some(Runtime { game })`, current consumer pins and trusted
    floors. Leave `installed` empty. The product bin checks compatibility
@@ -155,7 +157,16 @@ reader via `build.authorize` grants no deployment or Play permission.
 
 ### Recovery and signed return
 
-Preserve existing receipts and checkpoints. To leave a development receipt,
+Reopen the saved binding ID through `Bindings::open_for_recovery` on the
+ordinary user store under host exclusion. No checkout or producer is needed.
+While a journal is pending, Backline's `Installation::inspect` can show
+partial files. Status still describes the prior committed runtime. New
+guarded reviews must wait. For `Outcome::RecoveryRequired`, review the
+interruption and call `native::recover` with the original checkpoint.
+It rechecks the journal, undoes only the matching revision and verifies
+the prior state under a fresh guard. Never replay the original apply.
+
+Once settled, review removal or signed return separately. For signed return,
 resolve and stage an eligible signed runtime using `resolve_set` and
 `stage_set` on the same store. Refresh the acquisition after any signed
 product activation. Reopen the original provider binding and drop the
@@ -164,7 +175,7 @@ short registry lock. Pass `RuntimeChange::ReturnToSigned { acquisition:
 save `native::checkpoint` with the host evidence and revalidate through
 `Bin::apply_runtime_change`. Ordinary Ensure cannot silently switch origins.
 
-After a lost reply use `open_for_recovery` on that ID. Stagehand compares
+When reconciling a lost reply, Stagehand compares
 both runtime origins against the pending journal. Only legacy signed work
 may lack the pair and still requires the exact status, target, physical
 directory and revision. If either side is a development build, preserve

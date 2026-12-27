@@ -565,6 +565,22 @@ fn signed_local_cycle(game: Game, products: &Bin) {
         .unwrap();
     assert_eq!(exit.code(), Some(42));
     let reopened = home::store();
+    // The ordinary store can diagnose partial writes. Only the committed
+    // receipt and matching checkpoint can authorize recovery.
+    let plain = reopened.target(&selection.id).unwrap();
+    let status = plain.status(&Snapshot::capture()).unwrap();
+    assert!(status.recovery_required);
+    assert_eq!(status.origin(), approved_review.status.origin());
+    assert_eq!(status.generation, approved_review.status.generation);
+    let before = serde_json::to_value(&approved_review.inspection.slots).unwrap();
+    assert_ne!(
+        serde_json::to_value(plain.inspect().unwrap().slots).unwrap(),
+        before
+    );
+    assert!(matches!(
+        plan(&reopened, &selection, approved_review.operation.clone()),
+        Err(Error::RecoveryRequired)
+    ));
     assert_eq!(
         native::reconcile(&reopened, &selection, &saved).unwrap(),
         Outcome::RecoveryRequired
@@ -602,6 +618,13 @@ fn signed_local_cycle(game: Game, products: &Bin) {
         );
     }
     native::recover(&reopened, &selection, &saved).unwrap();
+    let restored = inspect(&reopened, &selection).unwrap();
+    assert_eq!(restored.status.origin(), status.origin());
+    assert_eq!(restored.status.generation, status.generation);
+    assert_eq!(
+        serde_json::to_value(restored.inspection.slots).unwrap(),
+        before
+    );
     if game == Game::Wuwa {
         assert_eq!(fs::read(&parked).unwrap(), b"parked");
     }

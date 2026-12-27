@@ -62,7 +62,10 @@ fn verified(vector: &Value, index: usize, trust: &DevelopmentTrust) -> Developme
             )
             .is_err()
     );
-    assert!(build.verify_provenance(b"different source").is_err());
+    // Equivalent JSON with one extra byte is a different provenance document.
+    let mut changed_source = text(inputs, "provenance").as_bytes().to_vec();
+    changed_source.push(b'\n');
+    assert!(build.verify_provenance(&changed_source).is_err());
     // A parse/serialize round trip can change key order. Preserve the signed bytes.
     let mut changed = bytes.to_vec();
     changed.push(b'\n');
