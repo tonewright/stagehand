@@ -108,6 +108,72 @@ fn provider_registration_boundaries() {
 }
 
 #[test]
+fn registration_peers_refresh_before_publication() {
+    use crate::native::Bindings;
+    if home::spawned() {
+        return;
+    }
+    let open = || Bindings::open_user().unwrap();
+    let reserve = |target: &Target| {
+        let registry = Registry::provider().unwrap();
+        let plan = registry.registration(target).unwrap().0;
+        registry.reserve(target.clone(), plan.revision).unwrap()
+    };
+    let target = target_fixture(Game::Wuwa);
+    let peer = target_fixture(Game::Zzz);
+    let start = reserve(&target);
+    let vacant = open().review_registration_recovery(&target).unwrap();
+    assert!(open().registration_peers(&vacant).unwrap().is_empty());
+
+    // A second interruption must never look like an empty inventory.
+    let other = reserve(&peer);
+    assert!(matches!(
+        open().registration_peers(&vacant),
+        Err(Error::RecoveryRequired)
+    ));
+    let registry = Registry::provider().unwrap();
+    registry.bind(&other).unwrap();
+    let published = registry.settle_start(&other, true).unwrap().unwrap();
+    drop(registry);
+    let peers = open().registration_peers(&vacant).unwrap();
+    assert_eq!(peers.len(), 1);
+    assert_eq!(peers[0].id(), published.id);
+    let away = peer.root.with_file_name("away");
+    fs::rename(&peer.root, &away).unwrap();
+    assert!(open().registration_peers(&vacant).is_err());
+    fs::rename(away, &peer.root).unwrap();
+
+    Registry::provider().unwrap().bind(&start).unwrap();
+    assert!(matches!(
+        open().registration_peers(&vacant),
+        Err(Error::Stale)
+    ));
+    let mut finish = open().review_registration_recovery(&target).unwrap();
+    let id = finish.binding_id.replace(published.id.clone()).unwrap();
+    assert!(matches!(
+        open().registration_peers(&finish),
+        Err(Error::Stale)
+    ));
+    finish.binding_id = Some(id.clone());
+    // Simulate process loss after saving the provider and before clearing the start.
+    let registry = Registry::provider().unwrap();
+    let record = registry.new_record(&registry.store.target(&id).unwrap(), &target);
+    registry.save(&record, true).unwrap();
+    drop(registry);
+    let peers = open().registration_peers(&finish).unwrap();
+    assert_eq!(peers.len(), 1);
+    assert_eq!(peers[0].id(), published.id);
+    assert!(matches!(open().bindings(), Err(Error::RecoveryRequired)));
+    let recovered = open()
+        .recover_registration(&target, &finish.revision)
+        .unwrap()
+        .unwrap();
+    assert_eq!(recovered.id(), id);
+    assert_eq!(open().bindings().unwrap().len(), 2);
+    assert!(open().registration_peers(&finish).is_err());
+}
+
+#[test]
 fn registration_boundaries() {
     if home::spawned() {
         return;

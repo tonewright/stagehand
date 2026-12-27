@@ -54,7 +54,7 @@ pub struct RegistrationReview {
 
 /// A saved ID permits completing publication of that exact unused binding.
 /// With no ID, only a still-unbound checkpoint can be cleared.
-#[derive(Debug, Serialize)]
+#[derive(Debug, PartialEq, Serialize)]
 pub struct RegistrationRecovery {
     pub target: Target,
     pub binding_id: Option<String>,
@@ -216,6 +216,26 @@ impl Bindings {
             revision: revision(&(&start, &binding_id))?,
             binding_id,
         })
+    }
+
+    /// Verify every other native binding in ID order while this registration
+    /// is interrupted. Compare the resulting inventory to the host approval
+    /// under the reference lock before calling `recover_registration`.
+    pub fn registration_peers(&self, review: &RegistrationRecovery) -> Result<Vec<Binding>> {
+        if &self.review_registration_recovery(&review.target)? != review {
+            return Err(Error::Stale);
+        }
+        if self.pending_registrations()? != std::slice::from_ref(&review.target) {
+            return Err(Error::RecoveryRequired);
+        }
+        // The provider file can already exist if publication stopped before
+        // clearing the registration checkpoint. review_start verified it.
+        self.0
+            .ids()?
+            .into_iter()
+            .filter(|id| Some(id) != review.binding_id.as_ref())
+            .map(|id| self.open_binding(&id))
+            .collect()
     }
 
     /// Never calls register, edits preferences or deploys runtime files.

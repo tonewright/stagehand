@@ -144,6 +144,24 @@ registration, another pending deployment, a held peer or invalid evidence.
 Recheck the host's consumer inventory and approval against this fresh set.
 No separate peer ID list is needed. The call performs no recovery writes.
 
+For an interrupted **registration**, the selected binding may not exist
+yet. Review with `review_registration_recovery(&target)`. After consent,
+reacquire the host reference lock and use the same registry for these steps.
+
+```rust
+let registry = Bindings::open_user()?;
+let peers = registry.registration_peers(&review)?;
+// Compare the complete current peer set, target, physical identity and
+// consumer inventory with the saved approval. Stop on any difference.
+let binding = registry.recover_registration(&target, &review.revision)?;
+```
+
+The peer list excludes only the exact interrupted registration. This also
+handles a crash after the provider record was written but before its pending
+marker was cleared. A second pending registration blocks this inventory.
+If publication already finished, use ordinary `bindings()` and reconcile
+the host's outstanding approval. Never replay registration.
+
 | Interruption | Resume from saved evidence |
 | --- | --- |
 | Registration | Inspect `pending_registrations()`, review with `review_registration_recovery(&target)` and pass its fresh revision to `recover_registration`. An untouched reservation returns `None`. A saved exact, unused ID can finish publication. A completed registration is visible via `bindings()`. |
@@ -326,6 +344,12 @@ Standalone. Never fall back to another route.
    authoritative reference lease and verify registration, absence of competing work,
    launcher path, identity and hash, installation, user, route, tools,
    pending updates and current options.
+   The host owns Kuro update evidence. An unchanged launcher configuration
+   cannot establish that downloads are idle. Block known pending updates.
+   If the state is unknown, refuse any flow requiring independent proof.
+   A host allowing a manual check must label the uncertainty, obtain
+   explicit confirmation for this attempt and recheck the route after
+   consent and while reserved.
    Review `Operation::Repair` through Stagehand. Require a valid
    `native::checkpoint` and an unchanged deployment. An `Ensure` preview
    has a different purpose and cannot supply this revision. Never apply
