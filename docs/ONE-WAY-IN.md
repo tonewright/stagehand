@@ -62,6 +62,27 @@ owned files explicitly. Do not convert an old approval or discard pending
 work. Product package rollback
 and recovery of an interrupted write remain separate from game layout changes.
 
+## Removing several managed games
+
+The host owns the complete reference inventory. Keep registered folders
+separate from active product references. Recheck the aggregate removal
+revision after consent and use `report.reviewed(binding_id)` to take the
+exact review for that binding. Persist its native checkpoint before apply.
+
+After each commit or lost reply, refresh the inventory under the host
+lock. If it still lists the completed binding, derive the remaining request
+with `request.after_retirement(&store, binding_id, &checkpoint)`. This
+requires the matching product, exclusive binding, committed revision,
+generation and restored files. An empty registration alone proves nothing.
+Keep the checkpoint until the host durably records the completed step.
+
+Review the remaining request with a fresh revision. Repeat the inventory
+and checkpoint checks before the next write. Stop on uncertainty or drift.
+Neither method unregisters a folder, changes the host's records, authorizes
+another removal or cleans up libraries. Shared bindings still follow the
+detach flow. The signed `signed_retire_` fixtures cover both orders with
+two active deployments, a process restart and drift in the second game.
+
 ## Reproduction
 
 Use an eligible detached `index.toml`, `index.toml.sig`, `dxcompiler.dll`,

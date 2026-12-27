@@ -28,6 +28,120 @@ const STOP: &str = "STAGEHAND_STOP_INSTALL";
 
 #[test]
 #[ignore = "requires detached signed import in target/copy-review/signed"]
+fn signed_retire_wuwa_then_zzz() {
+    retire_both([Game::Wuwa, Game::Zzz]);
+}
+
+#[test]
+#[ignore = "requires detached signed import in target/copy-review/signed"]
+fn signed_retire_zzz_then_wuwa() {
+    retire_both([Game::Zzz, Game::Wuwa]);
+}
+
+fn retire_both(order: [Game; 2]) {
+    if home::spawned() {
+        return;
+    }
+    let store = home::store();
+    let base = home::root();
+    let pending = base.join("first-removal");
+    if !pending.exists() {
+        let import = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/copy-review/signed");
+        let mut request = removal::Request {
+            product: native::PROVIDER.into(),
+            scope: removal::Scope::Games,
+            games: Vec::new(),
+        };
+        for game in order {
+            let (selection, bin) = signed_binding(&store, game);
+            fs::write(bin.join("dxcompiler.dll"), b"original").unwrap();
+            let install = Operation::install("26.1224.0");
+            native::stage(&store, &selection, &install, &import).unwrap();
+            let review = plan(&store, &selection, install).unwrap();
+            let saved = native::checkpoint(&review).unwrap();
+            native::apply(&store, &selection, &saved, |_| true).unwrap();
+            request.games.push(selection);
+        }
+        let first = &request.games[0];
+        let revision = removal::review(&store, &request).unwrap().revision.unwrap();
+        let report = removal::recheck(&store, &request, &revision).unwrap();
+        let saved = native::checkpoint(report.reviewed(&first.id).unwrap()).unwrap();
+        assert!(matches!(
+            request.after_retirement(&store, &first.id, &saved),
+            Err(Error::Stale)
+        ));
+        fs::write(
+            &pending,
+            serde_json::to_vec(&(&request, &revision, &saved)).unwrap(),
+        )
+        .unwrap();
+        // Lose the reply. The next process must establish what committed.
+        native::apply(&store, first, &saved, |_| true).unwrap();
+        home::run_in(&base);
+        return;
+    }
+
+    let (all, prior, saved): (removal::Request, String, native::Checkpoint) =
+        serde_json::from_slice(&fs::read(pending).unwrap()).unwrap();
+    let first = &all.games[0];
+    let second = &all.games[1];
+    assert!(matches!(
+        removal::recheck(&store, &all, &prior),
+        Err(Error::Stale)
+    ));
+    assert!(all.after_retirement(&store, &second.id, &saved).is_err());
+    let next = all.after_retirement(&store, &first.id, &saved).unwrap();
+    assert_eq!(next.games.len(), 1);
+    let report = removal::review(&store, &next).unwrap();
+    let approved = report.revision.unwrap();
+    let directory = |s: &Selection| {
+        let description = s.target.game.description().unwrap();
+        s.target
+            .root
+            .join(description.path(Entry::Client))
+            .parent()
+            .unwrap()
+            .to_owned()
+    };
+    let runtime = directory(second).join("d3d12.dll");
+    let bytes = fs::read(&runtime).unwrap();
+    fs::write(&runtime, b"other writer").unwrap();
+    assert!(matches!(
+        removal::recheck(&store, &next, &approved),
+        Err(Error::Stale)
+    ));
+    assert!(
+        removal::review(&store, &next)
+            .unwrap()
+            .reviewed(&second.id)
+            .is_err()
+    );
+    assert_eq!(fs::read(&runtime).unwrap(), b"other writer");
+    fs::write(&runtime, bytes).unwrap();
+    let approved = removal::review(&store, &next).unwrap().revision.unwrap();
+    let fresh = removal::recheck(&store, &next, &approved).unwrap();
+    let last = native::checkpoint(fresh.reviewed(&second.id).unwrap()).unwrap();
+    native::apply(&store, second, &last, |_| true).unwrap();
+    assert!(
+        next.after_retirement(&store, &second.id, &last)
+            .unwrap()
+            .games
+            .is_empty()
+    );
+    for selection in &all.games {
+        let bin = directory(selection);
+        assert!(!bin.join("d3d12.dll").exists());
+        assert_eq!(fs::read(bin.join("dxcompiler.dll")).unwrap(), b"original");
+        assert_eq!(
+            fs::read(selection.target.library.join("archive.zip")).unwrap(),
+            b"archive"
+        );
+        assert!(inspect(&store, selection).unwrap().status.release.is_none());
+    }
+}
+
+#[test]
+#[ignore = "requires detached signed import in target/copy-review/signed"]
 fn signed_native_install_repair_and_retirement() {
     if home::spawned() {
         return;
@@ -81,8 +195,7 @@ fn signed_native_install_repair_and_retirement() {
     );
 }
 
-fn signed_local_cycle(game: Game, products: &Bin) {
-    let store = home::store();
+fn signed_binding(store: &Deployment, game: Game) -> (Selection, PathBuf) {
     let base = home::root().join(format!("{game:?}"));
     let root = base.join("root");
     let bin = layout(game, &root);
@@ -117,6 +230,12 @@ fn signed_local_cycle(game: Game, products: &Bin) {
         target,
         owner: Owner::Backline,
     };
+    (selection, bin)
+}
+
+fn signed_local_cycle(game: Game, products: &Bin) {
+    let store = home::store();
+    let (selection, bin) = signed_binding(&store, game);
     let import = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/copy-review/signed");
     let install = Operation::install("26.1224.0");
 
@@ -412,9 +531,7 @@ fn signed_local_cycle(game: Game, products: &Bin) {
         .revision
         .unwrap();
     let fresh = removal::recheck(&store, &retirement, &approved).unwrap();
-    let removal::Target::Reviewed { review } = &fresh.targets[0] else {
-        panic!("expected game review")
-    };
+    let review = fresh.reviewed(&selection.id).unwrap();
     let removal = native::checkpoint(review).unwrap();
     assert_eq!(
         native::apply(&store, &selection, &removal, |_| true).unwrap(),

@@ -4,7 +4,7 @@
 use crate::{
     backline::{Deployment, Error, Result},
     game::{self, Disposition, Operation, Selection},
-    revision,
+    native, revision,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -98,6 +98,41 @@ pub struct Request {
     pub games: Vec<Selection>,
 }
 
+impl Request {
+    /// Derive the remaining work from a fresh inventory that still lists
+    /// the retired binding. Only use a privately saved native checkpoint.
+    /// This does not detach references, unregister, or approve another write.
+    pub fn after_retirement(
+        &self,
+        store: &Deployment,
+        id: &str,
+        saved: &native::Checkpoint,
+    ) -> Result<Self> {
+        if !matches!(&saved.operation, Operation::Retire { product } if product == &self.product) {
+            return Err(Error::Stale);
+        }
+        let mut remaining = self.clone();
+        let index = remaining
+            .games
+            .iter()
+            .position(|g| g.id == id)
+            .ok_or(Error::Stale)?;
+        let completed = remaining.games.remove(index);
+        if remaining
+            .games
+            .iter()
+            .any(|g| g.id == id || g.users.contains_key(id))
+        {
+            return Err(Error::Record);
+        }
+        match native::reconcile(store, &completed, saved)? {
+            native::Outcome::Committed => Ok(remaining),
+            native::Outcome::Unchanged => Err(Error::Stale),
+            native::Outcome::RecoveryRequired => Err(Error::RecoveryRequired),
+        }
+    }
+}
+
 #[derive(Debug, Serialize)]
 #[serde(tag = "result", rename_all = "snake_case")]
 pub enum Target {
@@ -119,6 +154,21 @@ pub struct Report {
     pub targets: Vec<Target>,
     /// A blocked inventory has no approvable revision.
     pub revision: Option<String>,
+}
+
+impl Report {
+    /// Reuse the exact game review from a clear aggregate preflight.
+    /// Recheck the aggregate revision after consent before using its results.
+    pub fn reviewed(&self, id: &str) -> Result<&game::Review> {
+        self.revision.as_ref().ok_or(Error::Blocked)?;
+        self.targets
+            .iter()
+            .find_map(|target| match target {
+                Target::Reviewed { review } if review.selection.id == id => Some(review.as_ref()),
+                _ => None,
+            })
+            .ok_or(Error::Stale)
+    }
 }
 
 pub fn review(store: &Deployment, request: &Request) -> Result<Report> {

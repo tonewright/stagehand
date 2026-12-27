@@ -112,7 +112,7 @@ pub fn stage(
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Checkpoint {
-    operation: Operation,
+    pub(crate) operation: Operation,
     review: String,
     deployment: String,
     binding: String,
