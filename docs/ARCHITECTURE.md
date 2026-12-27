@@ -108,7 +108,7 @@ sequence and digest observations from both stores, including after refusal. Dist
 an incomplete candidate from a signature, withdrawal or replay refusal. Never retry
 against an older index. Revalidate exact artifacts before staging and apply.
 
-The [MCP transaction](../src/mcp.rs#L323) checks one binary against a caller's
+The [MCP transaction](../src/products.rs) checks one binary against a caller's
 snapshot of contracts, consumers and accepted sequences. Recomputing a plan with the
 same snapshot cannot discover a newly attached consumer. Before expanding beyond the
 private pilot, refresh authoritative inventory under the shared lock. Commit or

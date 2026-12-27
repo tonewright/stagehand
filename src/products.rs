@@ -1,9 +1,11 @@
-//! Standalone MCP product placement in a new private bin. Never adopts an existing bin.
+//! Shared verified acquisition and standalone MCP placement in a private bin.
 //! No CLI mutation surface. This pilot requires a trusted, cooperating caller and store.
+mod acquisition;
 use crate::{
     digest, identity,
     release::{self, Catalog, Contracts, Product, Stamp},
 };
+pub use acquisition::{Acquisition, Installer, Request, Runtime, Staged};
 use cap_fs_ext::MetadataExt;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -32,6 +34,8 @@ pub enum Error {
     Io(#[from] io::Error),
     #[error(transparent)]
     Release(#[from] release::Error),
+    #[error(transparent)]
+    Deployment(#[from] crate::backline::Error),
     #[error("another updater holds the bin")]
     Busy,
     #[error("unrecognized state, unsafe path or changed occupant")]
@@ -109,6 +113,16 @@ pub struct Plan {
     pub after: Option<Build>,
     pub stamp: Option<Stamp>,
     pub revision: String,
+}
+
+/// Local placement and recovery status. A cached floor alone is not permission
+/// to select a release or launch it. Reopen the catalog for those decisions.
+#[derive(Debug, Serialize)]
+pub struct Inspection {
+    pub active: Option<Build>,
+    pub previous: Option<Build>,
+    pub recovery_required: bool,
+    pub stamp: Option<Stamp>,
 }
 
 #[derive(Debug, Serialize)]
@@ -258,13 +272,18 @@ impl Bin {
         if state.pending.is_some() {
             return Err(Error::Recovery);
         }
+        self.check_active(&state)?;
+        Ok(state)
+    }
+
+    fn check_active(&self, state: &State) -> Result<()> {
         let path = self.root.join(ACTIVE);
         match &state.active {
             Some(build) => build.check(&read(&path, LIMIT)?)?,
             None if regular(&path)? => return Err(Error::Conflict),
             None => (),
         }
-        Ok(state)
+        Ok(())
     }
 
     /// Cache a verified index and advance the floor even when selection will fail.
@@ -294,9 +313,9 @@ impl Bin {
         Ok(stamp)
     }
 
-    fn catalog(&self, state: &State, context: &Context) -> Result<Catalog> {
+    fn catalog(&self, state: &State, floors: &[Stamp]) -> Result<Catalog> {
         let floor = state.floor.as_ref().ok_or(Error::Conflict)?;
-        if Stamp::reconcile(context.floors.iter().chain([floor]))? != Some(floor) {
+        if Stamp::reconcile(floors.iter().chain([floor]))? != Some(floor) {
             return Err(release::Error::Replay.into());
         }
         let cached = read(
@@ -324,6 +343,19 @@ impl Bin {
         self.review(&self.idle()?, action, context)
     }
 
+    pub fn inspect(&self) -> Result<Inspection> {
+        let state = self.state()?;
+        if state.pending.is_none() {
+            self.check_active(&state)?;
+        }
+        Ok(Inspection {
+            active: state.active,
+            previous: state.previous.map(|saved| saved.build),
+            recovery_required: state.pending.is_some(),
+            stamp: state.floor,
+        })
+    }
+
     fn review(&self, state: &State, action: Action, context: &Context) -> Result<Plan> {
         let next = match action {
             Action::Remove => {
@@ -333,7 +365,7 @@ impl Bin {
                 None
             }
             Action::InstallOrUpdate | Action::Rollback => {
-                let index = self.catalog(state, context)?;
+                let index = self.catalog(state, &context.floors)?;
                 let row = if action == Action::Rollback {
                     let old = state.previous.as_ref().ok_or(Error::Conflict)?;
                     if state.active.is_none() {

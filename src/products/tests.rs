@@ -304,3 +304,186 @@ fn approval_needs_a_verifiable_catalog_after_platform_check() {
     assert_eq!(fs::read(bin.root.join(ACTIVE)).unwrap(), b"build 1");
     assert_eq!(fs::read(bin.root.join(RECORD)).unwrap(), before);
 }
+
+fn pair(bin: &Bin, sequence: u64) -> Request {
+    let mut index = format!("format=1\nsequence={sequence}\nexpires=\"9999-12-31\"\n");
+    for (product, name, data) in [
+        ("mcp", ACTIVE, "server"),
+        ("timbre", "Timbre-setup.exe", "setup"),
+    ] {
+        index.push_str(&format!(
+            r#"
+[[release]]
+product="{product}"
+version="26.1226.1"
+commit="inert"
+published="2026-12-26"
+contracts={{profile=2}}
+[[release.file]]
+name="{name}"
+machine="{MACHINE}"
+url="https://example.invalid/{name}"
+size={}
+sha256="{}"
+"#,
+            data.len(),
+            digest(data.as_bytes())
+        ));
+    }
+    bin.accept(
+        index.as_bytes(),
+        &hex::encode(KEY.sign(index.as_bytes())),
+        &[],
+    )
+    .unwrap();
+    Request {
+        priority: vec![Product::Mcp, Product::Timbre],
+        ..Default::default()
+    }
+}
+
+#[test]
+fn shared_cache_resumes_then_only_places_the_approved_server() {
+    use Product::{Mcp, Timbre};
+    let (dir, bin, context) = fixture();
+    let request = pair(&bin, 1);
+    let review = bin.resolve_set(&request, None).unwrap();
+    assert_eq!(review.missing_installers, [Mcp, Timbre]);
+    let first = [(Mcp, b"server".to_vec())].into();
+    assert!(matches!(
+        bin.stage_set(
+            &request,
+            None,
+            &review.revision,
+            dir.path(),
+            &first,
+            |_, _| true
+        ),
+        Err(Error::Conflict)
+    ));
+    assert!(bin.inspect().unwrap().active.is_none());
+    drop(bin);
+    let bin = Bin::open(&dir.path().join("bin")).unwrap();
+    let resumed = bin.resolve_set(&request, None).unwrap();
+    assert_eq!(resumed.revision, review.revision);
+    assert_eq!(resumed.missing_installers, [Timbre]);
+    let second = [(Timbre, b"setup".to_vec())].into();
+    let mut checks = vec![];
+    let ready = bin
+        .stage_set(
+            &request,
+            None,
+            &review.revision,
+            dir.path(),
+            &second,
+            |p, path| {
+                assert!(path.is_file());
+                checks.push(p);
+                true
+            },
+        )
+        .unwrap();
+    assert_eq!(checks, [Mcp, Timbre]);
+    assert_eq!(fs::read(&ready.installers[&Timbre]).unwrap(), b"setup");
+    assert!(!bin.root.join("Timbre-setup.exe").exists());
+    assert!(!bin.root.join(ACTIVE).exists());
+    assert!(matches!(
+        bin.apply_cached_mcp(&context, &review.revision, |_| panic!()),
+        Err(Error::Stale)
+    ));
+    let plan = bin.plan(InstallOrUpdate, &context).unwrap();
+    assert_eq!(
+        bin.apply_cached_mcp(&context, &plan.revision, |_| true)
+            .unwrap(),
+        Outcome::Committed
+    );
+    assert_eq!(fs::read(bin.root.join(ACTIVE)).unwrap(), b"server");
+    assert_eq!(bin.inspect().unwrap().active, plan.after);
+    assert!(matches!(
+        bin.stage_set(
+            &request,
+            None,
+            &review.revision,
+            dir.path(),
+            &first,
+            |_, _| panic!()
+        ),
+        Err(Error::Stale)
+    ));
+    let mut other = Request {
+        priority: vec![Timbre],
+        ..Default::default()
+    };
+    assert_eq!(bin.resolve_set(&other, None).unwrap().installers.len(), 1);
+    other.pinned.insert("profile".into(), 3);
+    assert!(bin.resolve_set(&other, None).is_err());
+    apply(&bin, &context, Remove, b"").unwrap();
+    assert!(bin.inspect().unwrap().active.is_none());
+}
+
+#[test]
+fn package_staging_rechecks_catalog_trust_and_all_cached_bytes() {
+    use Product::{Mcp, Timbre};
+    let (dir, bin, _) = fixture();
+    let request = pair(&bin, 1);
+    let old = bin.resolve_set(&request, None).unwrap();
+    pair(&bin, 2);
+    let plan = bin.resolve_set(&request, None).unwrap();
+    let mut files = [(Mcp, b"tamper".to_vec()), (Timbre, b"setup".to_vec())].into();
+    assert!(matches!(
+        bin.stage_set(
+            &request,
+            None,
+            &old.revision,
+            dir.path(),
+            &files,
+            |_, _| panic!()
+        ),
+        Err(Error::Stale)
+    ));
+    assert!(matches!(
+        bin.stage_set(
+            &request,
+            None,
+            &plan.revision,
+            dir.path(),
+            &files,
+            |_, _| panic!()
+        ),
+        Err(Error::Release(release::Error::Artifact))
+    ));
+    files.insert(Mcp, b"server".to_vec());
+    assert!(matches!(
+        bin.stage_set(
+            &request,
+            None,
+            &plan.revision,
+            dir.path(),
+            &files,
+            |_, _| false
+        ),
+        Err(Error::Untrusted)
+    ));
+
+    let result = bin.stage_set(
+        &request,
+        None,
+        &plan.revision,
+        dir.path(),
+        &files,
+        |p, _| {
+            assert!(matches!(bin.accept(b"", "", &[]), Err(Error::Busy)));
+            if p == Timbre {
+                // Damage the first verified installer during the second prompt.
+                let package = bin.package(&plan.installers[0].file.sha256);
+                fs::write(package, b"tamper").unwrap();
+            }
+            true
+        },
+    );
+    assert!(matches!(
+        result,
+        Err(Error::Release(release::Error::Artifact))
+    ));
+    assert!(!bin.root.join(ACTIVE).exists());
+}

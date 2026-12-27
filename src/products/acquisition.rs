@@ -1,0 +1,288 @@
+//! Prepare one compatible product set. Only content caches change here.
+//! Deployment and platform installer execution require their own approvals.
+use super::*;
+use crate::{
+    backline::{self, Deployment, Game, RuntimeLayout},
+    release::{Artifact, Installed},
+};
+use std::collections::BTreeMap;
+
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct Runtime {
+    pub game: Game,
+    pub layout: RuntimeLayout,
+}
+
+impl Runtime {
+    /// For an update, supply the recorded layout instead.
+    pub fn fresh(game: Game) -> Self {
+        Self {
+            game,
+            layout: crate::game::install_layout(),
+        }
+    }
+}
+
+/// Trusted product observations under the caller's coordination. The local
+/// MCP record supplies its own version. No game paths come from the index.
+#[derive(Debug, Default, Serialize)]
+pub struct Request {
+    pub priority: Vec<Product>,
+    pub pinned: Contracts,
+    pub installed: BTreeMap<Product, Installed>,
+    pub floors: Vec<Stamp>,
+    pub runtime: Option<Runtime>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Installer {
+    pub product: Product,
+    pub version: String,
+    pub file: Artifact,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Acquisition {
+    pub stamp: Stamp,
+    pub installers: Vec<Installer>,
+    pub runtime: Option<backline::Release>,
+    pub missing_runtime: Vec<backline::Artifact>,
+    pub missing_installers: Vec<Product>,
+    pub revision: String,
+}
+
+/// Cache locations only. A setup executable does not identify an installed
+/// app. Recheck all bytes and platform trust at the actual placement boundary.
+#[derive(Debug)]
+pub struct Staged {
+    pub installers: BTreeMap<Product, PathBuf>,
+    pub runtime: Option<backline::Release>,
+}
+
+fn match_runtime(
+    row: &release::Release,
+    target: Runtime,
+    result: &backline::Release,
+) -> Result<()> {
+    if result.layout() != Some(target.layout) || result.version() != row.version {
+        return Err(Error::Stale);
+    }
+    for file in result.artifacts() {
+        // Backline pins the extracted compiler independently of the signed rows.
+        if file.size.is_none() && file.name == "dxcompiler.dll" {
+            continue;
+        }
+        if !row.files.iter().any(|a| {
+            a.name == file.name
+                && a.url == file.url
+                && Some(a.size) == file.size
+                && a.sha256.eq_ignore_ascii_case(&file.sha256)
+                && a.machine.as_deref().is_none_or(|m| m == MACHINE)
+        }) {
+            return Err(Error::Stale);
+        }
+    }
+    Ok(())
+}
+
+impl Bin {
+    /// Resolve under the updater lock. Backline independently verifies the
+    /// exact accepted bytes in an empty private folder. No network or game IO
+    /// from a caller-selected download path is required for resolution.
+    pub fn resolve_set(
+        &self,
+        request: &Request,
+        store: Option<&Deployment>,
+    ) -> Result<Acquisition> {
+        let _writer = self.writer.try_lock().map_err(|_| Error::Busy)?;
+        self.resolve_locked(request, store)
+    }
+
+    fn resolve_locked(&self, request: &Request, store: Option<&Deployment>) -> Result<Acquisition> {
+        let state = self.idle()?;
+        let index = self.catalog(&state, &request.floors)?;
+        let mut installed = request.installed.clone();
+        let mut pinned = request.pinned.clone();
+        if let Some(active) = &state.active {
+            if request.priority.contains(&Product::Mcp) {
+                if let Some(existing) = installed.get(&Product::Mcp)
+                    && !matches!(existing, Installed::Release { version } if version == &active.version)
+                {
+                    return Err(Error::Stale);
+                }
+                installed.insert(
+                    Product::Mcp,
+                    Installed::Release {
+                        version: active.version.clone(),
+                    },
+                );
+            } else {
+                let active_row = index
+                    .releases()
+                    .find(|row| {
+                        row.product == Product::Mcp
+                            && row.version == active.version
+                            && row.agrees(&pinned)
+                            && row.installer(MACHINE).is_some_and(|f| {
+                                f.size == active.size
+                                    && f.sha256.eq_ignore_ascii_case(&active.sha256)
+                            })
+                    })
+                    .ok_or(release::Error::Incompatible)?;
+                pinned.extend(active_row.contracts.clone());
+            }
+        }
+        let rows = index.select_update(&request.priority, MACHINE, &pinned, &installed)?;
+        let mut plan = Acquisition {
+            stamp: index.stamp().clone(),
+            revision: String::new(),
+            installers: vec![],
+            runtime: None,
+            missing_runtime: vec![],
+            missing_installers: vec![],
+        };
+        for row in rows {
+            if row.product == Product::Runtime {
+                let target = request.runtime.ok_or(Error::Conflict)?;
+                let source = store
+                    .ok_or(Error::Conflict)?
+                    .source(target.game, Some(target.layout))?;
+                let temp = tempfile::tempdir_in(&self.root)?;
+                let (bytes, signature) = index.signed();
+                fs::write(temp.path().join("index.toml"), bytes)?;
+                fs::write(temp.path().join("index.toml.sig"), signature)?;
+                let resolved = source.resolve(&row.version, temp.path())?;
+                match_runtime(row, target, &resolved)?;
+                plan.missing_runtime = source.missing(&row.version)?;
+                if !plan
+                    .missing_runtime
+                    .iter()
+                    .all(|f| resolved.artifacts().contains(f))
+                {
+                    return Err(Error::Stale);
+                }
+                plan.runtime = Some(resolved);
+            } else {
+                let file = row.installer(MACHINE).ok_or(release::Error::Incompatible)?;
+                if file.size > LIMIT {
+                    return Err(Error::Conflict);
+                }
+                let cached = self.package(&file.sha256);
+                if regular(&cached)? {
+                    file.check(&read(&cached, file.size)?)?;
+                } else {
+                    plan.missing_installers.push(row.product);
+                }
+                plan.installers.push(Installer {
+                    product: row.product,
+                    version: row.version.clone(),
+                    file: file.clone(),
+                });
+            }
+        }
+        if plan.runtime.is_some() != request.runtime.is_some() {
+            return Err(Error::Conflict);
+        }
+        // Include provider-owned dependencies but exclude cache hits. Another
+        // attempt can supply missing files without changing the approved set.
+        plan.revision = crate::revision(&(
+            "products/acquire/1",
+            &self.root,
+            &state,
+            request,
+            &plan.installers,
+            &plan.runtime,
+        ))?;
+        Ok(plan)
+    }
+
+    pub(super) fn package(&self, sha256: &str) -> PathBuf {
+        self.root.join(format!(
+            ".stagehand-{}.package",
+            sha256.to_ascii_lowercase()
+        ))
+    }
+
+    /// Install only MCP against the contracts actually in place. Requires
+    /// a separate placement plan. Never execute a staged Timbre installer here.
+    pub fn apply_cached_mcp(
+        &self,
+        context: &Context,
+        approved: &str,
+        trusted: impl FnOnce(&Path) -> bool,
+    ) -> Result<Outcome> {
+        let action = Action::InstallOrUpdate;
+        let plan = self.plan(action, context)?;
+        if plan.revision != approved {
+            return Err(Error::Stale);
+        }
+        let build = plan.after.as_ref().ok_or(Error::Conflict)?;
+        let bytes = if plan.before == plan.after {
+            Vec::new()
+        } else {
+            read(&self.package(&build.sha256), build.size)?
+        };
+        self.apply(action, context, approved, &bytes, trusted)
+    }
+
+    /// Download outside the lock. Supply the returned missing installer
+    /// bytes by product, and Backline's named files in a private import.
+    /// No partial set is returned. Verified cache entries survive a retry.
+    pub fn stage_set(
+        &self,
+        request: &Request,
+        store: Option<&Deployment>,
+        approved: &str,
+        import: &Path,
+        downloads: &BTreeMap<Product, Vec<u8>>,
+        mut trusted: impl FnMut(Product, &Path) -> bool,
+    ) -> Result<Staged> {
+        let _writer = self.writer.try_lock().map_err(|_| Error::Busy)?;
+        let plan = self.resolve_locked(request, store)?;
+        if plan.revision != approved {
+            return Err(Error::Stale);
+        }
+        let mut paths = BTreeMap::new();
+        for entry in &plan.installers {
+            let file = &entry.file;
+            let path = self.package(&file.sha256);
+            let staged = if regular(&path)? {
+                None
+            } else {
+                let bytes = downloads.get(&entry.product).ok_or(Error::Conflict)?;
+                file.check(bytes)?;
+                Some(staged(&self.root, bytes)?)
+            };
+            let candidate = staged.as_ref().map_or(path.as_path(), |t| t.path());
+            file.check(&read(candidate, file.size)?)?;
+            if !trusted(entry.product, candidate) {
+                return Err(Error::Untrusted);
+            }
+            file.check(&read(candidate, file.size)?)?;
+            if let Some(temp) = staged {
+                temp.persist_noclobber(&path).map_err(|e| e.error)?;
+            }
+            paths.insert(entry.product, path);
+        }
+        if let (Some(target), Some(expected)) = (request.runtime, &plan.runtime) {
+            let source = store
+                .ok_or(Error::Conflict)?
+                .source(target.game, Some(target.layout))?;
+            if source.stage(expected.version(), import)? != *expected {
+                return Err(Error::Stale);
+            }
+        }
+        let after = self.resolve_locked(request, store)?;
+        if after.revision != approved
+            || after.runtime != plan.runtime
+            || !after.missing_installers.is_empty()
+            || !after.missing_runtime.is_empty()
+        {
+            return Err(Error::Stale);
+        }
+        Ok(Staged {
+            installers: paths,
+            runtime: after.runtime,
+        })
+    }
+}

@@ -64,6 +64,6 @@ The result contains the authenticated stamp and either the selected rows or null
 
 For an update use `Catalog::select_update` or include `installed` in the same request. For example, with the priority above, `"installed":{"runtime":{"kind":"development","contracts":{"profile":2}},"mcp":{"kind":"release","version":"26.1226.10"}}` keeps the development runtime, requires agreement on its contracts and prevents MCP downgrade. Timbre is treated as a fresh install. An all-development set can return an empty list. The host must supply complete observations for the selected installation and use `pinned` for other products staying in place. These inputs confer no writer trust.
 
-## Product pilot
+## Product acquisition and placement
 
-The [MCP transaction library](src/mcp.rs) exercises a fresh private bin, signed cache, setup, upgrade, rollback, recovery and retirement. It keeps backups and refuses shared removal. See [product boundaries and next steps](docs/PRODUCTS.md) before using the disposable fixtures. Full product setup and uninstall remain unimplemented.
+Use [products::Bin](src/products.rs) for a shared updater lock, signed catalog and [package staging](src/products/acquisition.rs). Stagehand selects matching runtime, Timbre and MCP releases. Backline independently verifies the same signed bytes and stages the game runtime. The host supplies downloads and platform trust. Only the standalone MCP executable has placement, upgrade, rollback, recovery and retirement in this bin. The old `mcp::Bin` API uses the same store. See [product boundaries and next steps](docs/PRODUCTS.md).

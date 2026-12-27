@@ -1,8 +1,52 @@
 # Product transactions
 
-## Current boundary
+## One lock and one signed selection
 
-The first product is the standalone Windows x86-64 MCP server. The current release format already identifies one machine installer for it, and Timbre places that file directly into bin. This avoids treating a Timbre setup executable as the installed app or guessing the runtime payload. Only use the library with inert fixtures in an isolated trusted directory. No CLI command writes products.
+Use [products::Bin](../src/products.rs) for the private updater bin. Existing
+`mcp::Bin` handles use the same lock, format-1 record and cache. The existing
+record continues to track only MCP placement and the shared catalog floor.
+`inspect` reports the last recorded builds, floor and need for recovery.
+A pending record requires recovery before any new set can be prepared.
+
+1. Accept the signed catalog before selection. Supply all trusted store
+   observations. An index can advance the floor even when selection fails.
+2. Call [resolve_set](../src/products/acquisition.rs) with the requested
+   products in priority order, current contracts and installed versions.
+   A managed MCP version comes from the bin. If it stays in place, its
+   current signed row must match the installed bytes and constrains the set.
+   Use `Runtime::fresh(game)` only for new installs. For updates supply the
+   layout on the owner's receipt. Omit the runtime target for a development
+   runtime staying in place.
+3. Resolution can advance Backline's catalog. Stagehand gives Backline the
+   exact signed bytes and signature in private scratch, compares the version,
+   layout, names, URLs, lengths and digests, and leaves the extracted compiler
+   pin with Backline. The acquisition revision covers the bin, journal, inputs
+   and complete selection including Backline's dependencies. Cache hits may
+   change across attempts. No game files change here.
+4. Release the handle for downloads and review. Use the missing installer
+   product IDs and Backline's missing files. Reopen, refresh the request under
+   inventory coordination and pass the approved acquisition revision to
+   `stage_set`. Provide installer bytes by product, a private runtime import
+   and the host's platform verifier. Only fully checked packages enter the
+   installer cache. Entries survive cancellation or missing files. A retry
+   verifies them again. Cache contents never grant permission to execute.
+5. The host must still review placement. For a standalone MCP change,
+   `plan` and `apply_cached_mcp` use the actual contracts in place, a separate
+   placement approval and platform verification. For a game use the existing
+   guarded Backline deployment review. Never activate part of a set that
+   changes shared contracts. Coordinated activation and Timbre setup still
+   require the product host and its recovery protocol.
+
+Run `cargo test --locked --lib products::tests` for the inert package,
+cancellation, trust and recovery cases. The opt-in
+`cargo test --locked --test native_wuwa signed_fresh_standalone -- --ignored`
+uses the [detached signed fixture](ONE-WAY-IN.md#reproduction) to check a
+three-product selection, missing installers, runtime staging, cache reuse,
+deployment and preservation through removal. The real installer is never run.
+
+## Standalone MCP placement
+
+The first product with a placement transaction is the standalone Windows x86-64 MCP server. The current release format already identifies one machine installer for it, and Timbre places that file directly into bin. This avoids treating a Timbre setup executable as the installed app or guessing the runtime payload. Only use the library with inert fixtures in an isolated trusted directory. No CLI command writes products.
 
 1. Create a fresh private bin with `mcp::Bin::create`. Reopen a Stagehand fixture with `Bin::open`. Both hold the updater lock until drop. The handle serializes writers and refuses reentry. Release it during downloads and user interaction.
 2. Call `accept` with exact signed bytes, detached hex signature and trusted external floors. This saves an authenticated catalog and advances the local floor before selection. Keep the floor on refusal. On offline restart the catalog must still verify and be current. An empty bin with no cache cannot install offline.
@@ -21,6 +65,6 @@ The record tracks only transactions in this new bin. It is not a general invento
 
 - Agree on one product priority for incompatible newest combinations and automatic-update policy inputs. Compare frozen setup, CLI and Timbre requests. Require signed per-machine command majors and mandatory operations before host-dependent setup. Add generated public payload pins, sizes and archive member metadata from their owner.
 - Move the shared catalog verifier below both consumers. Require a public Backline API for its accepted sequence and digest even after selection refusal. Reverify the highest signed bytes in both stores and require identical runtime version, game, machine and artifacts through resolve, missing and stage. Block stale, conflicting or withdrawn selections. Only an unchanged previously accepted launch can use expired metadata.
-- Bundle the platform verifier and helper. Version request, reply and recovery formats together. Test newer-record refusal before replacing the installed helper. Add complete product-set staging, one lock and journal, failure injection, progress, rollback compatibility with library stamps and process preflight before switching any contract. The products retain library migration.
+- Bundle the platform verifier and helper. Version request, reply and recovery formats together. Test newer-record refusal before replacing the installed helper. Extend the shared acquisition lock to a coordinated placement journal, failure injection, progress, rollback compatibility with library stamps and process preflight before switching any contract. The products retain library migration.
 - Prove directory ownership and Play handoff as described in [game parity](PARITY.md). Never activate a second game writer. Keep the current installer and uninstaller until all callers can switch together.
 - Implement games-only and full removal with preflight across all games and Blender, bundled Blender and client adapters, reference accounting, ordered restoration and explicit remaining-file reports. Preserve nested libraries, archives, link targets, shared dependencies and recovery state. Silent mode must report failures. No upgrade invokes full uninstall. Exercise setup hook exit behavior with the application absent before switching it.

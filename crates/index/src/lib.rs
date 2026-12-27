@@ -37,7 +37,7 @@ pub enum Product {
 
 /// Trusted observations for the products requested in an update. A missing
 /// entry means fresh setup. A development build stays in place.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Installed {
     Release { version: String },
@@ -168,6 +168,11 @@ impl Catalog {
     /// Save this atomically under the updater lock before requesting a product set.
     pub fn kept(&self) -> &[u8] {
         &self.kept
+    }
+
+    /// The exact index and its detached signature for an independent verifier.
+    pub fn signed(&self) -> (&[u8], &str) {
+        split_kept(&self.kept).expect("catalogs retain the verified signature and index")
     }
 
     /// Recover the authenticated floor even when the last index has expired.

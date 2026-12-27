@@ -657,6 +657,7 @@ fn signed_complete_legacy_backline_receipt_migrates_and_removes() {
 #[test]
 #[ignore = "requires detached signed WuWa import in target/copy-review/signed"]
 fn signed_fresh_standalone_borrows_support() {
+    use stagehand::products::{Bin, Request, Runtime};
     if home::spawned() {
         return;
     }
@@ -664,7 +665,69 @@ fn signed_fresh_standalone_borrows_support() {
     for name in [COMPILER, SCHEMA] {
         fs::copy(signed().join(name), lab.bin.join(name)).unwrap();
     }
-    lab.stage(&Operation::install(VERSION));
+    let products = Bin::create(&lab.dir.path().join("products")).unwrap();
+    let stamp = products
+        .accept(
+            &fs::read(signed().join("index.toml")).unwrap(),
+            &fs::read_to_string(signed().join("index.toml.sig")).unwrap(),
+            &[],
+        )
+        .unwrap();
+    let selection = Request {
+        priority: vec![Product::Runtime],
+        runtime: Some(Runtime::fresh(lab.current.target.game)),
+        ..Default::default()
+    };
+    let store = Some(&lab.store);
+    let suite = Request {
+        priority: vec![Product::Runtime, Product::Timbre, Product::Mcp],
+        runtime: selection.runtime,
+        ..Default::default()
+    };
+    let all = products.resolve_set(&suite, store).unwrap();
+    assert_eq!(all.missing_installers, [Product::Timbre, Product::Mcp]);
+    assert_eq!(all.runtime.as_ref().unwrap().version(), VERSION);
+    assert!(all.installers.iter().all(|i| i.version == VERSION));
+    assert!(
+        products
+            .stage_set(
+                &suite,
+                store,
+                &all.revision,
+                &signed(),
+                &Default::default(),
+                |_, _| panic!()
+            )
+            .is_err()
+    );
+    assert!(products.inspect().unwrap().active.is_none());
+    let plan = products.resolve_set(&selection, store).unwrap();
+    assert_eq!(plan.stamp, stamp);
+    assert_ne!(plan.revision, all.revision);
+    assert_eq!(plan.missing_runtime.len(), 3);
+    assert_eq!(plan.runtime.as_ref().unwrap().layout(), Some(Standalone));
+    let stage = |import: &Path| {
+        products.stage_set(
+            &selection,
+            store,
+            &plan.revision,
+            import,
+            &Default::default(),
+            |_, _| panic!(),
+        )
+    };
+    let staged = stage(&signed()).unwrap();
+    assert_eq!(staged.runtime.as_ref().unwrap().version(), VERSION);
+    assert!(
+        products
+            .resolve_set(&selection, store)
+            .unwrap()
+            .missing_runtime
+            .is_empty()
+    );
+    assert_eq!(stage(Path::new("")).unwrap().runtime, staged.runtime);
+    assert!(!lab.bin.join("d3d12.dll").exists());
+    drop(products);
     fs::write(lab.bin.join("dxgi.dll"), b"foreign").unwrap();
     let blocked = game::plan(&lab.store, &lab.current, install(Standalone)).unwrap();
     assert!(native::checkpoint(&blocked).is_err());

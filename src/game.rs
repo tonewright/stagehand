@@ -28,7 +28,7 @@ pub struct Selection {
 
 // Product policy only. Backline validates support and interprets legacy receipts
 // using its original defaults. Never use this choice for an update or handoff.
-fn install_layout() -> RuntimeLayout {
+pub(crate) fn install_layout() -> RuntimeLayout {
     RuntimeLayout::Standalone
 }
 
