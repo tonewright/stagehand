@@ -1,6 +1,5 @@
 //! Shared product lifecycle with Backline as the sole game deployment writer.
 use cap_fs_ext::MetadataExt;
-use serde::Serialize;
 use std::{io, path::Path};
 
 pub use backline_deploy as backline;
@@ -14,15 +13,8 @@ fn identity(dir: &Path) -> io::Result<[u64; 2]> {
     Ok([info.dev(), info.ino()])
 }
 
-fn digest(bytes: &[u8]) -> String {
-    hex::encode(ring::digest::digest(&ring::digest::SHA256, bytes))
-}
-
-fn revision(data: &impl Serialize) -> backline::Result<String> {
-    Ok(digest(
-        &serde_json::to_vec(data).map_err(|_| backline::Error::Record)?,
-    ))
-}
+mod revision;
+use revision::{digest, revision};
 pub use stagehand_index as release;
 pub mod products;
 pub mod removal;

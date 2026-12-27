@@ -1,0 +1,172 @@
+//! One cooperative manager per fresh registration. Never infer authority
+//! from equivalent paths, an existing receipt or a caller's product list.
+use crate::revision::revision;
+use cap_fs_ext::MetadataExt;
+use serde::{Deserialize, Serialize};
+use stagehand::{
+    backline::*,
+    game::{Owner, Selection},
+    native::{self, Checkpoint},
+};
+use std::{
+    env,
+    fs::{self, File, TryLockError},
+    io::{self, Read, Write},
+    path::{Path, PathBuf},
+};
+
+pub(super) struct Registry {
+    pub store: Deployment,
+    pub manager: String,
+    path: PathBuf,
+    _lock: File,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Record {
+    pub format: u32,
+    pub id: String,
+    pub manager: String,
+    pub selection: Target,
+    pub pending: Option<(String, Checkpoint)>,
+}
+
+impl Record {
+    /// The CLI manages exactly one Overtone runtime reference. The external
+    /// manager is checked separately and never provided as a native owner.
+    pub fn current(&self) -> Selection {
+        Selection {
+            id: self.id.clone(),
+            target: self.selection.clone(),
+            owner: Owner::Backline,
+            users: [(self.id.clone(), [native::PROVIDER.to_owned()].into())].into(),
+        }
+    }
+}
+
+fn regular(path: &Path) -> Result<File> {
+    if !path.symlink_metadata()?.is_file() {
+        return Err(Error::Record);
+    }
+    let file = File::open(path)?;
+    if cap_std::fs::Metadata::from_file(&file)?.nlink() != 1 {
+        return Err(Error::Record);
+    }
+    Ok(file)
+}
+
+impl Registry {
+    pub fn open(store: Deployment, manager: String) -> Result<Self> {
+        #[cfg(windows)]
+        let parent = env::var_os("LOCALAPPDATA").map(PathBuf::from);
+        #[cfg(not(windows))]
+        let parent = env::var_os("XDG_STATE_HOME")
+            .map(PathBuf::from)
+            .or_else(|| env::var_os("HOME").map(|p| PathBuf::from(p).join(".local/state")));
+        let parent = parent
+            .filter(|p| p.is_absolute())
+            .ok_or(Error::SharedStoreRequired)?
+            .canonicalize()?;
+        let path = parent.join("stagehand-integrations");
+        let mut options = fs::DirBuilder::new();
+        let builder = &mut options;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        match builder.create(&path) {
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => (),
+            result => result?,
+        }
+        if !path.symlink_metadata()?.is_dir() || path.canonicalize()? != path {
+            return Err(Error::Record);
+        }
+        let lock_path = path.join("manager.lock");
+        let lock = match File::create_new(&lock_path) {
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => regular(&lock_path)?,
+            result => result?,
+        };
+        lock.try_lock().map_err(|e| match e {
+            TryLockError::WouldBlock => Error::Busy,
+            TryLockError::Error(e) => Error::Io(e),
+        })?;
+        Ok(Self {
+            store,
+            manager,
+            path,
+            _lock: lock,
+        })
+    }
+
+    pub fn separate(&self, target: &Target) -> Result<()> {
+        let mut paths = vec![&target.root, &target.library];
+        if let Environment::Proton { prefix, .. } = &target.environment {
+            paths.push(prefix)
+        }
+        for path in paths {
+            let path = path.canonicalize()?;
+            if self.path.starts_with(&path) || path.starts_with(&self.path) {
+                return Err(Error::Blocked);
+            }
+        }
+        Ok(())
+    }
+
+    // Only use the validated ID returned by Backline to construct filenames.
+    fn path(&self, id: &str) -> PathBuf {
+        self.path.join(format!("{id}.json"))
+    }
+    pub fn binding(&self, id: &str) -> Result<(Installation, Record, Status)> {
+        let install = self.store.target(id)?;
+        let mut bytes = Vec::new();
+        let file = match regular(&self.path(install.id())) {
+            Err(Error::Io(e)) if e.kind() == io::ErrorKind::NotFound => return Err(Error::Blocked),
+            result => result?,
+        };
+        file.take(131073).read_to_end(&mut bytes)?;
+        if bytes.len() > 131072 {
+            return Err(Error::Record);
+        }
+        let (record, hash): (Record, String) =
+            serde_json::from_slice(&bytes).map_err(|_| Error::Record)?;
+        if record.format != 1 || record.id != id || hash != revision(&record)? {
+            return Err(Error::Record);
+        }
+        if record.manager != self.manager {
+            return Err(Error::Blocked);
+        }
+        let status = install.status(&Snapshot::capture())?;
+        if status.bindings != [id] || status.placement != record.selection.placement {
+            return Err(Error::Blocked);
+        }
+        Ok((install, record, status))
+    }
+
+    pub fn save(&self, record: &Record, fresh: bool) -> Result<()> {
+        let bytes = serde_json::to_vec(&(record, revision(record)?)).map_err(|_| Error::Record)?;
+        if bytes.len() > 131072 {
+            return Err(Error::Record);
+        }
+        let mut file = tempfile::NamedTempFile::new_in(&self.path)?;
+        file.write_all(&bytes)?;
+        file.as_file().sync_all()?;
+        let path = self.path(&record.id);
+        if fresh {
+            file.persist_noclobber(path)
+        } else {
+            file.persist(path)
+        }
+        .map_err(|e| e.error)?;
+        #[cfg(unix)]
+        File::open(&self.path)?.sync_all()?;
+        Ok(())
+    }
+
+    pub fn forget(&self, install: &Installation) -> Result<()> {
+        install.unregister()?;
+        fs::remove_file(self.path(install.id()))?;
+        Ok(())
+    }
+}

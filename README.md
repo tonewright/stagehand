@@ -1,6 +1,6 @@
 # Stagehand
 
-A shared Rust library and small JSON helper for Overtone and Timbre setup, updates, rollback, recovery and removal. Development only. Use inert disposable layouts. No live installation has been migrated.
+A shared Rust library and local JSON CLI for Overtone and Timbre setup, updates, rollback, recovery and removal. Development only. Use inert disposable layouts. No live installation has been migrated.
 
 See [How Overtone uses the three libraries](docs/OVERTONE.md) for the intended product integration, current gaps and installation defaults.
 
@@ -13,6 +13,19 @@ cargo build --locked
 cargo test --workspace --locked
 cargo clippy --workspace --locked --all-targets -- -D warnings
 ```
+
+## Integrate a mod manager or runner
+
+Use [`stagehand integration`](docs/INTEGRATION.md) for a third-party manager
+or an existing runner such as Proton-Anime. The manager can install, update,
+repair or remove a signed Overtone runtime and point it at an existing mod
+library without starting a game. The runner can request one continuation
+and observe the client. Backline is the Rust deployment library.
+
+Try `python examples/integration.py target/debug/stagehand deploy` after
+building. Append `.exe` to the binary path on Windows. The example uses
+only disposable files. See the [fixture commands](docs/INTEGRATION.md#fixtures)
+for both runner modes and the signed release check.
 
 ## Inspect and plan
 
@@ -30,7 +43,7 @@ The [Windows copy test](docs/COPY-TEST.md) checks refusal of existing occupants,
 
 The [Proton fixtures](docs/PROTON.md) exercise a WuWa-shaped starter and delayed client, plus approval, cancellation, lost replies and companion visibility across release changes in Backline Example. The normal build uses guarded registration reads and bound launches.
 
-The CLI reads one JSON request from stdin (up to 64 KiB), emits one versioned result or error on stdout and exits nonzero on failure. For example, from a scratch folder containing an inert layout, pipe this request to the built helper.
+With no arguments the read-only CLI reads one JSON request from stdin (up to 64 KiB), emits one versioned result or error on stdout and exits nonzero on failure. For example, from a scratch folder containing an inert layout, pipe this request to the built helper.
 
 ```json
 {"version":1,"command":"discover","game":"wuwa","sources":{"manual":["./fixture"]}}
@@ -40,7 +53,7 @@ Use `wuwa` or `zzz`. The library's `discovery::Sources` accepts a recorded root,
 
 Each physical result keeps its verified Steam routes in `steam`. Save the chosen route's `identity` and resolve it with `Survey::steam_route` on a fresh survey from trusted sources. A changed or missing app, library, destination or default prefix identity invalidates that choice. `steam_folder_hint` alone supplies no launch route. Actual Steam options and prefix mappings still require independent checks.
 
-For registered native or Proton fixtures, `game::inspect`, `plan` and `recheck` take a caller-opened Backline store and a selection. The matching CLI command is `review` with version 1, an absolute existing fixture `store`, `selection` (Backline id, target, owner and users by binding ID), `operation` and optional previous `revision`. Backline may create lock files in its store. These calls never register, stage, write settings, start a process or change a game or library. Successful review can report blockers. There is no game apply command.
+For registered native or Proton fixtures, `game::inspect`, `plan` and `recheck` take a caller-opened Backline store and a selection. The matching CLI command is `review` with version 1, an absolute existing fixture `store`, `selection` (Backline id, target, owner and users by binding ID), `operation` and optional previous `revision`. Backline may create lock files in its store. These calls never register, stage, write settings, start a process or change a game or library. Successful review can report blockers. Use the separate integration mode for approved changes to its own registrations.
 
 Game actions are `inspect`, `install` or `ensure` with a release, `repair` and `retire` with a product. Use `Operation::install(release)` or `{"action":"install","release":"26.1224.0"}` for fresh Standalone and `ensure` for an existing receipt. Check the returned bindings, blockers and ordered steps. Ready explicit WuWa and ZZZ plans include both file inventories under `deployment.local`. The shared [native checkpoint](src/native.rs) requires these inventories. Use `cargo test --locked --test parity signed_native -- --ignored` with the [signed fixture](docs/ONE-WAY-IN.md#reproduction) to exercise interruption, repair and removal for both games in one updater bin.
 
