@@ -33,18 +33,25 @@ fn require_pending(install: &Installation, saved: &Checkpoint, prior: &Status) -
     {
         return Err(Error::Stale);
     }
-    // Older journals and signed checkpoints may lack the pair. The prior
-    // status hash and the exact approved revision remain mandatory.
-    if let Some(pair) = pending.origins {
-        let expected = saved.origins.clone().unwrap_or_else(|| PendingOrigins {
-            before: prior.origin(),
-            after: saved.release.clone().map(RuntimeOrigin::Signed),
-        });
-        if pair != expected {
-            return Err(Error::Stale);
-        }
+    let expected = saved.origins.clone().unwrap_or_else(|| PendingOrigins {
+        before: prior.origin(),
+        after: saved.release.clone().map(RuntimeOrigin::Signed),
+    });
+    check_pending_origins(&expected, pending.origins.as_ref())
+}
+
+fn check_pending_origins(expected: &PendingOrigins, actual: Option<&PendingOrigins>) -> Result<()> {
+    // Only signed deployments predate journal origins. A missing pair
+    // cannot identify a development build, even with identical file bytes.
+    use RuntimeOrigin::Signed;
+    match actual {
+        Some(pair) if pair == expected => Ok(()),
+        None => match (&expected.before, &expected.after) {
+            (Some(Signed(_)), None | Some(Signed(_))) | (None, Some(Signed(_))) => Ok(()),
+            _ => Err(Error::Stale),
+        },
+        _ => Err(Error::Stale),
     }
-    Ok(())
 }
 
 fn exclusive(selection: &Selection, status: &Status) -> Result<()> {
@@ -374,4 +381,47 @@ pub fn recover(store: &Deployment, current: &Selection, saved: &Checkpoint) -> R
         return Err(Error::Stale);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_signed_work_can_recover_without_journal_origins() {
+        let signed = Some(RuntimeOrigin::Signed("26.1224.0".into()));
+        let dev = |byte: &str| {
+            Some(RuntimeOrigin::Development(
+                serde_json::from_value(byte.repeat(64).into()).unwrap(),
+            ))
+        };
+        let pair = |before, after| PendingOrigins { before, after };
+        for legacy in [
+            pair(None, signed.clone()),
+            pair(signed.clone(), signed.clone()),
+            pair(signed.clone(), None),
+        ] {
+            check_pending_origins(&legacy, None).unwrap();
+        }
+        let switch = pair(dev("a"), dev("b"));
+        for expected in [
+            pair(None, dev("a")),
+            pair(dev("a"), None),
+            pair(signed.clone(), dev("a")),
+            pair(dev("a"), signed),
+            switch.clone(),
+        ] {
+            check_pending_origins(&expected, Some(&expected)).unwrap();
+            assert!(matches!(
+                check_pending_origins(&expected, None),
+                Err(Error::Stale)
+            ));
+        }
+        for wrong in [pair(dev("b"), dev("b")), pair(dev("a"), dev("a"))] {
+            assert!(matches!(
+                check_pending_origins(&switch, Some(&wrong)),
+                Err(Error::Stale)
+            ));
+        }
+    }
 }

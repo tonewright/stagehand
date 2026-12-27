@@ -165,11 +165,16 @@ save `native::checkpoint` with the host evidence and revalidate through
 `Bin::apply_runtime_change`. Ordinary Ensure cannot silently switch origins.
 
 After a lost reply use `open_for_recovery` on that ID. Stagehand compares
-both runtime origins against the pending journal when available. Legacy
-signed evidence still requires the exact status, target, physical directory
-and revision. A committed change requires generation, last revision,
-guarded origin, file and ownership readback. Recovery, final removal and
-saved session observation do not need the producer.
+both runtime origins against the pending journal. Only legacy signed work
+may lack the pair and still requires the exact status, target, physical
+directory and revision. If either side is a development build, preserve
+the journal and stop on missing or mismatched origins.
+
+Use the reviewed plan's `changed` flag. An identity change can write no
+files and still commit. Verify generation advanced exactly once, the last
+revision matches, and the guarded origin, files and ownership match the
+checkpoint. Recovery, final removal and saved session observation do not
+need the producer.
 
 ### Portable test
 
