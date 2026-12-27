@@ -110,6 +110,10 @@ shipping deployment can switch owners.
 
 ## Joint Overtone and Timbre cutover
 
+**Deferred.** Keep both hosts and all existing product code in place until
+the product transactions pass parity checks and a cutover is approved.
+The isolated runtime trial covers neither Timbre setup nor full uninstall.
+
 First exercise the [product transaction](PRODUCTS.md) with a host that can
 prove the selected destination, idle state, executable trust and installed
 result after setup. Run the same inventory and signed index through both
@@ -117,8 +121,8 @@ callers. Compare selections, declined updates, failed staging and recovery
 after a lost answer. Keep signed release builds and development builds
 distinct. An installer digest does not identify an installed writer.
 
-Replace and delete duplicate logic together in the owning product repository.
-The following boundaries use the Overtone `c0ac74aca` tree.
+The following candidates for a future joint switch use the Overtone
+`c0ac74aca` tree.
 
 | Existing code | Move to Stagehand when both callers pass | Keep with the host |
 | --- | --- | --- |
@@ -131,7 +135,11 @@ process. A successful spawn cannot clear a pending product transaction.
 Keep the current update and uninstall hooks until the platform adapter can
 report settled state after restart. Never start the old writer after a
 shared operation fails. Remove an old path only after checking its last
-caller, including background updates, CLI, setup and recovery.
+caller, including background updates, CLI, setup and recovery. Trace
+Overtone's Play redeploy, runtime tools, guarded placement, sounding and
+handoff. Trace Timbre's Play and settings commands, startup and hourly
+checks, payload fetches, AI app server refresh and uninstall. Keep legacy
+writers excluded before any host starts using the shared deployment path.
 
 ## Remaining integration work
 

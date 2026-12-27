@@ -2,7 +2,7 @@
 use super::*;
 use stagehand::{
     native::{self, Outcome},
-    products::{self, Bin, Build, Inventory, Platform, Request, Runtime, SetAction},
+    products::{self, Bin, Inventory, Platform, Request, Runtime, SetAction},
     release::Product,
     removal,
 };
@@ -16,12 +16,10 @@ impl Platform for Fixture {
             timbre: None,
             library: Default::default(),
             remaining: Default::default(),
+            cleanup: None,
         })
     }
     fn trusted(&mut self, _: Product, _: &Path) -> bool {
-        panic!("runtime only")
-    }
-    fn timbre(&mut self, _: Option<(&Build, &Path)>) -> std::result::Result<(), products::Error> {
         panic!("runtime only")
     }
 }

@@ -77,9 +77,9 @@ server can then be restored offline if the signed catalog still permits it.
 
 1. Supply a trusted `Platform` with an inventory lease covering the operation.
    Its inspection identifies the installation, revision of external consumers,
-   current Timbre release, library stamps and remaining references. Refuse
+   installed Timbre image, library stamps and remaining references. Refuse
    busy or unknown activity and unresolved setup. Include any relevant
-   change in host evidence in the revision, excluding the version field
+   change in host evidence in the revision, excluding the image
    reported separately. An absent installation still has a stable destination.
 2. After `stage_set`, call `plan_set` with `SetAction::Activate` and the
    acquisition revision. Review the exact before and after products and
@@ -104,16 +104,66 @@ server can then be restored offline if the signed catalog still permits it.
    must honor the shared lock and pending state. There is no system-wide
    atomic rename across an external setup and a server.
 5. `Rollback` requires the previous complete set, identical membership,
-   cached packages, fresh signed eligibility and compatible library stamps.
+   cached packages, fresh signed eligibility, compatible library stamps and
+   platform proof of downgrade support.
    `Remove` is the final product phase only, after the host has finished game
    and integration cleanup and verified that no consumers remain. It retains
    backups and Backline's cache. An upgrade never invokes removal.
 
-Run `cargo test --locked --lib products::transaction_tests` for install,
-upgrade, offline rollback, preservation, refusal and lost replies during
-upgrade, rollback and removal. The
-adapter in these tests installs only an inert version marker. No system
-installer is started.
+## Windows host parity
+
+The [setup handoff](../src/products/setup.rs) models the per-user Windows
+contract at Overtone `c0ac74aca`. It never starts a process. The host
+supplies `Platform::qualify_timbre` for the precise operation, signed package
+and selected destination. It must independently prove the expected installed
+executable's path, version, length, SHA-256 and writer eligibility. A missing
+proof blocks the operation. Stagehand reads the executable itself and
+compares its bytes at review, apply and settlement. Previously recorded
+Timbre sets lacking an installed identity cannot be opened as verified sets.
+Preserve any old journals for separate recovery.
+
+- **Existing app.** Inspect the actual installation. Call `stage_adoption`
+  with its matching eligible package, even when a newer row is available.
+  Review and apply `SetAction::AdoptTimbre`. This enrolls the existing
+  app without setup, game writes or a server change. It cannot adopt an
+  arbitrary MCP binary or infer a legacy bin's ownership.
+- **Fresh setup.** The current external NSIS setup precedes onboarding.
+  Enroll its independently verified result. An adapter supporting a reviewed
+  `Fresh` task must provide equivalent controls. No update flags are supplied.
+- **Update.** Verify that the running app is an updatable release and the
+  destination is its own verified installation. Stagehand uses the unique
+  signed machine row to copy the cached package into a private
+  `installing-<pid>-<nanos>` directory under its original basename. The
+  adapter receives that working directory and the raw command tail
+  `/P /UPDATE /R /HERE /D=<installed executable parent>`. Keep the final
+  argument unquoted even with spaces. Revalidate the actual launchable
+  file. Keep the helper and writer exclusion alive through setup, the old
+  app exit and any restarted app. Do not rely on spawn success. The private
+  launch copy remains available after dispatch. Cleanup is deferred.
+- **Rollback.** Require the saved installed identity and an explicit
+  platform downgrade implementation. The ordinary update arguments are
+  withheld. Neither an old installer signature nor a retained server backup
+  proves safe writer behavior.
+- **Final app removal.** Require no remaining references and independently
+  established full cleanup in the inventory. The adapter receives only
+  `AppTask::RemoveApp`. It must refuse if it cannot remove just the app.
+  Never recursively invoke the legacy everything hook against a managed bin.
+
+For comparison with the existing NSIS hook, [`Cleanup::from_timbre`](../src/removal.rs)
+reads the inner cleanup exit and its fresh UTF-16LE CRLF report. A zero exit
+with leftover lines is partial. An empty games-only report does not authorize
+full retirement. Game or Blender activity (3 or 4) requires a new preflight.
+Usage errors (2), a failed report after possible cleanup (5), malformed or
+missing output and other failures all block automatic completion. Treat
+leftover lines as display text. A host must verify the inventory again even
+when the report is empty.
+
+Run `cargo test --locked --lib products::transaction_tests` for the inert
+Windows policy fixtures on either OS. The fixtures use a test key,
+synthetic packages and byte markers. Real NSIS completion, restart exclusion,
+platform signature and downgrade verification, app-only removal and Linux
+AppImage replacement remain unverified. The Windows policy is not a Linux
+installer.
 
 ## Standalone MCP placement
 
@@ -130,7 +180,7 @@ Ordinary update selection uses the installed numeric versions as lower bounds wh
 
 The tests also exercise contention between two Stagehand processes, copied and hard-linked records, and interrupted removal when another file has appeared at the destination. Recovery retains the journal and both files in that case.
 
-The record tracks only transactions in this new bin. Discovery and adoption of pre-existing product installations remain separate work. This prototype assumes cooperative writers and a trusted parent and state directory. It does not defend against hostile concurrent path swaps, test power loss or claim durable directory flushes. Locks against existing product implementations, held executable replacement, real ACL denial, full disks, cleanup of orphaned staging files and cache eviction remain unverified.
+The record tracks only transactions in this new bin. Discovery and adoption of pre-existing MCP installations remain separate work. This prototype assumes cooperative writers and a trusted parent and state directory. It does not defend against hostile concurrent path swaps, test power loss or claim durable directory flushes. Locks against existing product implementations, held executable replacement, real ACL denial, full disks, cleanup of orphaned staging files and cache eviction remain unverified.
 
 ## Integration sequence
 

@@ -33,6 +33,9 @@ pub struct ProductSet {
     pub mcp: Option<Build>,
     /// Identity of the signed setup package, never an extracted executable.
     pub timbre: Option<Build>,
+    /// Independently qualified installed image. Never infer this from setup.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<AppImage>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -42,24 +45,39 @@ pub struct Inventory {
     pub target: String,
     /// Host evidence for all other consumers, contracts and activity.
     pub revision: String,
-    /// Independently observed installed version, not the setup filename.
-    pub timbre: Option<String>,
+    /// Exact image observed at the selected destination after writer checks.
+    pub timbre: Option<AppImage>,
     pub library: Contracts,
     pub remaining: BTreeSet<String>,
+    /// Required before final retirement of a managed app. Include the
+    /// identities of all checked bindings and integrations in revision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cleanup: Option<crate::removal::Cleanup>,
 }
 
 /// The host holds its inventory lease across the call. Inspect must refuse
 /// unknown or busy writers, games and pending setup. A launch is not success.
-/// Never run an uninstaller as an update. None means explicit final removal.
+/// A helper must survive the old app and exclude writers through restart.
 pub trait Platform {
     fn inspect(&mut self) -> Result<Inventory>;
     fn trusted(&mut self, product: Product, package: &Path) -> bool;
-    fn timbre(&mut self, setup: Option<(&Build, &Path)>) -> Result<()>;
+    /// Read-only, trusted installer-to-writer proof for this operation and
+    /// destination. Rollback additionally requires proven downgrade support.
+    fn qualify_timbre(&mut self, _operation: AppOperation, _package: &Build) -> Result<AppImage> {
+        Err(Error::Untrusted)
+    }
+    fn timbre(&mut self, _task: AppTask<'_>) -> Result<()> {
+        Err(Error::Untrusted)
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub enum SetAction {
-    Activate { acquisition: String },
+    Activate {
+        acquisition: String,
+    },
+    /// Enroll an independently qualified existing app. No setup or swap.
+    AdoptTimbre,
     Rollback,
     Remove,
 }
@@ -70,6 +88,7 @@ pub struct SetPlan {
     pub before: ProductSet,
     pub after: ProductSet,
     pub inventory: Inventory,
+    pub setup: Option<SetupReview>,
     pub stamp: Option<Stamp>,
     #[serde(skip)]
     intent: String,
@@ -115,14 +134,14 @@ impl From<&Record> for SetStatus {
     }
 }
 
-fn live<'a>(index: &'a Catalog, product: Product, version: &str) -> Result<&'a Release> {
+pub(super) fn live<'a>(index: &'a Catalog, product: Product, version: &str) -> Result<&'a Release> {
     index
         .releases()
         .find(|row| row.product == product && row.version == version)
         .ok_or(release::Error::Incompatible.into())
 }
 
-fn build(version: &str, file: &release::Artifact) -> Build {
+pub(super) fn build(version: &str, file: &release::Artifact) -> Build {
     Build {
         version: version.into(),
         sha256: file.sha256.to_ascii_lowercase(),
@@ -135,13 +154,33 @@ fn valid_digest(s: &str) -> bool {
 }
 
 impl ProductSet {
+    fn same_members(&self, other: &Self) -> bool {
+        self.runtime.is_some() == other.runtime.is_some()
+            && self.mcp.is_some() == other.mcp.is_some()
+            && self.timbre.is_some() == other.timbre.is_some()
+    }
+
     fn valid(&self) -> bool {
-        self.mcp.iter().chain(&self.timbre).all(|b| {
-            valid_digest(&b.sha256) && b.size > 0 && b.size <= LIMIT && !b.version.is_empty()
-        }) && self
-            .runtime
-            .as_ref()
-            .is_none_or(|r| valid_digest(&r.manifest) && !r.version.is_empty())
+        self.image.as_ref().map(|i| i.build.version.as_str()) == self.timbre_version()
+            && self
+                .image
+                .as_ref()
+                .is_none_or(|i| i.executable.is_absolute())
+            && self
+                .mcp
+                .iter()
+                .chain(&self.timbre)
+                .chain(self.image.iter().map(|i| &i.build))
+                .all(|b| {
+                    valid_digest(&b.sha256)
+                        && b.size > 0
+                        && b.size <= LIMIT
+                        && !b.version.is_empty()
+                })
+            && self
+                .runtime
+                .as_ref()
+                .is_none_or(|r| valid_digest(&r.manifest) && !r.version.is_empty())
     }
     fn timbre_version(&self) -> Option<&str> {
         self.timbre.as_ref().map(|b| b.version.as_str())
@@ -174,12 +213,15 @@ impl State {
                 || self.active != record.current.mcp
                 || record.target.trim().is_empty()
                 || !record.current.valid()
-                || record.previous.as_ref().is_some_and(|p| !p.valid())
+                || record
+                    .previous
+                    .as_ref()
+                    .is_some_and(|p| !p.valid() || !p.same_members(&record.current))
                 || record.pending.as_ref().is_some_and(|p| {
                     !p.after.valid()
                         || !valid_digest(&p.revision)
                         || p.inventory.target != record.target
-                        || p.inventory.timbre.as_deref() != record.current.timbre_version()
+                        || p.inventory.timbre != record.current.image
                 }))
         {
             return Err(Error::Conflict);
@@ -291,6 +333,10 @@ impl Bin {
             let tracked = match product {
                 Product::Runtime => before.runtime.as_ref().map(|r| r.version.as_str()),
                 Product::Mcp => before.mcp.as_ref().map(|b| b.version.as_str()),
+                Product::Timbre if matches!(action, SetAction::AdoptTimbre) => inventory
+                    .timbre
+                    .as_ref()
+                    .map(|app| app.build.version.as_str()),
                 Product::Timbre => before.timbre_version(),
             };
             match installed {
@@ -300,13 +346,32 @@ impl Bin {
         }) {
             return Err(Error::Stale);
         }
-        if before.timbre_version() != inventory.timbre.as_deref() {
+        if !matches!(action, SetAction::AdoptTimbre) && before.image != inventory.timbre {
             return Err(Error::Stale);
         }
-        let after = match &action {
+        let mut after = match &action {
+            SetAction::AdoptTimbre => {
+                if before.image.is_some() {
+                    return Err(Error::Conflict);
+                }
+                let app = inventory.timbre.as_ref().ok_or(Error::Stale)?;
+                let index = self.catalog(&state, &request.floors)?;
+                let row = live(&index, Product::Timbre, &app.build.version)?;
+                let file = row.installer(MACHINE).ok_or(release::Error::Incompatible)?;
+                ProductSet {
+                    timbre: Some(build(&row.version, file)),
+                    image: Some(app.clone()),
+                    ..before.clone()
+                }
+            }
             SetAction::Remove => {
                 if !inventory.remaining.is_empty() {
                     return Err(Error::Shared);
+                }
+                if before.image.is_some()
+                    && inventory.cleanup != Some(crate::removal::Cleanup::Complete)
+                {
+                    return Err(Error::Conflict);
                 }
                 ProductSet::default()
             }
@@ -339,16 +404,27 @@ impl Bin {
                 next
             }
         };
-        if !matches!(action, SetAction::Remove) {
-            self.verify_set(&state, &after, request, store, &inventory.library)?;
-        }
         if before.timbre_version() == after.timbre_version() && before.timbre != after.timbre {
             return Err(Error::Conflict);
         }
-        let intent = crate::revision(&(&self.root, &state, &action, request))?;
+        let index = if matches!(action, SetAction::Remove) {
+            None
+        } else {
+            Some(self.catalog(&state, &request.floors)?)
+        };
+        let setup = self.review_setup(&action, &before, &mut after, index.as_ref(), host)?;
+        setup::check_image(inventory.timbre.as_ref(), after.image.as_ref())?;
+        if !after.valid() {
+            return Err(Error::Conflict);
+        }
+        if let Some(index) = &index {
+            self.verify_set(&state, &after, request, store, &inventory.library, index)?;
+        }
+        let intent = crate::revision(&(&self.root, &state, &action, request, &setup))?;
         let revision = state.set_revision(&intent, &before, &inventory, &after)?;
         Ok(SetPlan {
             intent,
+            setup,
             action,
             before,
             after,
@@ -364,8 +440,8 @@ impl Bin {
         request: &Request,
         store: Option<&Deployment>,
         library: &Contracts,
+        index: &Catalog,
     ) -> Result<()> {
-        let index = self.catalog(state, &request.floors)?;
         let mut contracts = request.pinned.clone();
         for installed in request.installed.values() {
             if let Installed::Development { contracts: dev } = installed {
@@ -390,7 +466,7 @@ impl Bin {
         };
         for (product, package) in [(Product::Mcp, &after.mcp), (Product::Timbre, &after.timbre)] {
             if let Some(b) = package {
-                let row = live(&index, product, &b.version)?;
+                let row = live(index, product, &b.version)?;
                 agree(row)?;
                 let file = row.installer(MACHINE).ok_or(release::Error::Incompatible)?;
                 if build(&row.version, file) != *b {
@@ -406,7 +482,7 @@ impl Bin {
             }
         }
         if let Some(rt) = &after.runtime {
-            let row = live(&index, Product::Runtime, &rt.version)?;
+            let row = live(index, Product::Runtime, &rt.version)?;
             agree(row)?;
             if crate::revision(row)? != rt.manifest {
                 return Err(Error::Stale);
@@ -476,6 +552,7 @@ impl Bin {
             }
         }
         let mut server = None;
+        let mut launch = None;
         for (product, before, after) in [
             (Product::Mcp, &plan.before.mcp, &plan.after.mcp),
             (Product::Timbre, &plan.before.timbre, &plan.after.timbre),
@@ -491,6 +568,13 @@ impl Bin {
                 b.check(&bytes)?;
                 if product == Product::Mcp {
                     server = Some(staged(&self.root, &bytes)?);
+                } else if !matches!(plan.action, SetAction::AdoptTimbre) {
+                    let name = plan
+                        .setup
+                        .as_ref()
+                        .and_then(|s| s.filename.as_deref())
+                        .ok_or(Error::Conflict)?;
+                    launch = Some(self.setup_copy(name, b, &bytes, host)?);
                 }
             }
         }
@@ -516,6 +600,15 @@ impl Bin {
             previous: None,
             pending: None,
         });
+        if matches!(plan.action, SetAction::AdoptTimbre) {
+            // Metadata only. Never invoke setup or replace the observed image.
+            record.current = plan.after;
+            record.previous = None;
+            state.previous = None;
+            state.generation += 1;
+            self.save(&state)?;
+            return Ok(Outcome::Committed);
+        }
         record.pending = Some(Change {
             intent: plan.intent,
             inventory: plan.inventory.clone(),
@@ -532,18 +625,35 @@ impl Bin {
                 file.persist_noclobber(active).map_err(|e| e.error)?;
             }
         }
-        if plan.before.timbre != plan.after.timbre {
-            let path = plan.after.timbre.as_ref().map(|b| self.package(&b.sha256));
-            let setup = plan.after.timbre.as_ref().zip(path.as_deref());
-            if let Some((b, path)) = setup {
-                b.check(&read(path, LIMIT)?)?;
-            }
+        if let Some(review) = &plan.setup {
             // The inspected destination and ownership must still match even
             // if replacing the server was slow or triggered a process start.
             if host.inspect()? != plan.inventory {
                 return Err(Error::Stale);
             }
-            host.timbre(setup)?;
+            setup::check_image(plan.before.image.as_ref(), plan.after.image.as_ref())?;
+            if review.operation == AppOperation::RemoveApp {
+                host.timbre(AppTask::RemoveApp(
+                    plan.before.image.as_ref().ok_or(Error::Conflict)?,
+                ))?;
+            } else {
+                let package = plan.after.timbre.as_ref().ok_or(Error::Conflict)?;
+                let expected = plan.after.image.as_ref().ok_or(Error::Conflict)?;
+                let dir = launch.ok_or(Error::Conflict)?;
+                let file = dir
+                    .path()
+                    .join(review.filename.as_ref().ok_or(Error::Conflict)?);
+                package.check(&read(&file, LIMIT)?)?;
+                // A surviving helper may still need the setup after a lost reply.
+                let cwd = dir.keep();
+                host.timbre(AppTask::Setup {
+                    review,
+                    package,
+                    file: &file,
+                    cwd: &cwd,
+                    expected,
+                })?;
+            }
         }
         self.settle(host, approved)
     }
@@ -602,20 +712,18 @@ impl Bin {
                 .check(&read(&old, LIMIT)?)?;
         }
         let landed = matches(&after.mcp) && moved == (swap && before.mcp.is_some());
-        let installed = inventory.timbre.as_deref();
-        let result = if landed && installed == after.timbre_version() {
+        let installed = inventory.timbre.as_ref();
+        setup::check_image(installed, before.image.as_ref().or(after.image.as_ref()))?;
+        let result = if landed && installed == after.image.as_ref() {
             // No rollback may silently uninstall a newly added product.
-            let same_members = before.runtime.is_some() == after.runtime.is_some()
-                && before.mcp.is_some() == after.mcp.is_some()
-                && before.timbre.is_some() == after.timbre.is_some();
-            record.previous = same_members.then(|| before.clone());
+            record.previous = before.same_members(after).then(|| before.clone());
             record.current = change.after;
             state.active = record.current.mcp.clone();
             state.previous = None;
             state.generation += 1;
             Outcome::Committed
         } else {
-            if installed != before.timbre_version() {
+            if installed != before.image.as_ref() {
                 return Err(Error::Conflict);
             }
             // Undo only the exact attempted server, never a new occupant.

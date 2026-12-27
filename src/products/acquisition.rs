@@ -332,6 +332,34 @@ impl Bin {
         self.apply(action, context, approved, &bytes, trusted)
     }
 
+    pub(super) fn cache_installer(
+        &self,
+        product: Product,
+        file: &Artifact,
+        download: Option<&[u8]>,
+        mut trusted: impl FnMut(Product, &Path) -> bool,
+    ) -> Result<PathBuf> {
+        let path = self.package(&file.sha256);
+        let staged = if regular(&path)? {
+            None
+        } else {
+            let bytes = download.ok_or(Error::Conflict)?;
+            file.check(bytes)?;
+            Some(staged(&self.root, bytes)?)
+        };
+        let candidate = staged.as_ref().map_or(path.as_path(), |t| t.path());
+        file.check(&read(candidate, file.size)?)?;
+        if !trusted(product, candidate) {
+            return Err(Error::Untrusted);
+        }
+        file.check(&read(candidate, file.size)?)?;
+        if let Some(temp) = staged {
+            temp.persist_noclobber(&path).map_err(|e| e.error)?;
+        }
+
+        Ok(path)
+    }
+
     /// Download outside the lock. Supply the returned missing installer
     /// bytes by product, and Backline's named files in a private import.
     /// No partial set is returned. Verified cache entries survive a retry.
@@ -352,23 +380,12 @@ impl Bin {
         let mut paths = BTreeMap::new();
         for entry in &plan.installers {
             let file = &entry.file;
-            let path = self.package(&file.sha256);
-            let staged = if regular(&path)? {
-                None
-            } else {
-                let bytes = downloads.get(&entry.product).ok_or(Error::Conflict)?;
-                file.check(bytes)?;
-                Some(staged(&self.root, bytes)?)
-            };
-            let candidate = staged.as_ref().map_or(path.as_path(), |t| t.path());
-            file.check(&read(candidate, file.size)?)?;
-            if !trusted(entry.product, candidate) {
-                return Err(Error::Untrusted);
-            }
-            file.check(&read(candidate, file.size)?)?;
-            if let Some(temp) = staged {
-                temp.persist_noclobber(&path).map_err(|e| e.error)?;
-            }
+            let path = self.cache_installer(
+                entry.product,
+                file,
+                downloads.get(&entry.product).map(Vec::as_slice),
+                &mut trusted,
+            )?;
             paths.insert(entry.product, path);
         }
         if let (Some(target), Some(expected)) = (request.runtime, &plan.runtime) {

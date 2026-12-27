@@ -68,4 +68,10 @@ For an update use `Catalog::select_update` or include `installed` in the same re
 
 ## Product acquisition and placement
 
+The [Windows host contract](docs/PRODUCTS.md#windows-host-parity) separates
+signed installer identity from the installed executable. It covers reviewed
+adoption, private setup copies, interrupted changes and cleanup reports.
+Host switching and code removal remain deferred. No platform installer is
+bundled or run by Stagehand.
+
 Use [products::Bin](src/products.rs) for a shared updater lock, signed catalog and [package staging](src/products/acquisition.rs). Stagehand selects matching runtime, Timbre and MCP releases. Backline independently verifies the same signed bytes and stages the game runtime. The host supplies downloads and platform trust. `plan_set`, `apply_set` and `recover_set` coordinate a cached runtime selection, MCP replacement and a host-provided Timbre setup adapter. The product transaction tests use inert files. The first coordinated change upgrades the private bin record and prevents independent MCP changes. See [product boundaries and next steps](docs/PRODUCTS.md).

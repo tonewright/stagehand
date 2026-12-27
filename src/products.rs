@@ -1,6 +1,7 @@
 //! Shared verified acquisition and coordinated product changes in a private bin.
 //! No CLI mutation surface. This pilot requires a trusted, cooperating caller and store.
 mod acquisition;
+mod setup;
 mod transaction;
 use crate::{
     digest, identity,
@@ -9,6 +10,7 @@ use crate::{
 pub use acquisition::{Acquisition, Installer, Request, Runtime, Staged};
 use cap_fs_ext::MetadataExt;
 use serde::{Deserialize, Serialize};
+pub use setup::{AppImage, AppOperation, AppTask, SetupReview};
 use std::{
     collections::BTreeSet,
     fs::{self, File},

@@ -12,6 +12,8 @@ struct Host {
 
 impl Host {
     fn new(base: &Path) -> Self {
+        let directory = base.join("selected app");
+        fs::create_dir_all(&directory).unwrap();
         Self {
             inventory: Inventory {
                 target: "fixture app".into(),
@@ -19,10 +21,21 @@ impl Host {
                 timbre: None,
                 library: Contracts::new(),
                 remaining: BTreeSet::new(),
+                cleanup: None,
             },
             mode: "normal",
             calls: 0,
-            installed: base.join("fixture-app"),
+            installed: directory.join("timbre.exe"),
+        }
+    }
+    fn image(&self, version: &str, bytes: &[u8]) -> AppImage {
+        AppImage {
+            executable: self.installed.clone(),
+            build: Build {
+                version: version.into(),
+                size: bytes.len() as u64,
+                sha256: digest(bytes),
+            },
         }
     }
 }
@@ -34,7 +47,11 @@ impl Platform for Host {
         }
         let mut i = self.inventory.clone();
         i.timbre = if regular(&self.installed)? {
-            Some(fs::read_to_string(&self.installed)?)
+            let raw = fs::read_to_string(&self.installed)?;
+            Some(self.image(
+                raw.split_whitespace().next().unwrap_or_default(),
+                raw.as_bytes(),
+            ))
         } else {
             None
         };
@@ -45,18 +62,61 @@ impl Platform for Host {
         if self.mode == "changed" {
             self.inventory.revision = "two".into();
         }
+        if self.mode == "alter copy" && path.extension().is_some_and(|ext| ext == "exe") {
+            fs::write(path, "altered").unwrap();
+        }
         self.mode != "bad" || p != Timbre
     }
-    fn timbre(&mut self, setup: Option<(&Build, &Path)>) -> Result<()> {
+    fn qualify_timbre(&mut self, op: AppOperation, package: &Build) -> Result<AppImage> {
+        if self.mode == "unqualified" || self.mode == "no downgrade" && op == AppOperation::Rollback
+        {
+            return Err(Error::Untrusted);
+        }
+        Ok(self.image(&package.version, package.version.as_bytes()))
+    }
+    fn timbre(&mut self, setup: AppTask<'_>) -> Result<()> {
         self.calls += 1;
         if self.mode == "before" {
             return Err(Error::Recovery);
         }
-        if let Some((b, path)) = setup {
-            assert_eq!(fs::read_to_string(path)?, format!("setup {}", b.version));
-            fs::write(&self.installed, &b.version)?;
-        } else {
-            fs::remove_file(&self.installed)?;
+        match setup {
+            AppTask::Setup {
+                review,
+                package,
+                file,
+                cwd,
+                expected,
+            } => {
+                assert_eq!(expected.executable, self.installed);
+                assert_eq!(file.parent(), Some(cwd));
+                assert!(
+                    cwd.file_name()
+                        .unwrap()
+                        .to_str()
+                        .unwrap()
+                        .starts_with("installing-")
+                );
+                assert_eq!(
+                    file.file_name().unwrap().to_str().unwrap(),
+                    format!("Fixture {}.exe", package.version)
+                );
+                assert_eq!(
+                    fs::read_to_string(file)?,
+                    format!("setup {}", package.version)
+                );
+                assert_eq!(
+                    review.raw_arguments,
+                    (review.operation == AppOperation::Update).then(|| format!(
+                        "/P /UPDATE /R /HERE /D={}",
+                        self.installed.parent().unwrap().display()
+                    ))
+                );
+                fs::write(&self.installed, &package.version)?;
+            }
+            AppTask::RemoveApp(image) => {
+                assert_eq!(&self.installed, &image.executable);
+                fs::remove_file(&self.installed)?;
+            }
         }
         if self.mode == "after" {
             return Err(Error::Recovery);
@@ -68,9 +128,10 @@ impl Platform for Host {
 fn catalog(bin: &Bin, sequence: u32, withdrawn: bool) {
     let mut index = format!("format=1\nsequence={sequence}\nexpires=\"9999-12-31\"\n");
     for n in 1..=sequence.min(2) {
+        let name = format!("Fixture 1.0.{n}.exe");
         for (product, name, word) in [
             ("mcp", ACTIVE, "server"),
-            ("timbre", "Timbre-setup.exe", "setup"),
+            ("timbre", name.as_str(), "setup"),
         ] {
             let data = format!("{word} 1.0.{n}");
             index.push_str(&format!(
@@ -190,6 +251,7 @@ fn paired_install_upgrade_offline_rollback_and_final_removal() {
         Err(Error::Shared)
     ));
     h.inventory.remaining.clear();
+    h.inventory.cleanup = Some(crate::removal::Cleanup::Complete);
     let remove = bin.plan_set(SetAction::Remove, &req, None, &mut h).unwrap();
     run(&bin, &req, &remove, &mut h).unwrap();
     assert!(!h.installed.exists() && !bin.root.join(ACTIVE).exists());
@@ -201,7 +263,7 @@ fn failed_prompts_and_stale_inventory_do_not_start_setup() {
     let (d, bin, _) = fixture();
     let mut h = Host::new(d.path());
     let (req, first) = prepare(&bin, 1, &mut h);
-    for mode in ["busy", "bad", "changed"] {
+    for mode in ["busy", "bad", "unqualified", "alter copy", "changed"] {
         h.mode = mode;
         assert!(run(&bin, &req, &first, &mut h).is_err());
         assert!(!bin.inspect().unwrap().recovery_required);
@@ -274,6 +336,9 @@ fn rollback_and_removal_reconcile_the_actual_setup_result_on_restart() {
                 run(&bin, &req, &plan, &mut h).unwrap();
             }
             let req = Request::default();
+            if matches!(action, SetAction::Remove) {
+                h.inventory.cleanup = Some(crate::removal::Cleanup::Complete);
+            }
             let plan = bin.plan_set(action.clone(), &req, None, &mut h).unwrap();
             h.mode = mode;
             assert!(matches!(
@@ -288,6 +353,14 @@ fn rollback_and_removal_reconcile_the_actual_setup_result_on_restart() {
                 Err(Error::Active)
             ));
             h.mode = "normal";
+            if matches!(action, SetAction::Remove) {
+                h.inventory.cleanup = Some(crate::removal::Cleanup::ReportUnavailable);
+                assert!(matches!(
+                    bin.recover_set(&plan.revision, &mut h),
+                    Err(Error::Stale)
+                ));
+                h.inventory.cleanup = Some(crate::removal::Cleanup::Complete);
+            }
             h.inventory.remaining.insert("new binding".into());
             assert!(matches!(
                 bin.recover_set(&plan.revision, &mut h),
@@ -441,4 +514,217 @@ fn format_one_direct_server_can_join_and_roll_back_without_download() {
     run(&bin, &req, &rollback, &mut host).unwrap();
     assert_eq!(fs::read(bin.root.join(ACTIVE)).unwrap(), b"server 1.0.1");
     assert_eq!(host.calls, 0);
+}
+
+#[test]
+fn existing_app_requires_reviewed_adoption_then_update_can_roll_back() {
+    let (d, bin, _) = fixture();
+    let mut host = Host::new(d.path());
+    fs::write(&host.installed, "1.0.1").unwrap();
+    catalog(&bin, 2, false);
+    let req = Request {
+        priority: vec![Timbre],
+        ..Default::default()
+    };
+    let selected = bin.resolve_set(&req, None).unwrap();
+    let activate = SetAction::Activate {
+        acquisition: selected.revision,
+    };
+    assert!(matches!(
+        bin.plan_set(activate, &req, None, &mut host),
+        Err(Error::Stale)
+    ));
+    let adopt = SetAction::AdoptTimbre;
+    assert!(bin.plan_set(adopt.clone(), &req, None, &mut host).is_err());
+    host.mode = "unqualified";
+    assert!(matches!(
+        bin.stage_adoption(&req, None, b"setup 1.0.1", &mut host),
+        Err(Error::Untrusted)
+    ));
+    host.mode = "normal";
+    assert!(
+        bin.stage_adoption(&req, None, b"setup 1.0.2", &mut host)
+            .is_err()
+    );
+    let saved = bin
+        .stage_adoption(&req, None, b"setup 1.0.1", &mut host)
+        .unwrap();
+    assert_eq!(saved.version, "1.0.1");
+    let plan = bin.plan_set(adopt.clone(), &req, None, &mut host).unwrap();
+    assert_eq!(plan.setup.as_ref().unwrap().operation, AppOperation::Adopt);
+    assert_ne!(
+        plan.after.image.as_ref().unwrap().build.sha256,
+        saved.sha256
+    );
+    fs::write(&host.installed, "1.0.1 modified").unwrap();
+    assert!(run(&bin, &req, &plan, &mut host).is_err());
+    assert!(bin.inspect().unwrap().products.is_none());
+    fs::write(&host.installed, "1.0.1").unwrap();
+    assert_eq!(
+        run(&bin, &req, &plan, &mut host).unwrap(),
+        Outcome::Committed
+    );
+    assert!(bin.plan_set(adopt, &req, None, &mut host).is_err());
+    assert_eq!(host.calls, 0);
+    assert!(bin.inspect().unwrap().products.unwrap().previous.is_none());
+
+    let selection = bin.resolve_set(&req, None).unwrap();
+    let data = [(Timbre, b"setup 1.0.2".to_vec())].into();
+    bin.stage_set(&req, None, &selection.revision, d.path(), &data, |_, _| {
+        true
+    })
+    .unwrap();
+    let update = bin
+        .plan_set(
+            SetAction::Activate {
+                acquisition: selection.revision,
+            },
+            &req,
+            None,
+            &mut host,
+        )
+        .unwrap();
+    let setup = update.setup.as_ref().unwrap();
+    assert_eq!(setup.operation, AppOperation::Update);
+    assert_eq!(setup.filename.as_deref(), Some("Fixture 1.0.2.exe"));
+    assert_eq!(
+        setup.raw_arguments.as_ref().unwrap(),
+        &format!(
+            "/P /UPDATE /R /HERE /D={}",
+            d.path().join("selected app").display()
+        )
+    );
+    run(&bin, &req, &update, &mut host).unwrap();
+    assert_eq!(host.calls, 1);
+    let undo = bin
+        .plan_set(SetAction::Rollback, &req, None, &mut host)
+        .unwrap();
+    assert_eq!(
+        undo.setup.as_ref().unwrap().operation,
+        AppOperation::Rollback
+    );
+    assert!(undo.setup.as_ref().unwrap().raw_arguments.is_none());
+    host.mode = "no downgrade";
+    assert!(matches!(
+        run(&bin, &req, &undo, &mut host),
+        Err(Error::Untrusted)
+    ));
+    assert_eq!(fs::read_to_string(&host.installed).unwrap(), "1.0.2");
+    host.mode = "normal";
+    run(&bin, &req, &undo, &mut host).unwrap();
+    assert_eq!(fs::read_to_string(&host.installed).unwrap(), "1.0.1");
+    assert_eq!(host.calls, 2);
+}
+
+#[test]
+fn same_version_wrong_image_or_destination_keeps_the_recovery_record() {
+    let (d, bin, _) = fixture();
+    let mut h = Host::new(d.path());
+    let (req, plan) = prepare(&bin, 1, &mut h);
+    assert_eq!(plan.setup.as_ref().unwrap().operation, AppOperation::Fresh);
+    h.mode = "after";
+    assert!(matches!(
+        run(&bin, &req, &plan, &mut h),
+        Err(Error::Recovery)
+    ));
+    drop(bin);
+    let bin = Bin::open(&d.path().join("bin")).unwrap();
+    fs::write(&h.installed, "1.0.1 foreign").unwrap();
+    assert!(bin.recover_set(&plan.revision, &mut h).is_err());
+    assert!(bin.inspect().unwrap().recovery_required);
+    let original = h.installed.clone();
+    h.installed = d.path().join("other.exe");
+    fs::write(&h.installed, "1.0.1").unwrap();
+    assert!(bin.recover_set(&plan.revision, &mut h).is_err());
+    assert!(bin.inspect().unwrap().recovery_required);
+    h.installed = original;
+    assert_eq!(fs::read_to_string(&h.installed).unwrap(), "1.0.1 foreign");
+    fs::write(&h.installed, "1.0.1").unwrap();
+    assert_eq!(
+        bin.recover_set(&plan.revision, &mut h).unwrap(),
+        Outcome::Committed
+    );
+    assert_eq!(h.calls, 1);
+    check(&bin, &h, 1);
+}
+
+#[test]
+fn rollback_refuses_an_incomplete_saved_set_before_any_setup() {
+    let (d, bin, _) = fixture();
+    let mut h = Host::new(d.path());
+    for n in 1..=2 {
+        let (req, plan) = prepare(&bin, n, &mut h);
+        run(&bin, &req, &plan, &mut h).unwrap();
+    }
+    let record = bin.root.join(RECORD);
+    let mut state: serde_json::Value = serde_json::from_slice(&fs::read(&record).unwrap()).unwrap();
+    state["suite"]["previous"]["mcp"] = serde_json::Value::Null;
+    fs::write(&record, serde_json::to_vec(&state).unwrap()).unwrap();
+    assert!(matches!(
+        bin.plan_set(SetAction::Rollback, &Request::default(), None, &mut h),
+        Err(Error::Conflict)
+    ));
+    assert_eq!(
+        fs::read_to_string(bin.root.join(ACTIVE)).unwrap(),
+        "server 1.0.2"
+    );
+    assert_eq!(fs::read_to_string(&h.installed).unwrap(), "1.0.2");
+    assert_eq!(h.calls, 2);
+}
+
+#[test]
+fn partial_cleanup_never_authorizes_app_or_server_removal() {
+    use crate::removal::{Check, Cleanup, Scope};
+    let (d, bin, _) = fixture();
+    let mut h = Host::new(d.path());
+    let (req, first) = prepare(&bin, 1, &mut h);
+    run(&bin, &req, &first, &mut h).unwrap();
+    let scope = Scope::Everything {
+        blender: Check::Absent,
+        clients: Check::Ready,
+    };
+    let result = |code, bytes: Option<&[u8]>| Cleanup::from_timbre(&scope, Some(code), bytes);
+    let bytes: Vec<_> = "mods\\楽譜\r\narchive.zip\r\n"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    let partial = result(0, Some(&bytes));
+    assert_eq!(
+        partial,
+        Cleanup::Leftovers(vec!["mods\\楽譜".into(), "archive.zip".into()])
+    );
+    assert_eq!(result(3, None), Cleanup::GameBusy);
+    assert_eq!(result(4, None), Cleanup::BlenderBusy);
+    assert_eq!(result(5, Some(&[])), Cleanup::ReportUnavailable);
+    assert_eq!(result(2, None), Cleanup::Usage);
+    let games = Cleanup::from_timbre(&Scope::Games, Some(0), Some(&[]));
+    assert_eq!(games, Cleanup::GamesOnly);
+    for report in [
+        None,
+        Some(games),
+        Some(partial),
+        Some(result(0, None)),
+        Some(result(0, Some(&[1]))),
+        Some(result(0, Some(&[0, 216]))),
+        Some(result(0, Some(&bytes[..bytes.len() - 4]))),
+        Some(result(1, Some(&[]))),
+        Some(result(2, None)),
+        Some(result(3, None)),
+        Some(result(4, None)),
+        Some(result(5, None)),
+    ] {
+        h.inventory.cleanup = report;
+        assert!(bin.plan_set(SetAction::Remove, &req, None, &mut h).is_err());
+        check(&bin, &h, 1);
+    }
+    h.inventory.cleanup = Some(result(0, Some(&[])));
+    let plan = bin.plan_set(SetAction::Remove, &req, None, &mut h).unwrap();
+    assert_eq!(
+        plan.setup.as_ref().unwrap().operation,
+        AppOperation::RemoveApp
+    );
+    h.inventory.cleanup = Some(Cleanup::BlenderBusy);
+    assert!(run(&bin, &req, &plan, &mut h).is_err());
+    check(&bin, &h, 1);
+    assert_eq!(h.calls, 1);
 }

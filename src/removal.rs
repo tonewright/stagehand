@@ -31,6 +31,65 @@ pub enum Scope {
     Everything { blender: Check, clients: Check },
 }
 
+/// Evidence from the inner cleanup step. An outer installer exit code cannot
+/// attest to cleanup. Leftovers are display text, never instructions to delete.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Cleanup {
+    Complete,
+    GamesOnly,
+    Leftovers(Vec<String>),
+    GameBusy,
+    BlenderBusy,
+    Usage,
+    ReportUnavailable,
+    Failed(Option<i32>),
+}
+
+impl Cleanup {
+    /// Interpret Timbre's own exit and fresh UTF-16LE report. Never invoke
+    /// the legacy uninstaller from a managed product transaction.
+    pub fn from_timbre(scope: &Scope, exit: Option<i32>, report: Option<&[u8]>) -> Self {
+        match exit {
+            Some(0) => (),
+            Some(2) => return Self::Usage,
+            Some(3) => return Self::GameBusy,
+            Some(4) => return Self::BlenderBusy,
+            Some(5) => return Self::ReportUnavailable,
+            other => return Self::Failed(other),
+        }
+        let Some(bytes) = report.filter(|b| b.len() % 2 == 0) else {
+            return Self::ReportUnavailable;
+        };
+        if bytes.is_empty() {
+            return match scope {
+                Scope::Games => Self::GamesOnly,
+                Scope::Everything { blender, clients } if blender.clear() && clients.clear() => {
+                    Self::Complete
+                }
+                _ => Self::ReportUnavailable,
+            };
+        }
+        let units: Vec<_> = bytes
+            .chunks_exact(2)
+            .map(|p| u16::from_le_bytes([p[0], p[1]]))
+            .collect();
+        let Ok(text) = String::from_utf16(&units) else {
+            return Self::ReportUnavailable;
+        };
+        let Some(text) = text.strip_suffix("\r\n") else {
+            return Self::ReportUnavailable;
+        };
+        let lines: Vec<_> = text.split("\r\n").map(String::from).collect();
+        if lines
+            .iter()
+            .any(|s| s.is_empty() || s.contains(['\r', '\n', '\0']))
+        {
+            return Self::ReportUnavailable;
+        }
+        Self::Leftovers(lines)
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Request {
