@@ -114,6 +114,12 @@ fn run() -> backline::Result<Value> {
             operation,
             revision,
         } => {
+            if matches!(
+                operation,
+                Operation::SelectDevelopment { .. } | Operation::ReturnToSigned { .. }
+            ) {
+                return Err(backline::Error::Blocked);
+            }
             let store = existing_store(store)?;
             let review = match revision {
                 Some(r) => game::recheck(&store, &selection, operation, &r)?,

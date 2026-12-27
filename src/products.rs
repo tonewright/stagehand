@@ -1,7 +1,9 @@
 //! Shared verified acquisition and coordinated product changes in a private bin.
 //! No CLI mutation surface. This pilot requires a trusted, cooperating caller and store.
 mod acquisition;
+mod development;
 pub(crate) use acquisition::match_runtime;
+pub use development::RuntimeChange;
 mod setup;
 mod transaction;
 use crate::{

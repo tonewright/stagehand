@@ -127,7 +127,9 @@ impl Registry {
                     Intent::Remove => Operation::Retire {
                         product: native::PROVIDER.to_owned(),
                     },
-                    Intent::Disable => return Err(Error::Blocked),
+                    Intent::Disable
+                    | Intent::SelectDevelopment { .. }
+                    | Intent::ReturnToSigned { .. } => return Err(Error::Blocked),
                 };
                 let current = record.current();
                 let plan = game::plan(&self.store, &current, operation)?;
@@ -137,6 +139,10 @@ impl Registry {
                 }
                 self.commit(&mut record, approved.ok_or(Error::Stale)?, saved?)
             }
+            Change::Deploy {
+                intent: Intent::SelectDevelopment { .. } | Intent::ReturnToSigned { .. },
+                ..
+            } => Err(Error::Blocked),
             Change::Deploy { intent, .. } => {
                 // Managed bundles and the inert Example have no Standalone
                 // inventory. A commit is still bound to the exact Backline plan.

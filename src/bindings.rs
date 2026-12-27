@@ -255,7 +255,10 @@ impl Registry {
     pub fn binding(&self, id: &str) -> Result<(Installation, Record, Status)> {
         let (install, record) = self.owned(id)?;
         let status = install.status(&Snapshot::capture())?;
-        if status.bindings != [id] || status.placement != record.selection.placement {
+        if status.bindings != [id]
+            || status.placement != record.selection.placement
+            || status.development.is_some() && matches!(self.authority, Authority::Manager(_))
+        {
             return Err(Error::Blocked);
         }
         Ok((install, record, status))

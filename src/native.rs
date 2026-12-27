@@ -7,7 +7,7 @@ mod provider;
 use crate::{
     backline::{
         Action, Activity, Deployment, Error, FileInventory, Installation, Placement, Progress,
-        Result, RuntimeLayout, Snapshot, Status,
+        Result, RuntimeLayout, RuntimeOrigin, Snapshot, Status,
     },
     game::{self, Operation, Owner, Review, Selection},
     revision,
@@ -60,20 +60,17 @@ fn exclusive(selection: &Selection, status: &Status) -> Result<()> {
     Ok(())
 }
 
-type Choice<'a> = (RuntimeLayout, &'a str);
-
-/// The requested result, independent of the deployment preview. An absent
-/// result means removal.
-fn desired<'a>(status: &'a Status, operation: &'a Operation) -> Result<Option<Choice<'a>>> {
-    let current = status.layout.zip(status.release.as_deref());
+/// Derive the requested result independently of Backline's preview.
+fn desired(current: Option<RuntimeOrigin>, operation: &Operation) -> Result<Option<RuntimeOrigin>> {
+    use RuntimeOrigin::{Development, Signed};
     Ok(match (operation, current) {
         (Operation::Install { release }, None)
-            if status.release.is_none() && status.layout.is_none() =>
-        {
-            Some((RuntimeLayout::Standalone, release))
+        | (Operation::Ensure { release }, Some(Signed(_)))
+        | (Operation::ReturnToSigned { release }, Some(Development(_))) => {
+            Some(Signed(release.clone()))
         }
-        (Operation::Ensure { release }, Some((layout, _))) => Some((layout, release)),
-        (Operation::Repair, Some(_)) => current,
+        (Operation::SelectDevelopment { build }, _) => Some(Development(build.clone())),
+        (Operation::Repair, Some(active)) => Some(active),
         (Operation::Retire { product }, Some(_)) if product == PROVIDER => None,
         _ => return Err(Error::Blocked),
     })
@@ -91,18 +88,18 @@ pub fn stage(
     let review = game::inspect(store, current)?;
     let status = &review.status;
     exclusive(current, status)?;
-    let Some((layout, version)) = desired(status, operation)? else {
-        return Err(Error::Setup("removal requires no package"));
+    let Some(RuntimeOrigin::Signed(version)) = desired(status.origin(), operation)? else {
+        return Err(Error::Setup("expected a signed runtime operation"));
     };
     let source = store.source(current.target.game);
-    let resolved = source.resolve(version, import)?;
+    let resolved = source.resolve(&version, import)?;
     let catalog = store.accepted_catalog()?.ok_or(Error::Stale)?;
     let source = source.at_catalog(&catalog);
     if resolved.sequence() != catalog.sequence()
-        || resolved.layout() != Some(layout)
+        || resolved.layout() != Some(RuntimeLayout::Standalone)
         || resolved.version() != version
-        || source.stage(version, import)? != resolved
-        || !source.missing(version)?.is_empty()
+        || source.stage(&version, import)? != resolved
+        || !source.missing(&version)?.is_empty()
     {
         return Err(Error::Stale);
     }
@@ -125,8 +122,19 @@ pub struct Checkpoint {
     changed: bool,
     layout: Option<RuntimeLayout>,
     release: Option<String>,
+    // Keep signed-only checkpoints byte-compatible. Their prior status hash
+    // and signed release already bind both ends of a signed operation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    origins: Option<Origins>,
     files: Files,
     owned: BTreeSet<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Origins {
+    before: Option<RuntimeOrigin>,
+    after: Option<RuntimeOrigin>,
 }
 
 fn observed(review: &Review) -> Files {
@@ -136,6 +144,15 @@ fn observed(review: &Review) -> Files {
         .iter()
         .filter_map(|s| Some((s.name.to_owned(), s.sha256.clone()?)))
         .collect()
+}
+
+fn valid_origin(image: &FileInventory) -> bool {
+    matches!(
+        (image.layout, &image.release, &image.development),
+        (None, None, None)
+            | (Some(RuntimeLayout::Standalone), Some(_), None)
+            | (Some(RuntimeLayout::Standalone), None, Some(_))
+    )
 }
 
 fn inventory(image: &FileInventory) -> Files {
@@ -157,14 +174,20 @@ pub fn checkpoint(review: &Review) -> Result<Checkpoint> {
     if !review.blockers.is_empty() || status.recovery_required {
         return Err(Error::Blocked);
     }
+    let before = status.origin();
+    let expected = desired(before.clone(), &review.operation)?;
     if preview.bindings != status.bindings
         || status.layout != local.before.layout
         || review.inspection.layout != status.layout
         || status.release != local.before.release
+        || status.development != local.before.development
+        || !valid_origin(&local.before)
+        || before != local.before.origin()
         || observed(review) != inventory(&local.before)
         || preview.layout != after.layout
-        || after.layout.zip(after.release.as_deref()) != desired(status, &review.operation)?
-        || after.layout.is_some() != after.release.is_some()
+        || after.origin() != expected
+        || !valid_origin(after)
+        || (before != expected && !preview.changed)
     {
         return Err(Error::Stale);
     }
@@ -203,6 +226,10 @@ pub fn checkpoint(review: &Review) -> Result<Checkpoint> {
         changed: preview.changed,
         layout: after.layout,
         release: after.release.clone(),
+        origins: (status.development.is_some() || after.development.is_some()).then_some(Origins {
+            before,
+            after: expected,
+        }),
         files: inventory(after),
         owned,
     })
@@ -221,6 +248,24 @@ pub fn reconcile(store: &Deployment, current: &Selection, saved: &Checkpoint) ->
     let install = store.target(&current.id)?;
     let mut status = install.status(&Snapshot::capture())?;
     exclusive(current, &status)?;
+    let expected = saved.origins.as_ref().map_or_else(
+        || saved.release.clone().map(RuntimeOrigin::Signed),
+        |origins| origins.after.clone(),
+    );
+    if let Some(origins) = &saved.origins {
+        if desired(origins.before.clone(), &saved.operation)? != expected
+            || (status.generation == saved.generation && status.origin() != origins.before)
+        {
+            return Err(Error::Stale);
+        }
+    } else if status.development.is_some()
+        || matches!(
+            saved.operation,
+            Operation::SelectDevelopment { .. } | Operation::ReturnToSigned { .. }
+        )
+    {
+        return Err(Error::Stale);
+    }
     if revision(&(current, &status.view))? != saved.binding {
         return Err(Error::Stale);
     }
@@ -251,6 +296,7 @@ pub fn reconcile(store: &Deployment, current: &Selection, saved: &Checkpoint) ->
         || s.last_revision.as_ref() != Some(&saved.deployment)
         || s.layout != saved.layout
         || s.release != saved.release
+        || s.origin() != expected
         || review.inspection.layout != s.layout
         || !review.inspection.conflicts.is_empty()
         || observed(&review) != saved.files
@@ -265,16 +311,6 @@ pub fn reconcile(store: &Deployment, current: &Selection, saved: &Checkpoint) ->
     Ok(Outcome::Committed)
 }
 
-impl Checkpoint {
-    fn recheck(&self, store: &Deployment, current: &Selection) -> Result<()> {
-        let review = game::recheck(store, current, self.operation.clone(), &self.review)?;
-        if revision(&checkpoint(&review)?)? != revision(self)? {
-            return Err(Error::Stale);
-        }
-        Ok(())
-    }
-}
-
 /// Invoke the sole writer once. On any ambiguous failure retain the checkpoint
 /// and call reconcile, including when a process exits without receiving a reply.
 pub fn apply(
@@ -283,7 +319,21 @@ pub fn apply(
     saved: &Checkpoint,
     proceed: impl FnMut(Progress<'_>) -> bool,
 ) -> Result<Outcome> {
-    saved.recheck(store, current)?;
+    let review = game::recheck(store, current, saved.operation.clone(), &saved.review)?;
+    apply_reviewed(store, &review, saved, proceed)
+}
+
+/// The product bin also uses this after reconstructing the product-bound review.
+pub(crate) fn apply_reviewed(
+    store: &Deployment,
+    review: &Review,
+    saved: &Checkpoint,
+    proceed: impl FnMut(Progress<'_>) -> bool,
+) -> Result<Outcome> {
+    if revision(&checkpoint(review)?)? != revision(saved)? {
+        return Err(Error::Stale);
+    }
+    let current = &review.selection;
     let intent = saved.operation.intent().ok_or(Error::Blocked)?;
     store
         .target(&current.id)?

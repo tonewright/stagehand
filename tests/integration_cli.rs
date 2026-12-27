@@ -117,6 +117,16 @@ fn no_adoption_or_forged_product_inventory() {
     );
     existing.unregister().unwrap();
     let id = approve(change.clone())["target"].clone();
+    for intent in [
+        json!({"action":"select_development","build":"1".repeat(64)}),
+        json!({"action":"return_to_signed","release":"26.1224.0"}),
+    ] {
+        let change = json!({"action":"deploy","target":id,"intent":intent});
+        assert_eq!(
+            request("fixture", json!({"command":"plan","change":change}))["error"],
+            "conflict"
+        );
+    }
     let survey = call(
         json!({"command":"discover","game":"example","sources":{"manual":[selection["root"]]}}),
     );

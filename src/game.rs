@@ -29,10 +29,24 @@ pub struct Selection {
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Operation {
     Inspect,
-    Install { release: String },
-    Ensure { release: String },
+    Install {
+        release: String,
+    },
+    Ensure {
+        release: String,
+    },
+    /// Native only. The ID is a selector, never authority.
+    SelectDevelopment {
+        build: DevelopmentId,
+    },
+    /// Leave a development receipt only by explicit signed selection.
+    ReturnToSigned {
+        release: String,
+    },
     Repair,
-    Retire { product: String },
+    Retire {
+        product: String,
+    },
 }
 
 impl Operation {
@@ -51,6 +65,12 @@ impl Operation {
                 release: release.clone(),
             },
             Self::Ensure { release } => Intent::Ensure {
+                release: release.clone(),
+            },
+            Self::SelectDevelopment { build } => Intent::SelectDevelopment {
+                build: build.clone(),
+            },
+            Self::ReturnToSigned { release } => Intent::ReturnToSigned {
                 release: release.clone(),
             },
             Self::Repair => Intent::Repair,
@@ -179,7 +199,13 @@ pub fn plan(store: &Deployment, selection: &Selection, operation: Operation) -> 
     if selection.owner != Owner::Backline {
         blockers.push(Blocker::OwnerUnconfirmed)
     }
-    if status.release.is_none() && !matches!(operation, Operation::Install { .. }) {
+    if status.release.is_none()
+        && status.development.is_none()
+        && !matches!(
+            operation,
+            Operation::Install { .. } | Operation::SelectDevelopment { .. }
+        )
+    {
         blockers.push(Blocker::RegistrationOnly)
     }
     if selection.users.len() != status.bindings.len()

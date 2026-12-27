@@ -1,5 +1,7 @@
 //! Same user store, independent approved bindings. Synthetic clients only.
 use super::*;
+#[path = "development.rs"]
+mod development;
 use stagehand::{
     native::{self, Outcome},
     products::{self, Bin, Inventory, Platform, Request, Runtime, SetAction},
@@ -348,6 +350,26 @@ fn provider_never_adopts_external_records() {
         let result = call(
             serde_json::json!({"command":"apply","change":change,"revision":review["revision"]}),
         );
+        for intent in [
+            serde_json::json!({"action":"select_development","build":"0".repeat(64)}),
+            serde_json::json!({"action":"return_to_signed","release":"26.1224.0"}),
+        ] {
+            let change =
+                serde_json::json!({"action":"deploy","target":result["target"],"intent":intent});
+            for request in [
+                serde_json::json!({"command":"plan","change":change}),
+                serde_json::json!({"command":"apply","change":change,"revision":"unapproved"}),
+            ] {
+                let bytes = serde_json::to_vec(&serde_json::json!({
+                    "version":1,"manager":"overtone","request":request
+                }))
+                .unwrap();
+                assert!(matches!(
+                    stagehand::manager::run(&bytes),
+                    Err(Error::Blocked)
+                ));
+            }
+        }
         let host = native::Bindings::open_user().unwrap();
         assert!(
             host.open_binding(result["target"].as_str().unwrap())

@@ -19,6 +19,17 @@ pub struct Bindings(Registry);
 pub struct Binding(Selection);
 
 impl Binding {
+    // Reopen private provider evidence even if the caller kept this snapshot.
+    // game::plan checks the physical registration on the returned store.
+    pub(crate) fn checked_store(&self) -> Result<crate::backline::Deployment> {
+        let bindings = Bindings::open_user()?;
+        let (_, current) = bindings.recorded(self.id())?;
+        if current.target != *self.target() {
+            return Err(Error::Stale);
+        }
+        Ok(bindings.0.store)
+    }
+
     pub fn id(&self) -> &str {
         &self.0.id
     }
