@@ -11,8 +11,10 @@ The Rust library, JSON helper and dependency-free Python client share one workfl
 
 ## Build and test
 
-Use Rust 1.95 and Cargo. This local branch needs Backline `041dc75` for
-reserved registration IDs and [native development runtimes](docs/OVERTONE.md#native-development-runtimes) and [Prelude v0.1.0](https://github.com/tonewright/prelude/releases/tag/v0.1.0).
+Use Rust 1.95 and Cargo. This local branch pins Backline `c7643be` and
+[Prelude v0.1.0](https://github.com/tonewright/prelude/releases/tag/v0.1.0).
+Backline provides reserved registration IDs and verified runtime origins for
+[native development runtimes](docs/OVERTONE.md#native-development-runtimes).
 The Backline commit must already be in the local Cargo Git cache for offline builds.
 Use the same Backline pin for all writers sharing the store. Older builds
 do not honor reservations or understand development receipts.

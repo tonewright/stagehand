@@ -181,6 +181,7 @@ pub(crate) fn checked_registration(
         || registered.target != selection.target
         || registered.view != status.view
         || registered.bindings != status.bindings
+        || guard.origin() != status.origin()
     {
         return Err(Error::Stale);
     }

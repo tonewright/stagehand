@@ -169,6 +169,21 @@ fn cycle(game: Game, signed: &Path) {
     fs::remove_dir_all(&import).unwrap();
     let choose = SelectDevelopment(&a);
     let saved = checkpoint(&bin, &host, choose);
+    let scoped = store.with_development(&a);
+    let raw = plan(
+        &scoped,
+        &selection,
+        Operation::SelectDevelopment {
+            build: a.id().clone(),
+        },
+    )
+    .unwrap();
+    let raw = native::checkpoint(&raw).unwrap();
+    assert!(matches!(
+        native::apply(&scoped, &selection, &raw, |_| panic!()),
+        Err(Error::Blocked)
+    ));
+    drop(scoped);
     let record = root
         .join("stagehand-integrations")
         .join(format!("{id}.provider"));
@@ -347,6 +362,25 @@ fn cycle(game: Game, signed: &Path) {
         .open_for_recovery(id, &saved)
         .unwrap();
     assert_eq!(outcome, Outcome::RecoveryRequired);
+    // Keep the correct revision but substitute a different signed destination
+    // throughout a copy of the saved approval. Only the original can recover.
+    let mut other = serde_json::to_value(&saved).unwrap();
+    other["operation"]["release"] = json!("99.1.0");
+    other["release"] = json!("99.1.0");
+    other["origins"]["after"] = json!(RuntimeOrigin::Signed("99.1.0".into()));
+    let other = serde_json::from_value(other).unwrap();
+    assert!(matches!(
+        native::recover(&store, reopened.selection(), &other),
+        Err(Error::Stale)
+    ));
+    assert!(
+        install
+            .pending_deployment()
+            .unwrap()
+            .unwrap()
+            .origins
+            .is_some()
+    );
     native::recover(&store, reopened.selection(), &saved).unwrap();
     assert_eq!(fs::read(&dll).unwrap(), b"inert development");
     let bin = open();

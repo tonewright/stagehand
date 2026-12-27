@@ -577,6 +577,15 @@ fn signed_local_cycle(game: Game, products: &Bin) {
         assert_eq!(outcome, Outcome::RecoveryRequired);
         assert_eq!(binding.target(), &selection.target);
     }
+    // Pre-origin signed checkpoints can still reconcile an exact prior
+    // status and matching deployment journal. They never authorize a switch.
+    let mut legacy = serde_json::to_value(&saved).unwrap();
+    legacy.as_object_mut().unwrap().remove("origins").unwrap();
+    let legacy = serde_json::from_value(legacy).unwrap();
+    assert_eq!(
+        native::reconcile(&reopened, &selection, &legacy).unwrap(),
+        Outcome::RecoveryRequired
+    );
     // Alter only copies of the saved evidence. Refusals must leave the
     // original journal recoverable on the original binding.
     let mut other_directory = serde_json::to_value(&saved).unwrap();

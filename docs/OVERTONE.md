@@ -137,7 +137,8 @@ runtime authority.
    selection changes only this deployment. The signed product set remains
    available for the other games.
 4. Review the change and persist the approved checkpoint alongside the host
-   evidence. Release all temporary handles before prompting. Refresh the
+   evidence. Drop the short `Bindings` lock before calling the product bin.
+   Release all temporary handles before prompting. Refresh the
    reference lock, enrollment, evidence, binding and product inputs on return.
 
 ```rust
@@ -158,8 +159,13 @@ bin.apply_runtime_change(
 [RuntimeChange](../src/products/development.rs) uses the normal game review,
 native checkpoint and Backline writer. The review revision also covers
 product state, pins and floors. Use `apply_runtime_change` to recheck this
-approval. A different checkout or generation needs a new review even for
+approval. Plain `native::apply` rejects local selection, development repair
+and return to signed. A different checkout or generation needs a new review even for
 identical output. A lost answer uses `open_for_recovery` on the original ID.
+Compare guarded status and both inventory origins. For interrupted writes
+Stagehand checks both origins against Backline's journal when available.
+Earlier signed checkpoints still require the exact status, target, physical
+directory and deployment revision. Obtain fresh approvals for new work.
 Check the recorded generation and revision even when no file changed.
 Keep pending work until verified recovery. Never repeat a lost write.
 
@@ -174,7 +180,8 @@ Keep pending work until verified recovery. Never repeat a lost write.
   Windows WuWa manual Play uses `review_development_play`,
   `prepare_development_play` and `begin_external_play` with fresh options
   and separate one-use consent. Existing route, tier, hold and observation
-  rules still apply. Persist the dispatch ID before any start. Never fall back.
+  rules still apply. Persist the binding ID and dispatch ID before any start.
+  Observe the saved dispatch after restart on the ordinary store. Never fall back.
 - To leave development, resolve and stage a currently eligible signed runtime
   through `resolve_set` and `stage_set`. Refresh the acquisition after any
   signed product activation. Pass `ReturnToSigned { acquisition: &plan.revision }`

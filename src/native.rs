@@ -6,8 +6,8 @@
 mod provider;
 use crate::{
     backline::{
-        Action, Activity, Deployment, Error, FileInventory, Installation, Placement, Progress,
-        Result, RuntimeLayout, RuntimeOrigin, Snapshot, Status,
+        Action, Activity, Deployment, Error, FileInventory, Installation, PendingOrigins,
+        Placement, Progress, Result, RuntimeLayout, RuntimeOrigin, Snapshot, Status,
     },
     game::{self, Operation, Owner, Review, Selection},
     revision,
@@ -25,13 +25,24 @@ pub type Files = BTreeMap<String, String>;
 pub const PROVIDER: &str = "overtone";
 
 /// Older journals carry no approval. Leave those for separate review.
-fn require_pending(install: &Installation, directory: [u64; 2], revision: &str) -> Result<()> {
+fn require_pending(install: &Installation, saved: &Checkpoint, prior: &Status) -> Result<()> {
     let pending = install.pending_deployment()?.ok_or(Error::Stale)?;
     if pending.target.as_deref() != Some(install.id())
-        || pending.directory_identity != directory
-        || pending.revision.as_deref() != Some(revision)
+        || pending.directory_identity != saved.directory
+        || pending.revision.as_deref() != Some(&saved.deployment)
     {
         return Err(Error::Stale);
+    }
+    // Older journals and signed checkpoints may lack the pair. The prior
+    // status hash and the exact approved revision remain mandatory.
+    if let Some(pair) = pending.origins {
+        let expected = saved.origins.clone().unwrap_or_else(|| PendingOrigins {
+            before: prior.origin(),
+            after: saved.release.clone().map(RuntimeOrigin::Signed),
+        });
+        if pair != expected {
+            return Err(Error::Stale);
+        }
     }
     Ok(())
 }
@@ -122,19 +133,11 @@ pub struct Checkpoint {
     changed: bool,
     layout: Option<RuntimeLayout>,
     release: Option<String>,
-    // Keep signed-only checkpoints byte-compatible. Their prior status hash
-    // and signed release already bind both ends of a signed operation.
+    // Existing signed checkpoints lack this field. Do not invent a prior origin.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    origins: Option<Origins>,
+    origins: Option<PendingOrigins>,
     files: Files,
     owned: BTreeSet<String>,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Origins {
-    before: Option<RuntimeOrigin>,
-    after: Option<RuntimeOrigin>,
 }
 
 fn observed(review: &Review) -> Files {
@@ -226,7 +229,7 @@ pub fn checkpoint(review: &Review) -> Result<Checkpoint> {
         changed: preview.changed,
         layout: after.layout,
         release: after.release.clone(),
-        origins: (status.development.is_some() || after.development.is_some()).then_some(Origins {
+        origins: Some(PendingOrigins {
             before,
             after: expected,
         }),
@@ -276,7 +279,7 @@ pub fn reconcile(store: &Deployment, current: &Selection, saved: &Checkpoint) ->
         if revision(&status)? != saved.prior_status {
             return Err(Error::Stale);
         }
-        require_pending(&install, saved.directory, &saved.deployment)?;
+        require_pending(&install, saved, &status)?;
         return Ok(Outcome::RecoveryRequired);
     }
     let review = game::inspect(store, current)?;
@@ -319,6 +322,19 @@ pub fn apply(
     saved: &Checkpoint,
     proceed: impl FnMut(Progress<'_>) -> bool,
 ) -> Result<Outcome> {
+    // Runtime selection involving local code requires a fresh bin review.
+    // Removal remains available with only the proven receipt and checkpoint.
+    if matches!(
+        saved.operation,
+        Operation::SelectDevelopment { .. } | Operation::ReturnToSigned { .. }
+    ) || matches!(saved.operation, Operation::Repair)
+        && saved
+            .origins
+            .as_ref()
+            .is_some_and(|pair| matches!(pair.before, Some(RuntimeOrigin::Development(_))))
+    {
+        return Err(Error::Blocked);
+    }
     let review = game::recheck(store, current, saved.operation.clone(), &saved.review)?;
     apply_reviewed(store, &review, saved, proceed)
 }

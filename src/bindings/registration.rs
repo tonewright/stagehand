@@ -222,6 +222,7 @@ impl Registry {
             || status.generation != 0
             || status.release.is_some()
             || status.development.is_some()
+            || guard.origin().is_some()
             || status.last_revision.is_some()
             || status.recovery_required
             || status.activity != Activity::Idle
