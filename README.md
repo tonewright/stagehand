@@ -8,9 +8,11 @@ The [proposed mod manager API](docs/MANAGER-API.md) describes interactive and un
 
 ## Build and test
 
-Use Rust 1.95 and Cargo. The lockfile pins Backline and its Prelude dependency.
-For unpublished revisions, make those exact Git commits available to Cargo
-before building offline. Tests use disposable layouts and need no product checkout
+Use Rust 1.95 and Cargo. Stagehand pins the released commits for
+[Backline v0.1.0](https://github.com/tonewright/backline/releases/tag/v0.1.0)
+and [Prelude v0.1.0](https://github.com/tonewright/prelude/releases/tag/v0.1.0).
+Import `stagehand::backline::prelude` to share the same launch types.
+Tests use disposable layouts and need no product checkout
 or signing credentials.
 
 On WSL, run the suite from the Linux filesystem. Some fixtures use the
