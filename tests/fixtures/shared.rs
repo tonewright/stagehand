@@ -100,6 +100,11 @@ fn signed_local_cycle(game: Game, products: &Bin) {
         #[cfg(target_os = "linux")]
         environment: prefix::prefix(&base, "prefix"),
     };
+    let private = Deployment::open(base.join("unshared")).unwrap();
+    assert!(matches!(
+        private.review_registration(&target),
+        Err(Error::SharedStoreRequired)
+    ));
     let review = store.review_registration(&target).unwrap();
     let id = store
         .register_reviewed(target.clone(), &review.revision)
@@ -165,6 +170,10 @@ fn signed_local_cycle(game: Game, products: &Bin) {
     let approved = products.resolve_set(&request, Some(&store)).unwrap();
     let compiler = bin.join("dxcompiler.dll");
     let schema = bin.join("overtone.settings.json");
+    let parked = bin.join("winmm.dll.disabled");
+    if game == Game::Wuwa {
+        fs::write(&parked, b"parked").unwrap();
+    }
     fs::write(&compiler, b"game original").unwrap();
     fs::copy(import.join("overtone.settings.json"), &schema).unwrap();
     let approval = |op| {
@@ -227,6 +236,17 @@ fn signed_local_cycle(game: Game, products: &Bin) {
         plan(&store, &selection, install).unwrap().revision
     );
     let saved = native::checkpoint(&approved_review).unwrap();
+    // Neither an old layout approval nor a modified current one authorizes a write.
+    let mut previous = serde_json::to_value(&saved).unwrap();
+    previous["rollback_release"] = serde_json::json!("26.1223.0");
+    assert!(serde_json::from_value::<native::Checkpoint>(previous).is_err());
+    let mut changed = serde_json::to_value(&saved).unwrap();
+    changed["deployment"] = serde_json::json!("0".repeat(64));
+    let changed = serde_json::from_value(changed).unwrap();
+    assert!(matches!(
+        native::apply(&store, &selection, &changed, |_| panic!()),
+        Err(Error::Stale)
+    ));
     let mut shared = selection.clone();
     shared
         .users
@@ -262,9 +282,18 @@ fn signed_local_cycle(game: Game, products: &Bin) {
         native::reconcile(&reopened, &selection, &saved).unwrap(),
         Outcome::RecoveryRequired
     );
+    assert!(matches!(
+        native::recover(&reopened, &selection, &changed),
+        Err(Error::Stale)
+    ));
     native::recover(&reopened, &selection, &saved).unwrap();
+    if game == Game::Wuwa {
+        assert_eq!(fs::read(&parked).unwrap(), b"parked");
+    }
     assert_eq!(fs::read(&compiler).unwrap(), b"game original");
     assert!(!bin.join("d3d12.dll").exists());
+    // Start a separately reviewed install only after recovery has settled.
+    let saved = native::checkpoint(&review_runtime()).unwrap();
     assert_eq!(
         native::apply(&store, &selection, &saved, |_| true).unwrap(),
         Outcome::Committed
@@ -273,6 +302,7 @@ fn signed_local_cycle(game: Game, products: &Bin) {
         native::reconcile(&store, &selection, &saved).unwrap(),
         Outcome::Committed
     );
+    assert!(native::apply(&store, &selection, &saved, |_| panic!()).is_err());
     let current = inspect(&store, &selection).unwrap();
     assert_eq!(current.status.layout, Some(RuntimeLayout::Standalone));
     let ensure = Operation::Ensure {
@@ -360,10 +390,38 @@ fn signed_local_cycle(game: Game, products: &Bin) {
         fs::read(&schema).unwrap(),
         fs::read(import.join("overtone.settings.json")).unwrap()
     );
-    assert_eq!(fs::read_dir(bin).unwrap().count(), 3);
+    if game == Game::Wuwa {
+        assert_eq!(fs::read(&parked).unwrap(), b"parked");
+    }
+    assert_eq!(
+        fs::read_dir(&bin).unwrap().count(),
+        3 + usize::from(game == Game::Wuwa)
+    );
     // A second retirement should preserve the absence of a borrowed file.
     let reinstall = approval(Operation::install("26.1224.0"));
     native::apply(&store, &selection, &reinstall, |_| true).unwrap();
+    if game == Game::Zzz {
+        // Simulate an existing v1 ZZZ receipt in this disposable store only.
+        // Its layout was implicit. A reviewed repair must preserve the format.
+        let record = home::root()
+            .join("backline")
+            .join(format!("{}.json", &selection.id[..64]));
+        let mut old: serde_json::Value =
+            serde_json::from_slice(&fs::read(&record).unwrap()).unwrap();
+        old["format"] = serde_json::json!(1);
+        old["current"].as_object_mut().unwrap().remove("layout");
+        fs::write(&record, serde_json::to_vec(&old).unwrap()).unwrap();
+        fs::remove_file(bin.join("d3d12.dll")).unwrap();
+        let repair = approval(Operation::Repair);
+        assert_eq!(
+            native::apply(&store, &selection, &repair, |_| true).unwrap(),
+            Outcome::Committed
+        );
+        let repaired: serde_json::Value =
+            serde_json::from_slice(&fs::read(record).unwrap()).unwrap();
+        assert_eq!(repaired["format"], 1);
+        assert!(repaired["current"].get("layout").is_none());
+    }
     fs::remove_file(&schema).unwrap();
     let absent = removal::review(&store, &retirement).unwrap();
     let revision = absent

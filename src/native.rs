@@ -5,8 +5,8 @@
 //! Never accept a checkpoint or an ownership claim from an untrusted request.
 use crate::{
     backline::{
-        Activity, Deployment, Error, Installation, LayoutImage, Placement, Progress, Result,
-        RuntimeLayout, Snapshot, Status,
+        Action, Activity, Deployment, Error, Installation, LayoutImage, Placement, Progress,
+        Result, RuntimeLayout, Snapshot, Status,
     },
     game::{self, Operation, Owner, Review, Selection},
     revision,
@@ -123,7 +123,7 @@ pub struct Checkpoint {
     layout: Option<RuntimeLayout>,
     release: Option<String>,
     files: Files,
-    borrowed: BTreeSet<String>,
+    owned: BTreeSet<String>,
 }
 
 fn observed(review: &Review) -> Files {
@@ -165,6 +165,29 @@ pub fn checkpoint(review: &Review) -> Result<Checkpoint> {
     {
         return Err(Error::Stale);
     }
+    // Both inventories include untouched files such as disabled graphics tools.
+    // Only a placement or an already owned Keep predicts ownership on readback.
+    let owned = preview
+        .steps
+        .iter()
+        .filter(|step| match step.action {
+            Action::Create | Action::Preserve | Action::Update => true,
+            Action::Keep => review
+                .inspection
+                .slots
+                .iter()
+                .any(|slot| slot.name == step.name && slot.owned),
+            Action::Select | Action::Borrow | Action::Remove | Action::Restore | Action::Block => {
+                false
+            }
+        })
+        .map(|step| step.name.clone())
+        .collect::<BTreeSet<_>>();
+    if owned.iter().any(|name| {
+        !after.files.contains_key(name.as_str()) || after.borrowed.contains(&name.as_str())
+    }) {
+        return Err(Error::Stale);
+    }
     Ok(Checkpoint {
         operation: review.operation.clone(),
         review: review.revision.clone(),
@@ -178,7 +201,7 @@ pub fn checkpoint(review: &Review) -> Result<Checkpoint> {
         layout: after.layout,
         release: after.release.clone(),
         files: inventory(after),
-        borrowed: after.borrowed.iter().map(|&name| name.to_owned()).collect(),
+        owned,
     })
 }
 
@@ -228,11 +251,11 @@ pub fn reconcile(store: &Deployment, current: &Selection, saved: &Checkpoint) ->
         || review.inspection.layout != s.layout
         || !review.inspection.conflicts.is_empty()
         || observed(&review) != saved.files
-        || review.inspection.slots.iter().any(|slot| {
-            let owned =
-                s.release.is_some() && slot.sha256.is_some() && !saved.borrowed.contains(slot.name);
-            slot.drifted || slot.owned != owned
-        })
+        || review
+            .inspection
+            .slots
+            .iter()
+            .any(|slot| slot.drifted || slot.owned != saved.owned.contains(slot.name))
     {
         return Err(Error::Stale);
     }

@@ -323,7 +323,7 @@ fn registered(dir: &Path, game: Game) -> (Deployment, Selection, PathBuf) {
     fs::create_dir(&target.library).unwrap();
     fs::write(target.library.join("profile"), "save").unwrap();
     #[cfg(windows)]
-    if game == Game::Wuwa {
+    if game != Game::Example {
         return bind(home::store(), target, bin);
     }
     bind(Deployment::open(dir.join("state")).unwrap(), target, bin)
@@ -354,6 +354,9 @@ fn retire() -> Operation {
 #[test]
 #[ignore = "requires detached signed import in target/copy-review/signed"]
 fn signed_zzz_uses_the_same_fresh_install_default() {
+    if home::spawned() {
+        return;
+    }
     let d = scratch();
     let (store, selection, bin) = registered(d.path(), Game::Zzz);
     let import = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/copy-review/signed");
@@ -406,7 +409,9 @@ fn signed_zzz_uses_the_same_fresh_install_default() {
         )
     };
     // Damage only the disposable store. It cannot be treated as a first run.
-    let cached = d.path().join("state/objects").join(accepted.digest());
+    let cached = home::root()
+        .join("backline/objects")
+        .join(accepted.digest());
     let original = fs::read(&cached).unwrap();
     assert_eq!(original, accepted.signed().0);
     fs::write(&cached, b"foreign").unwrap();

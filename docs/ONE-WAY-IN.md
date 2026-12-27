@@ -22,7 +22,9 @@ must route all game writes through Stagehand and one Backline user store.
    for a departing product. Stop on any blocker. An unowned runtime
    conflicts even when its bytes are identical. Preserve it and report
    the blocked step. Do not move tools or change ownership.
-4. Require the complete before and after inventories. Collect consent for
+4. For game-local operations Stagehand calls `Installation::review` so
+   inspection and plan share one observation. Require the complete before
+   and after inventories. Collect consent for
    the exact review and persist `native::checkpoint` privately. Refresh
    the locked reference inventory and idle observations. Release Backline
    read guards before mutation. `native::apply` rechecks the selection,
@@ -32,8 +34,10 @@ must route all game writes through Stagehand and one Backline user store.
    files. Unchanged requires the prior status and inspection. Only a matching
    pending journal permits separately reviewed `native::recover`. Verify
    restoration. Never retry automatically or invoke a different writer.
-6. Detach users and bindings before final removal. Retain borrowed files,
-   including the absence of a missing borrowed file. Restore saved originals.
+6. Detach users and bindings before final removal. Track ownership from
+   the approved placements and retained owned files. Disabled tools can
+   appear in both inventories without becoming owned. Leave borrowed files
+   alone, even when missing. Restore saved originals.
    Keep the library, archives and recovery evidence.
 
 ## Unsupported state
@@ -45,9 +49,12 @@ Do not edit records, create another store or run a legacy cleanup helper.
 The host must surface any prior work it knows about before registration.
 
 Backline rejects layout-less WuWa deployments and interprets old
-layout-less ZZZ receipts as Standalone. Stagehand still requires a complete
-`LayoutPreview` for every native write. A missing preview stops execution.
-Old approval files cannot authorize a new operation. Product package rollback
+layout-less ZZZ receipts as Standalone. A supported v1 ZZZ receipt keeps
+its format through repair. Stagehand requires a complete `LayoutPreview`
+for every native write. A missing preview stops execution.
+Recreate approvals from a new review. The checkpoint now records expected
+owned files explicitly. Do not convert an old approval or discard pending
+work. Product package rollback
 and recovery of an interrupted write remain separate from game layout changes.
 
 ## Reproduction

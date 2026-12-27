@@ -228,9 +228,15 @@ pub fn plan(store: &Deployment, selection: &Selection, operation: Operation) -> 
     {
         disposition = Disposition::Blocked;
     }
-    // A remove preview is informative even on a new registration. A plan never transfers ownership.
-    let preview = intent.map(|intent| install.plan(intent)).transpose()?;
-    let inspection = install.inspect()?;
+    // Keep game-local conflicts and the approved plan on the same file observation.
+    let (preview, inspection) = match intent {
+        Some(intent) if registered.target.placement == Placement::GameLocal => {
+            let reviewed = install.review(intent)?;
+            (Some(reviewed.plan), reviewed.inspection)
+        }
+        Some(intent) => (Some(install.plan(intent)?), install.inspect()?),
+        None => (None, install.inspect()?),
+    };
     let deployment = if let Some(preview) = preview {
         if preview.generation != status.generation || preview.bindings != status.bindings {
             return Err(Error::Stale);

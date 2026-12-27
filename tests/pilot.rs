@@ -106,15 +106,22 @@ fn separate_prefixes_share_deployment_and_missing_references_block() {
 }
 
 #[cfg(target_os = "linux")]
+#[path = "fixtures/home.rs"]
+mod home;
+
+#[cfg(target_os = "linux")]
 #[test]
 fn actual_zzz_catalog_checks_guest_paths_without_adoption() {
     use stagehand::game::{Blocker, Owner, Selection, inspect};
     let (d, _serial) = fixture();
+    if home::spawned() {
+        return;
+    }
     let base = d.path();
     let root = base.join("zzz");
     fs::create_dir(&root).unwrap();
     fs::write(root.join("ZenlessZoneZero.exe"), "client").unwrap();
-    let store = Deployment::open(base.join("scratch")).unwrap();
+    let store = home::store();
     let target = Target {
         game: Game::Zzz,
         root,

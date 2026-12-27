@@ -32,18 +32,25 @@ Compared Overtone at checkout 9aa5c0061 (WuWa table 15 and ZZZ table 11), Backli
   through the owner on authorized final removal and remove product files last. Keep nested libraries,
   archives, links' destinations, recovery state and shared dependencies. Updates never run uninstall.
 
-## Historical isolated ZZZ host check
+## Standalone host check
 
-A disposable export of Overtone `4a0f3b79b` ran its Windows shared host
-trial against Stagehand `02b9c2c` and Backline `2783c42`. In the export
-only, nine ZZZ legacy entry points in `deploy.rs` failed the test if
-called. The four existing scenarios and one added case passed through
-both launcher and desktop. The added case introduced matching and foreign
-unowned runtime bytes after consent, discarded an install reply, reconciled
-the saved checkpoint in a reopened store and changed the runtime before
-removal. Neither adapter reached a trapped writer. The test did not run
-the shipping entry points or prove that their [legacy calls](OVERTONE.md#direct-switch-for-both-games)
-have been removed. Keep that coverage in the host when it switches.
+The Windows trial used Stagehand `26a6eec`, Backline `936ccff` and a
+disposable export of Overtone `4a0f3b79b`. Only the export was adapted.
+The trial removed custody lookups, layout switching and the rollback trial
+from the shared host. Current Play checked a ready unchanged Repair preview
+and external route evidence. Nine legacy functions in `deploy.rs` failed
+the test if called for either game.
+
+Three joint product cases passed. The launcher and desktop each passed
+five runtime cases, including matching and foreign unowned files introduced
+after consent, lost install replies reconciled in a reopened store, and
+drift before removal. Neither adapter reached a trapped writer. The manual
+Play reservation was cancelled before dispatch. The separate Stagehand
+fixture covers observation across processes.
+
+The export cannot establish that [shipping callers](OVERTONE.md#direct-switch-for-both-games)
+have switched. Exercise those callers directly in Overtone, including
+known unresolved prior work, and keep the refusal and recovery tests there.
 
 ## Disposable owner pilot
 
