@@ -184,7 +184,7 @@ fn signed_local_cycle(game: Game, products: &Bin) {
             .review_runtime(&request, &store, &approved.revision, &selection)
             .unwrap()
     };
-    if game == Game::Zzz {
+    {
         let clean = review_runtime();
         let saved = native::checkpoint(&clean).unwrap();
         let runtime = bin.join("d3d12.dll");
@@ -275,7 +275,6 @@ fn signed_local_cycle(game: Game, products: &Bin) {
     );
     let current = inspect(&store, &selection).unwrap();
     assert_eq!(current.status.layout, Some(RuntimeLayout::Standalone));
-    assert!(current.status.rollback_release.is_none());
     let ensure = Operation::Ensure {
         release: "26.1224.0".into(),
     };
@@ -284,7 +283,6 @@ fn signed_local_cycle(game: Game, products: &Bin) {
         native::apply(&store, &selection, &keep, |_| true).unwrap(),
         Outcome::Unchanged
     );
-    assert!(plan(&store, &selection, Operation::RollbackLayout).is_err());
     fs::remove_file(&schema).unwrap();
     for action in [Operation::Repair, ensure] {
         let missing = plan(&store, &selection, action).unwrap();
@@ -310,9 +308,8 @@ fn signed_local_cycle(game: Game, products: &Bin) {
         scope: removal::Scope::Games,
         games: vec![selection.clone()],
     };
-    if game == Game::Zzz {
-        // A cooperative Backline guard cannot fence a legacy direct writer.
-        assert!(!game.uses_overtone_custody());
+    {
+        // An independent writer can change the runtime despite a cooperative guard.
         let saved = approval(Operation::Retire {
             product: native::PROVIDER.into(),
         });

@@ -5,7 +5,7 @@
 //! Never accept a checkpoint or an ownership claim from an untrusted request.
 use crate::{
     backline::{
-        Activity, Deployment, Error, Game, Installation, LayoutImage, Placement, Progress, Result,
+        Activity, Deployment, Error, Installation, LayoutImage, Placement, Progress, Result,
         RuntimeLayout, Snapshot, Status,
     },
     game::{self, Operation, Owner, Review, Selection},
@@ -22,41 +22,8 @@ pub type Files = BTreeMap<String, String>;
 
 pub const PROVIDER: &str = "overtone";
 
-/// Keep both sides of a layout change on the same verified catalog. Backline
-/// advances its floor even if the requested release is no longer available.
-pub(crate) fn stage_signed(
-    store: &Deployment,
-    game: Game,
-    layout: RuntimeLayout,
-    version: &str,
-    import: &Path,
-    prior: Option<&crate::backline::AcceptedCatalog>,
-) -> Result<(crate::backline::AcceptedCatalog, crate::backline::Release)> {
-    let source = store.source(game, Some(layout))?;
-    let result = prior
-        .map_or(source, |catalog| source.at_catalog(catalog))
-        .resolve(version, import);
-    let observed = store.accepted_catalog()?;
-    let resolved = result?;
-    let observed = observed.ok_or(Error::Stale)?;
-    let source = source.at_catalog(&observed);
-    if resolved.sequence() != observed.sequence()
-        || resolved.layout() != Some(layout)
-        || resolved.version() != version
-        || source.stage(version, import)? != resolved
-        || !source.missing(version)?.is_empty()
-    {
-        return Err(Error::Stale);
-    }
-    Ok((observed, resolved))
-}
-
 /// Older journals carry no approval. Leave those for separate review.
-pub(crate) fn require_pending(
-    install: &Installation,
-    directory: [u64; 2],
-    revision: &str,
-) -> Result<()> {
+fn require_pending(install: &Installation, directory: [u64; 2], revision: &str) -> Result<()> {
     let pending = install.pending_deployment()?.ok_or(Error::Stale)?;
     if pending.target.as_deref() != Some(install.id())
         || pending.directory_identity != directory
@@ -79,8 +46,6 @@ fn exclusive(selection: &Selection, status: &Status) -> Result<()> {
             .is_empty()
         || status.placement != Placement::GameLocal
         || selection.owner != Owner::Backline
-        || status.external_owner.is_some()
-        || !status.addons.is_empty()
         || status.id != selection.id
         || status.bindings != std::slice::from_ref(&selection.id)
         || selection.users.len() != 1
@@ -97,21 +62,13 @@ fn exclusive(selection: &Selection, status: &Status) -> Result<()> {
 type Choice<'a> = (RuntimeLayout, &'a str);
 
 /// The requested result, independent of the deployment preview. An absent
-/// result means removal. Legacy file adoption is never a layout migration.
+/// result means removal.
 fn desired<'a>(status: &'a Status, operation: &'a Operation) -> Result<Option<Choice<'a>>> {
-    use RuntimeLayout::{Proxy, Standalone};
     let current = status.layout.zip(status.release.as_deref());
     Ok(match (operation, current) {
         (Operation::Install { layout, release }, None) if status.release.is_none() => {
             Some((*layout, release))
         }
-        (Operation::MigrateLayout { layout: Standalone }, Some((Proxy, version))) => {
-            Some((Standalone, version))
-        }
-        (Operation::RollbackLayout, Some((Standalone, _))) => Some((
-            Proxy,
-            status.rollback_release.as_deref().ok_or(Error::Blocked)?,
-        )),
         (Operation::Ensure { release }, Some((layout, _))) => Some((layout, release)),
         (Operation::Repair, Some(_)) => current,
         (Operation::Retire { product }, Some(_)) if product == PROVIDER => None,
@@ -131,26 +88,20 @@ pub fn stage(
     let review = game::inspect(store, current)?;
     let status = &review.status;
     exclusive(current, status)?;
-    let Some(next) = desired(status, operation)? else {
+    let Some((layout, version)) = desired(status, operation)? else {
         return Err(Error::Setup("removal requires no package"));
     };
-    let previous = match operation {
-        Operation::MigrateLayout { .. } | Operation::RollbackLayout => {
-            status.layout.zip(status.release.as_deref())
-        }
-        _ => None,
-    };
-    let mut catalog = None;
-    for (layout, version) in previous.into_iter().chain([next]) {
-        let (observed, _) = stage_signed(
-            store,
-            current.target.game,
-            layout,
-            version,
-            import,
-            catalog.as_ref(),
-        )?;
-        catalog = Some(observed);
+    let source = store.source(current.target.game, Some(layout))?;
+    let resolved = source.resolve(version, import)?;
+    let catalog = store.accepted_catalog()?.ok_or(Error::Stale)?;
+    let source = source.at_catalog(&catalog);
+    if resolved.sequence() != catalog.sequence()
+        || resolved.layout() != Some(layout)
+        || resolved.version() != version
+        || source.stage(version, import)? != resolved
+        || !source.missing(version)?.is_empty()
+    {
+        return Err(Error::Stale);
     }
     Ok(())
 }
@@ -171,12 +122,11 @@ pub struct Checkpoint {
     changed: bool,
     layout: Option<RuntimeLayout>,
     release: Option<String>,
-    rollback_release: Option<String>,
     files: Files,
     borrowed: BTreeSet<String>,
 }
 
-pub(crate) fn observed(review: &Review) -> Files {
+fn observed(review: &Review) -> Files {
     review
         .inspection
         .slots
@@ -215,11 +165,6 @@ pub fn checkpoint(review: &Review) -> Result<Checkpoint> {
     {
         return Err(Error::Stale);
     }
-    let rollback_release = match review.operation {
-        Operation::MigrateLayout { .. } => status.release.clone(),
-        Operation::RollbackLayout | Operation::Retire { .. } => None,
-        _ => status.rollback_release.clone(),
-    };
     Ok(Checkpoint {
         operation: review.operation.clone(),
         review: review.revision.clone(),
@@ -232,7 +177,6 @@ pub fn checkpoint(review: &Review) -> Result<Checkpoint> {
         changed: preview.changed,
         layout: after.layout,
         release: after.release.clone(),
-        rollback_release,
         files: inventory(after),
         borrowed: after.borrowed.iter().map(|&name| name.to_owned()).collect(),
     })
@@ -281,7 +225,6 @@ pub fn reconcile(store: &Deployment, current: &Selection, saved: &Checkpoint) ->
         || s.last_revision.as_ref() != Some(&saved.deployment)
         || s.layout != saved.layout
         || s.release != saved.release
-        || s.rollback_release != saved.rollback_release
         || review.inspection.layout != s.layout
         || !review.inspection.conflicts.is_empty()
         || observed(&review) != saved.files
@@ -297,21 +240,7 @@ pub fn reconcile(store: &Deployment, current: &Selection, saved: &Checkpoint) ->
 }
 
 impl Checkpoint {
-    #[cfg(windows)]
-    pub(crate) fn migration(&self) -> Option<(&str, &Files)> {
-        if matches!(
-            self.operation,
-            Operation::MigrateLayout {
-                layout: RuntimeLayout::Standalone
-            }
-        ) {
-            Some((self.release.as_deref()?, &self.files))
-        } else {
-            None
-        }
-    }
-
-    pub(crate) fn recheck(&self, store: &Deployment, current: &Selection) -> Result<()> {
+    fn recheck(&self, store: &Deployment, current: &Selection) -> Result<()> {
         let review = game::recheck(store, current, self.operation.clone(), &self.review)?;
         if revision(&checkpoint(&review)?)? != revision(self)? {
             return Err(Error::Stale);

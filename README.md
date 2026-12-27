@@ -18,15 +18,15 @@ cargo clippy --workspace --locked --all-targets -- -D warnings
 
 See the [architecture review and Prelude coordination](docs/ARCHITECTURE.md) for launch identity, external placement, graphics compatibility and the proposed fixture sequence.
 
-The [WuWa and Kuro investigation](docs/KURO.md) checks whether the existing startup files can coexist with a managed external runtime and records the open questions for Overtone, Prelude and Backline.
-
-The [ONE-WAY-IN integration](docs/ONE-WAY-IN.md) uses Backline for signed WuWa Proxy and Standalone deployments, migration, rollback, repair, recovery and removal. The separate delegated pilot exercises an external owner. Both use disposable fixtures. The CLI has no game writer.
-
-The [Windows execution adapter](docs/HANDOFF.md#execution-and-persistent-approvals) connects Overtone's v1 handoff program to Backline. It binds [signed release claims or enrolled development receipts](docs/QUALIFICATION.md) to each WuWa approval and reconciles interrupted operations. Rebuilding requires fresh consent even when the bytes match. Use the library with a locked product inventory on disposable folders. The Windows CLI's `qualify` command only reports evidence. See [the Kuro pilot](docs/KURO-PILOT.md) for the remaining trust and recovery checks.
+[ONE-WAY-IN](docs/ONE-WAY-IN.md) is the only supported game-local layout for
+WuWa and ZZZ. Backline owns deployment in one user store. Stagehand reviews
+signed Standalone installation, update, repair, recovery and removal.
+Unsupported prior deployments stay untouched. The [Kuro investigation](docs/KURO.md)
+records historical compatibility findings.
 
 The [deployment lifecycle suite](docs/LIFECYCLE.md) checks install, upgrade, rollback, repair, recovery and retirement with disposable Backline Example releases.
 
-The [Windows copy test](docs/COPY-TEST.md) covers existing Overtone files, separate WuWa and ZZZ placement, signed migration, handback and removal. The private inputs are excluded from the repository.
+The [Windows copy test](docs/COPY-TEST.md) checks refusal of existing occupants, clean WuWa and ZZZ installs and original preservation. The private inputs are excluded from the repository.
 
 The [Proton fixtures](docs/PROTON.md) exercise a WuWa-shaped starter and delayed client, plus approval, cancellation, lost replies and companion visibility across release changes in Backline Example. The normal build uses guarded registration reads and bound launches.
 
@@ -42,9 +42,9 @@ Each physical result keeps its verified Steam routes in `steam`. Save the chosen
 
 For registered native or Proton fixtures, `game::inspect`, `plan` and `recheck` take a caller-opened Backline store and a selection. The matching CLI command is `review` with version 1, an absolute existing fixture `store`, `selection` (Backline id, target, owner and users by binding ID), `operation` and optional previous `revision`. Backline may create lock files in its store. These calls never register, stage, write settings, start a process or change a game or library. Successful review can report blockers. There is no game apply command.
 
-The operation's `action` accepts `inspect`, `ensure` with release, `migrate` with release and explicit addons array, `repair` or `retire` with product. A fresh game-local `install` with a release defaults to ONE-WAY-IN (`standalone`). The library equivalent is `Operation::install(release)`. A supported layout may be selected explicitly. Use `ensure` for an existing layout, `migrate_layout` with a layout for an explicit switch or `rollback_layout` to return to the saved layout. For example, `{"action":"migrate_layout","layout":"standalone"}` previews a change to an owned WuWa Proxy installation. Check the returned bindings, blockers and ordered steps. Ready explicit WuWa and ZZZ plans include both file inventories under `deployment.local`. The shared [native checkpoint](src/native.rs) requires these inventories. Use `cargo test --locked --test parity signed_native -- --ignored` with the [signed fixture](docs/ONE-WAY-IN.md#reproduction) to exercise interruption, repair and removal for both games in one updater bin.
+Game actions are `inspect`, `install` or `ensure` with a release, `repair` and `retire` with a product. Use `Operation::install(release)` or `{"action":"install","release":"26.1224.0"}` for fresh Standalone and `ensure` for an existing receipt. Check the returned bindings, blockers and ordered steps. Ready explicit WuWa and ZZZ plans include both file inventories under `deployment.local`. The shared [native checkpoint](src/native.rs) requires these inventories. Use `cargo test --locked --test parity signed_native -- --ignored` with the [signed fixture](docs/ONE-WAY-IN.md#reproduction) to exercise interruption, repair and removal for both games in one updater bin.
 
-WuWa uses `Deployment::open_user()` in an isolated test process with a shared local home for both owners. See [the fixture harness](tests/fixtures/home.rs). A custody refusal can include `next_step`. For `review_retirement`, use the read-only `retirement` command with version 1, the existing fixture `store` and the old binding's `id`. This inspects a displaced registration. It never removes files, quarantines a receipt or registers the replacement.
+Use `Deployment::open_user()` for both games. Tests isolate the user home through [the fixture harness](tests/fixtures/home.rs). A refusal can include `next_step`. For `review_retirement`, use the read-only `retirement` command with version 1, the existing fixture `store` and the old binding's `id`. This inspects a displaced registration. It never removes files, quarantines a receipt or registers the replacement.
 
 For a product leaving multiple games, use `review_removal` with version 1, the existing fixture `store`, optional previous `revision` and a `request` containing `product`, `games` (all selections) and `scope`. Use `{"kind":"games"}` or `{"kind":"everything","blender":"ready","clients":"absent"}`. Full removal requires fresh host checks for both adapters. Each accepts `ready`, `absent`, `busy` or `unknown`. Busy, unknown or a blocked game withholds the aggregate revision. The report lists each binding and any inspection errors. This is a preflight only. Refresh the entire inventory before acting and after detaching a binding.
 
@@ -71,8 +71,8 @@ For an update use `Catalog::select_update` or include `installed` in the same re
 The [Windows host contract](docs/PRODUCTS.md#windows-host-parity) separates
 signed installer identity from the installed executable. It covers reviewed
 adoption, private setup copies, interrupted changes and cleanup reports.
-The [direct ZZZ switch](docs/OVERTONE.md#zzz-writer-exclusion) requires
-retiring legacy ZZZ placement in the same host change. The broader product
+The [direct switch](docs/OVERTONE.md#direct-switch-for-both-games) requires
+retiring legacy placement for both games in the same host change. The broader product
 cutover remains deferred. No platform installer is bundled or run by Stagehand.
 
 Use [products::Bin](src/products.rs) for a shared updater lock, signed catalog and [package staging](src/products/acquisition.rs). Stagehand selects matching runtime, Timbre and MCP releases. Backline independently verifies the same signed bytes and stages the game runtime. The host supplies downloads and platform trust. `plan_set`, `apply_set` and `recover_set` coordinate a cached runtime selection, MCP replacement and a host-provided Timbre setup adapter. The product transaction tests use inert files. The first coordinated change upgrades the private bin record and prevents independent MCP changes. See [product boundaries and next steps](docs/PRODUCTS.md).

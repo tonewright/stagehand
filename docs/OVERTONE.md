@@ -14,16 +14,15 @@ call Stagehand. They should never write game files behind Backline's back.
 ## How much Stagehand knows about games
 
 The shared transaction code takes a game identity and a verified binding.
-It knows the product's fresh install default and asks Backline which layouts
-and custody locks apply. One product bin can serve multiple games. Each
-directory still has a separate owner, receipt and recovery checkpoint.
+It selects Standalone for both games and asks Backline which targets
+support it. One product bin can serve multiple games. Each directory has
+a separate receipt and recovery checkpoint.
 
 The discovery adapter uses Backline's `discovery_hints()` to filter launcher
 records, Steam folders and named children. The host supplies paths from
 Prelude's HoYoPlay reader for the advertised ID. Stagehand controls source
 order and rechecks the chosen installation.
-Keep the existing WuWa ownership protocol and Kuro graphics trial in the WuWa
-adapter. Neither should change the installer for another game. Prelude takes
+Prelude takes
 descriptions supplied by its caller. Backline's trusted game descriptions
 define allowed deployment destinations and capabilities.
 
@@ -37,11 +36,8 @@ define allowed deployment destinations and capabilities.
    validates support and the signed payload. Show the plan and recheck the
    approved revision before applying it through the owner. Never guess a
    layout from a filename.
-3. **Update.** Preserve the layout on the receipt. An older Proxy deployment
-   can move to Standalone through a reviewed migration that saves its Proxy
-   rollback. A fresh Standalone install has no historical Proxy to restore.
-   A change of directory owner requires the [one-time handoff](HANDOFF.md)
-   before the new owner may write. A routine update never performs that handoff.
+3. **Update.** Use Ensure with the recorded layout. Stop on unsupported
+   prior state. Never change layout or start a legacy writer.
 4. **Play.** Reuse the current deployment when it is ready. Backline holds
    the installation during launch and observation. Prelude can start the
    selected route or track a client started by an external launcher. With
@@ -60,32 +56,29 @@ pending product change before touching a game. Resolve again for the runtime
 alone against each receipt and pass that fresh revision to `review_runtime`.
 The original acquisition revision expires when the product set changes.
 Keep the requested game, observed release and layout from the
-same fresh inventory. A separate `game::plan` request is required for a
-layout migration, rollback or repair. Use `removal::review` across the full
-inventory before retirement. Recheck all observations after user interaction.
+same fresh inventory. Request a separate `game::plan` for repair.
+Use `removal::review` across the full inventory before retirement. Recheck all observations after user interaction.
 
 Use [native](../src/native.rs) to save the approved checkpoint, apply through
 Backline and reconcile an interrupted response. This requires an exclusive
-Overtone binding with a complete preview. Backline `2783c42` supplies both
-inventories for ready explicit WuWa and ZZZ deployments. Existing layout-less
-operations without a complete preview stay blocked. Check `uses_overtone_custody()`
-before planning under a read guard. Only the WuWa adapter handles the ownership
-exchange. There is no Proxy migration or layout rollback for ZZZ.
+Overtone binding with a complete preview. Keep both inventories and follow the
+[review and recovery rules](ONE-WAY-IN.md#review-and-apply).
 
-## ZZZ writer exclusion
+## Direct switch for both games
 
-**Switch ZZZ directly in one supported build.** Remove legacy ZZZ placement
-in the same change that routes every deployment through Stagehand and one
-Backline `Deployment::open_user()` store. Cover startup, setup, Play
-preparation, update, repair, removal, CLI, helpers, background jobs and
-recovery. Keep WuWa custody and transfer separate. ZZZ needs no new custody
-protocol or scan for old binaries. Concurrent old versions writing the same
-directory are unsupported. Pause on known competing work or drift.
+Remove legacy WuWa and ZZZ placement in the same supported build that
+routes every deployment through Stagehand and one Backline
+`Deployment::open_user()` store. Cover startup, setup, Play preparation,
+update, repair, removal, CLI, helpers, background jobs and recovery.
+Remove game writer qualification, handoff, delegation and layout migration
+from these callers. No old binary scan is required. Concurrent old versions
+writing the same directory are unsupported. Pause on competing work, drift
+or unresolved [prior state](ONE-WAY-IN.md#unsupported-state).
 
 1. For a fresh binding use `Runtime::fresh` and `Operation::install`.
    Require signed Standalone and an empty runtime slot. Report the blocked
    step for an unowned `d3d12.dll`, including `external_activation` for a
-   hash match and `foreign_occupant` for other bytes. Leave the file alone.
+   hash match and `foreign_occupant` for other bytes. Report incompatible DXGI and startup files too. Leave the files alone.
    Never adopt, delete or run legacy cleanup. A later clean slot needs a
    fresh review.
 2. Keep the receipt layout on Ensure. Check references, physical identity,
@@ -104,7 +97,7 @@ Overtone `4a0f3b79b` still has legacy callers. Its isolated host's custody
 refusal after registration does not demonstrate their retirement. Check
 these paths in the supported build before declaring the switch complete.
 
-| Caller at that revision | Legacy path to retire for ZZZ |
+| Caller at that revision | Legacy path to retire for both games |
 | --- | --- |
 | `overtone-launch/src/lib.rs`, `src/main.rs`, `tools/overtone/runtime.ts` | `State::launch` redeploys via `State::deploy` and `deploy::install`. CLI removal calls `deploy::remove`. Build and Play tools invoke the CLI. |
 | `overtone-elevated/src/lib.rs` | The helper reaches `deploy::place_verified`. A refusal must stop before dispatching a helper. |
@@ -112,15 +105,12 @@ these paths in the supported build before declaring the switch complete.
 
 ## Manual Kuro Play for an existing binding
 
-Use the `stagehand::backline` re-export. Choose the route from the receipt
-before asking for consent. A migrated binding with a saved Proxy rollback
-requires the [migration trial](HANDOFF.md). Stop if the rollback cannot be
-verified. Never fall back to another route. For one Backline-owned Windows
-WuWa GameLocal binding with a single product owner, explicit signed Standalone
-and no saved Proxy history, use the following flow without a transfer session.
+Use the `stagehand::backline` re-export for a single Backline-owned
+Windows WuWa GameLocal binding with one product owner and current signed
+Standalone. Never fall back to another route.
 
 1. Check `target.supports_external_current()` for availability. Hold the
-   authoritative reference lease and verify registration, writer exclusion,
+   authoritative reference lease and verify registration, absence of competing work,
    launcher path, identity and hash, installation, user, route, tools,
    pending updates and current options.
    Review `Operation::Repair` through Stagehand. Require a valid
@@ -157,7 +147,7 @@ or launcher.
 ## Joint Overtone and Timbre cutover
 
 The broader joint product switch remains deferred pending parity and
-approval. The ZZZ deployment decision above applies independently.
+approval. The direct game deployment decision above applies independently.
 The isolated runtime trial covers neither Timbre setup nor full uninstall.
 
 First exercise the [product transaction](PRODUCTS.md) with a host that can
@@ -174,7 +164,7 @@ The following candidates for a future joint switch use the Overtone
 | --- | --- | --- |
 | `overtone-release` index, kept catalog and placement | Shared runtime selection, floor reconciliation, updater lock, cache, swap and recovery | Release authoring, publishing, changes and writer evidence still used by other clients |
 | `timbre-release` brought, staging and server | Package verification, coordinated placement, rollback and lost-reply reconciliation | Download transport, progress display, consent, news and platform-specific setup |
-| Overtone deploy and repair entry points | Reviewed registration, game changes through Backline and explicit owner transfer | Runtime settings and game configuration, library migration and writer protections |
+| Overtone deploy and repair entry points | Reviewed registration, game changes through Backline | Runtime settings and game configuration, library migration and writer protections |
 
 Windows `timbre-release/src/install/windows.rs` currently starts a setup
 process. A successful spawn cannot clear a pending product transaction.
@@ -182,8 +172,7 @@ Keep the current update and uninstall hooks until the platform adapter can
 report settled state after restart. Never start the old writer after a
 shared operation fails. Remove an old path only after checking its last
 caller, including background updates, CLI, setup and recovery. Trace
-Overtone's Play redeploy, runtime tools, guarded placement, sounding and
-handoff. Trace Timbre's Play and settings commands, startup and hourly
+Overtone's Play redeploy, runtime tools, guarded placement, and sounding. Trace Timbre's Play and settings commands, startup and hourly
 checks, payload fetches, AI app server refresh and uninstall. Keep the
 separate [MCP writer checks](PRODUCTS.md#mcp-writer-exclusion).
 
@@ -193,18 +182,9 @@ separate [MCP writer checks](PRODUCTS.md#mcp-writer-exclusion).
   launcher-specific product policy and game IDs out of its generic process logic.
 - **Backline** owns trusted game descriptions and shared Overtone deployment
   logic. It now exposes the verified catalog even after refusal. Keep paths,
-  layouts and custody rules in trusted descriptions. Preserve existing
-  receipt interpretation when adding support for another game.
-- **Stagehand** has the library and fixture paths for discovery, review,
-  [product transactions](PRODUCTS.md), removal preflight and the WuWa handoff.
-  Its JSON game commands are read-only. Connect the approved library path to
-  both product hosts and verify setup completion. Treat full writer qualification
-  as a transfer concern. Keep the existing protections for ownership changes.
-- **Overtone** still chooses Proxy for ordinary WuWa deployment. Its host
-  must use the shared path for setup, deploy, update, repair, Play and removal
-  together. While it owns a directory, it remains the only writer there.
-  Do not silently switch to a different owner or invoke a legacy deploy after
-  a Backline refusal. ZZZ already uses the standalone runtime.
-
-The layout choice and directory ownership are independent. Changing a product
-default neither rewrites a receipt nor authorizes a live migration.
+  layouts and placement rules in trusted descriptions.
+- **Stagehand** provides game discovery, approvals, reconciliation and
+  [product transactions](PRODUCTS.md). Its JSON game commands are read-only.
+- **Overtone** must switch all game callers together, prove refusal and
+  recovery without fallback and verify the selected runtime in gameplay.
+  The isolated host trial alone cannot establish shipping readiness.

@@ -1,16 +1,13 @@
 # Windows deployment copy test
 
-**Current behavior.** With Backline `2783c42`, a WuWa migration without
-Overtone's release returns `handoff_required` even for an exact signed
-copy. The Windows [ownership tests](HANDOFF.md#fixture-evidence) exercise
-successful adoption and return using the actual v1 helper.
+The [direct switch](OVERTONE.md#direct-switch-for-both-games) requires
+a clean runtime slot or a supported Standalone receipt. The Windows test
+refuses both captured deployments and both historical signed layouts.
+It also preserves a mixed ZZZ directory containing DXGI. Separate empty
+fixtures exercise fresh Standalone installation and removal on both games.
+No legacy helper is called.
 
-For [ZZZ's direct switch](OVERTONE.md#zzz-writer-exclusion) the test now
-reviews an explicit Standalone install. It refuses both the original private
-runtime and a byte-identical signed runtime without modifying either. A
-separate empty layout exercises fresh install, incompatible release refusal
-and removal. This test never transfers ZZZ ownership or invokes a legacy
-writer.
+## Previous comparison
 
 Stagehand 0fd4902, Backline 5b8a93d and Prelude 40008b6 were tested against
 two detached Overtone layouts. The current Overtone checkout was e63f42c7a.
@@ -75,7 +72,7 @@ copied module. The ordinary workspace tests require no captured files.
    without receipts. The name describes the captured bytes and does not
    imply an empty slot. The `mixed/zzz` fixture also includes DXGI.
 4. Run `cargo test --locked --test copied_install -- --ignored --nocapture`.
-   Confirm the two WuWa handoff refusals, three ZZZ conflicts and both
+   Confirm the two WuWa conflicts, three ZZZ conflicts and both
    fresh install and removal cycles. The fixture checks the original
    baseline digests again after each cycle.
 

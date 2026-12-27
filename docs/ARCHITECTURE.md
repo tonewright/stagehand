@@ -1,6 +1,6 @@
 # Architecture review and Prelude coordination
 
-**Implementation update.** The findings below describe the original baseline.
+**Historical review.** See the [current direct switch](OVERTONE.md#direct-switch-for-both-games). The findings below describe the original baseline.
 Stagehand now retains Steam routes, tests [shared ownership](PARITY.md) in a
 private store and runs the [single-client Proton proof](PROTON.md). Guarded discovery and bound dispatch now use the coordinated upstream commits in the normal build.
 
@@ -67,16 +67,15 @@ folder scan can encounter a registered path by another name.
 Request a typed target and binding query, plus a physical-directory lookup and a
 way to guard registered reads before candidate validation. Keep one durable
 product-reference inventory coordinated with Backline. Never mirror its receipts.
-Until every writer joins the directory lock and recoverable transfer protocol,
-leave the current installer in charge. A retirement detaches a product, then an
+The current design removes independent deployment paths. A retirement detaches a product, then an
 unused binding. Only the authorized final user can request restoration through
-the owner. Keep the [migration checks](PARITY.md) for all layouts.
+the owner. Keep the [parity checks](PARITY.md) for all layouts.
 
 ### 4. Qualify runtime placement and graphics tool placement independently
 
 | Runtime | Tools | Current decision |
 | --- | --- | --- |
-| Game-local | Game-local | Preserve current launch and tool behavior under the existing owner. Prove parity before transfer. |
+| Game-local | Game-local | Preserve current launch and tool behavior under the existing owner. Prove parity before switching. |
 | External | Existing game-local | Valuable next compatibility target. Blocked by Backline v1 for occupied proxy slots. |
 | External | External | Separate future qualification for the runner and each tool. |
 

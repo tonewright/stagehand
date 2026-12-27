@@ -1,10 +1,10 @@
 # WuWa through the Kuro launcher
 
-## Working baseline
+## Historical baseline
 
-The [ONE-WAY-IN fixture](ONE-WAY-IN.md) now exercises the three-file
-standalone transition, exact rollback and removal under a delegated owner.
-It retains game-local placement and leaves Kuro in charge of launching.
+The [current deployment](ONE-WAY-IN.md) uses Standalone only. The findings
+below describe the earlier installer. Use [manual Play](OVERTONE.md#manual-kuro-play-for-an-existing-binding)
+for the current host contract.
 
 See [why WuWa ships these files](WUWA-FILES.md) for the original failure,
 the later standalone experiments, accepted tradeoffs and open regressions.
@@ -56,7 +56,7 @@ ZZZ. Always preserve WuWa's game identity and signed release rules.
 
 ## Overtone installer experiment
 
-The [optional adapter](../tests/fixtures/overtone_wuwa.rs) calls the original
+The retired fixture called the original
 installer with its WuWa table, in-memory IO, inert payloads and an empty
 test library containing an archive sentinel. It tests every subset of six
 inputs for both modes. Each row starts from a clean layout.
@@ -84,18 +84,6 @@ the release owner's permission to change placement are separate checks.
   directory to the five-file baseline, including the original module bytes.
   The archive sentinel survived each operation. This exercised redeployment,
   not recovery from interruption.
-
-The optional adapter stays out of Cargo's automatic test discovery. A normal
-Stagehand build has no Overtone dependency. To repeat the experiment, use
-a response file containing the matching Overtone build's dependency search
-paths and three `--extern` entries for `overtone_launch`, `overtone_game`
-and `overtone_io` rlibs. With the compiler that produced those libraries,
-run from the Stagehand root on Windows.
-
-```powershell
-rustc --edition 2024 --test tests/fixtures/overtone_wuwa.rs '@target/owner-deps.args' -o target/wuwa-matrix.exe
-& ./target/wuwa-matrix.exe --nocapture
-```
 
 The local run used existing fast-build libraries and nightly-2026-10-05.
 Their exact source revision was not independently attested. The source

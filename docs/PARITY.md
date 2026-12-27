@@ -16,8 +16,7 @@ Compared Overtone at checkout 9aa5c0061 (WuWa table 15 and ZZZ table 11), Backli
   the typed registration, guest view, selected ID and full binding list before planning.
 - Caller-supplied ownership and product references are advisory. A new registration, DLL or caller label
   cannot establish ownership. The private Example pilot below tests cooperative ownership.
-  WuWa transfer requires a journal and a common directory lock in every writer, including developer deploy, setup,
-  helper and CLI. ZZZ uses the [direct switch](OVERTONE.md#zzz-writer-exclusion) without a transfer.
+  Both games use the [direct switch](OVERTONE.md#direct-switch-for-both-games).
   Leave unowned runtime files intact. Never elevate or fall back.
 - Share the reviewed game catalog, including publisher IDs and launcher hints. Check named search
   coverage and benchmark discovery before changing the picker. Use the same user store in production.
@@ -26,14 +25,14 @@ Compared Overtone at checkout 9aa5c0061 (WuWa table 15 and ZZZ table 11), Backli
   with the updater and bind staging to the approved sequence and digest.
   Keep Backline responsible for backups, rollback, recovery and final restoration.
 - Test actual signed deployment, compiler restoration, linked aliases, concurrent writers, multiple
-  Proton bindings, ACL denial and recovery after interruption before any transfer. The Windows locked
+  Proton bindings, ACL denial and recovery after interruption before switching. The Windows locked
   record test simulates a sharing violation. Live play, launch reservation and observation remain unverified.
 - Removal needs preflight for all games and Blender, both scopes, bundled client and Blender adapters,
   leftovers and exit codes. Detach a retiring product first, unregister only unused bindings, restore
   through the owner on authorized final removal and remove product files last. Keep nested libraries,
   archives, links' destinations, recovery state and shared dependencies. Updates never run uninstall.
 
-## Isolated ZZZ host check
+## Historical isolated ZZZ host check
 
 A disposable export of Overtone `4a0f3b79b` ran its Windows shared host
 trial against Stagehand `02b9c2c` and Backline `2783c42`. In the export
@@ -43,7 +42,7 @@ both launcher and desktop. The added case introduced matching and foreign
 unowned runtime bytes after consent, discarded an install reply, reconciled
 the saved checkpoint in a reopened store and changed the runtime before
 removal. Neither adapter reached a trapped writer. The test did not run
-the shipping entry points or prove that their [legacy calls](OVERTONE.md#zzz-writer-exclusion)
+the shipping entry points or prove that their [legacy calls](OVERTONE.md#direct-switch-for-both-games)
 have been removed. Keep that coverage in the host when it switches.
 
 ## Disposable owner pilot
@@ -79,12 +78,9 @@ activity, changing files, incomplete ownership evidence or unrecognized links.
    starter and client files, isolate all profile and library paths and prevent
    writes through links or absolute paths in configuration. Keep a pristine
    baseline. Do not execute copied binaries or load copied DLLs.
-3. On independent copies compare inspection, a refused migration of unknown
-   bytes, an eligible signed migration, interrupted upgrade, rollback and
-   removal. Require a reviewed plan for each change. Compare hashes against
-   the expected owners and saved originals after every transition. Retain
-   modified and unrecognized bytes. A missing signature or incomplete chain
-   blocks adoption. Exercise the original owner's removal on a separate copy
-   before considering a clean signed installation.
+3. On independent copies check refusal of unowned bytes, clean signed
+   installation, interruption, recovery, repair and removal. Require a reviewed
+   plan for each change. Compare hashes against saved originals after every
+   transition. Retain modified and unrecognized bytes.
 4. Report any differences and independently verify the source inventory is
    unchanged. A passing copy test does not authorize applying to the source.

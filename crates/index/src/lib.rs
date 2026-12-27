@@ -299,7 +299,6 @@ impl Catalog {
         self.current()?;
         let (product, role) = match name {
             "overtone.exe" => (Product::Runtime, "v1/cli"),
-            "overtone-handoff.exe" => (Product::Runtime, "v1/handoff"),
             "overtone-elevated.exe" => (Product::Runtime, "v1/elevated"),
             "overtone-mcp.exe" => (Product::Mcp, "v1/overtone-mcp"),
             "timbre.exe" => (Product::Timbre, "v1/timbre"),

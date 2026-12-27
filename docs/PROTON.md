@@ -118,7 +118,7 @@ prefixes remain unqualified. There is no automatic fallback or CLI launch.
 
 ## Integrated interfaces
 
-The normal build uses Backline 2783c42 and Prelude d9ef142. The read-only
+The normal build uses the locked Backline and Prelude revisions. The read-only
 activation preview lets Stagehand build the final command with the actual
 guest bundle path before reserving it. Use the same locked build for the
 workspace suite and the isolated process tests.
@@ -132,5 +132,5 @@ workspace suite and the isolated process tests.
   the hold only through the bound API. The integration test also rejects a
   changed command, an unbound dispatch and discovery during a held start.
 
-Keep all existing writers with their current owner until a coordinated transfer
-and recovery protocol is tested. See [ownership limits](PARITY.md).
+The [direct switch](OVERTONE.md#direct-switch-for-both-games) applies to
+both games. The process handoff above concerns observing a delayed client.

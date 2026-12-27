@@ -5,42 +5,25 @@
 #[path = "fixtures/prefix.rs"]
 mod prefix;
 #[cfg(windows)]
-#[path = "fixtures/transfer.rs"]
-mod transfer;
-#[cfg(windows)]
-use stagehand::backline::Environment;
+use stagehand::backline::{Environment, Intent};
 #[path = "fixtures/home.rs"]
 mod home;
 use stagehand::{
-    backline::{
-        Deployment, Error, Game, Intent, Placement,
-        RuntimeLayout::{self, Proxy, Standalone},
-        Target,
-    },
+    backline::{Deployment, Error, Game, Placement, RuntimeLayout::Standalone, Target},
     discovery::{Sources, discover_guarded},
     game::{self, Operation, Owner, Selection},
-    release::{Catalog, Product},
-    wuwa::{
-        PROVIDER,
-        native::{self, Checkpoint, Outcome},
-    },
+    native::{self, Checkpoint, Outcome, PROVIDER},
+    release::Product,
 };
 use std::{
     fs,
     path::{Path, PathBuf},
-    process::{self, Command},
+    process::Command,
 };
 
 const VERSION: &str = "26.1224.0";
 const COMPILER: &str = "dxcompiler.dll";
 const SCHEMA: &str = "overtone.settings.json";
-const MIGRATE: Operation = Operation::MigrateLayout { layout: Standalone };
-fn install(layout: RuntimeLayout) -> Operation {
-    Operation::Install {
-        release: VERSION.into(),
-        layout,
-    }
-}
 fn remove() -> Operation {
     Operation::Retire {
         product: PROVIDER.into(),
@@ -149,6 +132,7 @@ impl Lab {
             sources,
         }
     }
+    #[cfg(windows)]
     fn stage(&self, op: &Operation) {
         native::stage(&self.store, &self.current, op, &signed()).unwrap()
     }
@@ -248,7 +232,7 @@ fn signed_manual_play_on_fresh_standalone_holds_until_resolved() {
     let ready = game::plan(&lab.store, &lab.current, Operation::Repair).unwrap();
     native::checkpoint(&ready).unwrap();
     let preview = ready.deployment.unwrap();
-    assert!(!preview.changed && ready.status.rollback_release.is_none());
+    assert!(!preview.changed);
     let route = target.preflight_external(&options).unwrap();
     let play = target.review_external_current(&options).unwrap();
     assert_eq!(play.preflight, route);
@@ -443,8 +427,16 @@ fn rejected_import_leaves_registration_and_original_untouched() {
     fs::create_dir(&import).unwrap();
     fs::write(import.join("index.toml"), b"format=1").unwrap();
     fs::write(import.join("index.toml.sig"), "00".repeat(64)).unwrap();
-    assert!(native::stage(&lab.store, &lab.current, &install(Standalone), &import).is_err());
-    assert!(game::plan(&lab.store, &lab.current, install(Standalone)).is_err());
+    assert!(
+        native::stage(
+            &lab.store,
+            &lab.current,
+            &Operation::install(VERSION),
+            &import
+        )
+        .is_err()
+    );
+    assert!(game::plan(&lab.store, &lab.current, Operation::install(VERSION)).is_err());
     assert_eq!(
         before.revision,
         game::inspect(&lab.store, &lab.current).unwrap().revision
@@ -453,20 +445,14 @@ fn rejected_import_leaves_registration_and_original_untouched() {
 }
 
 #[test]
-fn no_ownership_from_registration_or_delegation() {
+fn registration_and_shared_use_do_not_authorize_deployment() {
     if home::spawned() {
         return;
     }
     let lab = Lab::new();
     let review = game::inspect(&lab.store, &lab.current).unwrap();
-    assert_eq!(review.supported_layouts, &[Proxy, Standalone]);
+    assert_eq!(review.supported_layouts, &[Standalone]);
     assert!(native::checkpoint(&review).is_err());
-    let request: Operation =
-        serde_json::from_str(r#"{"action":"migrate_layout","layout":"standalone"}"#).unwrap();
-    assert!(matches!(
-        native::stage(&lab.store, &lab.current, &request, lab.dir.path()),
-        Err(Error::Blocked)
-    ));
     let mut shared = lab.current.clone();
     shared
         .users
@@ -474,277 +460,61 @@ fn no_ownership_from_registration_or_delegation() {
         .unwrap()
         .insert("another".into());
     assert!(matches!(
-        native::stage(&lab.store, &shared, &install(Proxy), lab.dir.path()),
-        Err(Error::Blocked)
-    ));
-    let target = lab.store.target(&lab.current.id).unwrap();
-    target
-        .plan(Intent::Delegate {
-            owner: PROVIDER.into(),
-        })
-        .unwrap()
-        .apply(&target)
-        .unwrap();
-    let delegated = game::plan(&lab.store, &lab.current, install(Standalone)).unwrap();
-    assert!(delegated.deployment.is_none());
-    assert!(matches!(
-        native::checkpoint(&delegated),
-        Err(Error::Blocked)
-    ));
-    assert!(matches!(
-        native::stage(&lab.store, &lab.current, &install(Proxy), lab.dir.path()),
-        Err(Error::Blocked)
-    ));
-    assert_eq!(fs::read_dir(lab.bin).unwrap().count(), 1);
-}
-
-#[test]
-#[ignore = "requires detached signed WuWa import in target/copy-review/signed"]
-fn signed_cycle() {
-    if home::spawned() {
-        return;
-    }
-    const CHILD: &str = "STAGEHAND_NATIVE_WUWA_STOP";
-    if let Ok(stop) = std::env::var(CHILD) {
-        let base = std::env::current_dir().unwrap().canonicalize().unwrap();
-        assert_eq!(base.parent().unwrap(), scratch().canonicalize().unwrap());
-        assert!(
-            base.file_name()
-                .unwrap()
-                .to_string_lossy()
-                .starts_with("native-wuwa-")
-        );
-        let current: Selection =
-            serde_json::from_slice(&fs::read("selection.json").unwrap()).unwrap();
-        assert_eq!(
-            current.target.root.canonicalize().unwrap(),
-            base.join("Kuro/Wuthering Waves Game")
-        );
-        let saved = serde_json::from_slice(&fs::read("approval.json").unwrap()).unwrap();
-        let store = home::store();
-        native::apply(&store, &current, &saved, |progress| {
-            if progress.completed == 1 && stop == "interrupted" {
-                process::exit(42);
-            }
-            true
-        })
-        .unwrap();
-        process::exit(43);
-    }
-    let lab = Lab::new();
-    let (store, current) = (&lab.store, &lab.current);
-    fs::write(lab.bin.join(COMPILER), b"displaced").unwrap();
-    lab.stage(&install(Proxy));
-    lab.apply(&lab.approve(install(Proxy)));
-    let proxy = game::inspect(store, current).unwrap().inspection;
-    assert_eq!(proxy.slots.iter().filter(|s| s.owned).count(), 5);
-    assert!(game::plan(store, current, Operation::install(VERSION)).is_err());
-    let keep = game::plan(
-        store,
-        current,
-        Operation::Ensure {
-            release: VERSION.into(),
-        },
-    )
-    .unwrap();
-    let preview = keep.deployment.unwrap();
-    assert_eq!(preview.layout, Some(Proxy));
-    assert!(!preview.changed);
-    assert!(game::plan(store, current, MIGRATE).is_err());
-    lab.stage(&MIGRATE);
-    let saved = lab.approve(MIGRATE);
-    let mut altered = serde_json::to_value(&saved).unwrap();
-    altered["files"]["d3d12.dll"] = "00".repeat(32).into();
-    let altered = serde_json::from_value(altered).unwrap();
-    assert!(matches!(
-        native::apply(store, current, &altered, |_| panic!()),
-        Err(Error::Stale)
-    ));
-    let mut shared = current.clone();
-    shared
-        .users
-        .get_mut(&shared.id)
-        .unwrap()
-        .insert("other".into());
-    assert!(
-        game::plan(store, &shared, MIGRATE)
-            .unwrap()
-            .blockers
-            .contains(&game::Blocker::SharedBinding)
-    );
-    assert!(native::apply(store, &shared, &saved, |_| panic!()).is_err());
-    let stub = fs::read(lab.bin.join("d3d12.dll")).unwrap();
-    fs::write(lab.bin.join("d3d12.dll"), b"drift").unwrap();
-    assert!(native::apply(store, current, &saved, |_| panic!()).is_err());
-    assert!(native::reconcile(store, current, &saved).is_err());
-    fs::write(lab.bin.join("d3d12.dll"), &stub).unwrap();
-    let mut order = vec![];
-    assert!(matches!(
-        native::apply(store, current, &saved, |p| {
-            order.push(p.name.to_owned());
-            p.completed < 2
-        }),
-        Err(Error::Cancelled)
-    ));
-    assert_eq!(order, ["version.dll", "dxgi.dll", "d3d12.dll"]);
-    assert_eq!(
-        native::reconcile(store, current, &saved).unwrap(),
-        Outcome::Unchanged
-    );
-    fs::write(
-        lab.dir.path().join("selection.json"),
-        serde_json::to_vec(current).unwrap(),
-    )
-    .unwrap();
-    let run = |stop| {
-        Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "signed_cycle", "--ignored", "--nocapture"])
-            .current_dir(lab.dir.path())
-            .env(CHILD, stop)
-            .status()
-            .unwrap()
-            .code()
-    };
-    // Both are valid approvals for the same binding, files and generation.
-    // Only the migration revision belongs to the interrupted journal.
-    let other = lab.approve(remove());
-    let interrupted = lab.approve(MIGRATE);
-    assert_eq!(run("interrupted"), Some(42));
-    assert!(!lab.bin.join("version.dll").exists());
-    let target = store.target(&current.id).unwrap();
-    let pending = target.pending_deployment().unwrap().unwrap();
-    assert_eq!(pending.target.as_deref(), Some(current.id.as_str()));
-    let saved = serde_json::to_value(&interrupted).unwrap();
-    assert_eq!(
-        serde_json::json!(pending.directory_identity),
-        saved["directory"]
-    );
-    assert_eq!(pending.revision.as_deref().unwrap(), saved["deployment"]);
-    assert!(matches!(
-        native::recover(store, current, &other),
-        Err(Error::Stale)
-    ));
-    assert!(matches!(
-        target.recover_revision(saved["review"].as_str().unwrap()),
-        Err(Error::Stale)
-    ));
-    assert!(!lab.bin.join("version.dll").exists());
-    assert_eq!(
-        native::reconcile(store, current, &interrupted).unwrap(),
-        Outcome::RecoveryRequired
-    );
-    assert!(native::recover(store, &shared, &interrupted).is_err());
-    native::recover(store, current, &interrupted).unwrap();
-    assert!(target.pending_deployment().unwrap().is_none());
-    assert!(matches!(
-        target.recover_revision(pending.revision.as_deref().unwrap()),
-        Err(Error::Stale)
-    ));
-    let committed = lab.approve(MIGRATE);
-    assert_eq!(run("committed"), Some(43));
-    assert_eq!(
-        native::reconcile(store, current, &committed).unwrap(),
-        Outcome::Committed
-    );
-    assert!(native::apply(store, current, &committed, |_| panic!()).is_err());
-    assert!(!lab.bin.join("version.dll").exists() && !lab.bin.join("dxgi.dll").exists());
-    let runtime = lab.bin.join("d3d12.dll");
-    assert_eq!(
-        fs::read(&runtime).unwrap(),
-        fs::read(signed().join("overtone-d3d12-runtime.dll")).unwrap()
-    );
-    let ensure = Operation::Ensure {
-        release: VERSION.into(),
-    };
-    let noop = lab.approve(ensure);
-    assert_eq!(
-        native::apply(store, current, &noop, |_| panic!()).unwrap(),
-        Outcome::Unchanged
-    );
-    assert!(
         native::stage(
-            store,
-            current,
-            &Operation::Ensure {
-                release: "26.1223.0".into()
-            },
-            &signed()
-        )
-        .is_err()
-    );
-    assert_eq!(
-        native::reconcile(store, current, &committed).unwrap(),
-        Outcome::Committed
-    );
-    fs::remove_file(&runtime).unwrap();
-    assert!(native::reconcile(store, current, &committed).is_err());
-    lab.apply(&lab.approve(Operation::Repair));
-    assert_eq!(
-        game::inspect(store, current)
-            .unwrap()
-            .status
-            .rollback_release
-            .as_deref(),
-        Some(VERSION)
-    );
-    lab.stage(&Operation::RollbackLayout);
-    assert_eq!(
-        lab.apply(&lab.approve(Operation::RollbackLayout)),
-        ["d3d12.dll", "dxgi.dll", "version.dll"]
-    );
-    assert_eq!(
-        serde_json::to_value(game::inspect(store, current).unwrap().inspection).unwrap(),
-        serde_json::to_value(proxy).unwrap()
-    );
-    lab.apply(&lab.approve(remove()));
-    assert_eq!(fs::read(lab.bin.join(COMPILER)).unwrap(), b"displaced");
-    assert_eq!(fs::read_dir(&lab.bin).unwrap().count(), 2);
+            &lab.store,
+            &shared,
+            &Operation::install(VERSION),
+            lab.dir.path()
+        ),
+        Err(Error::Blocked)
+    ));
     lab.preserved();
 }
 
 #[test]
-#[ignore = "requires detached signed WuWa import in target/copy-review/signed"]
-fn signed_complete_legacy_backline_receipt_migrates_and_removes() {
+fn unsupported_prior_state_is_preserved_and_refused() {
+    use serde_json::{Value, json};
     if home::spawned() {
         return;
     }
     let lab = Lab::new();
-    let import = signed();
-    let catalog = Catalog::verify(
-        &fs::read(import.join("index.toml")).unwrap(),
-        &fs::read_to_string(import.join("index.toml.sig")).unwrap(),
-        &[],
-    )
-    .unwrap();
-    let row = catalog
-        .select(&[Product::Runtime], "windows-x86_64", &Default::default())
-        .unwrap()[0];
-    assert_eq!(row.version, VERSION);
-    // Only the fixture creates a genuine format 1 receipt with Backline's
-    // original default. No legacy owner or delegation is taken over.
-    let resolved = lab.store.resolve(Game::Wuwa, VERSION, &import).unwrap();
-    assert_eq!(
-        lab.store.stage(Game::Wuwa, VERSION, &import).unwrap(),
-        resolved
-    );
-    let target = lab.store.target(&lab.current.id).unwrap();
-    fs::write(lab.bin.join(COMPILER), b"original").unwrap();
-    target
-        .plan(Intent::Ensure {
-            release: row.version.clone(),
-        })
-        .unwrap()
-        .apply(&target)
-        .unwrap();
-    lab.stage(&MIGRATE);
-    assert_eq!(
-        lab.apply(&lab.approve(MIGRATE)),
-        ["version.dll", "dxgi.dll", "d3d12.dll"]
-    );
-    lab.apply(&lab.approve(remove()));
-    assert_eq!(fs::read(lab.bin.join(COMPILER)).unwrap(), b"original");
-    assert_eq!(fs::read_dir(&lab.bin).unwrap().count(), 2);
-    lab.preserved();
+    let path = home::root()
+        .join("backline")
+        .join(format!("{}.json", &lab.current.id[..64]));
+    let original: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    fs::write(lab.bin.join("d3d12.dll"), b"previous").unwrap();
+    for legacy in [
+        json!({"current":{"layout":"proxy"}}),
+        json!({"current":{"external":"overtone"}}),
+        json!({"current":{"addons":{"dxgi":"relocated"}}}),
+        json!({"current":{"rollback":{}}}),
+        json!({"handoff":"outstanding"}),
+        json!({"pending":{"handoff":"outstanding"}}),
+    ] {
+        let mut record = original.clone();
+        if let Some(fields) = legacy.get("current") {
+            record["current"]
+                .as_object_mut()
+                .unwrap()
+                .extend(fields.as_object().unwrap().clone());
+        } else {
+            record
+                .as_object_mut()
+                .unwrap()
+                .extend(legacy.as_object().unwrap().clone());
+        }
+        let bytes = serde_json::to_vec(&record).unwrap();
+        fs::write(&path, &bytes).unwrap();
+        let store = home::store();
+        assert!(matches!(
+            game::inspect(&store, &lab.current),
+            Err(Error::Record)
+        ));
+        assert!(store.review_registration(&lab.current.target).is_err());
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+        assert_eq!(fs::read(lab.bin.join("d3d12.dll")).unwrap(), b"previous");
+        lab.check_preserved_files();
+    }
 }
 
 #[test]
@@ -850,7 +620,7 @@ fn signed_fresh_standalone_borrows_support() {
     game::recheck(
         &lab.store,
         &lab.current,
-        install(Standalone),
+        Operation::install(VERSION),
         &reviewed.revision,
     )
     .unwrap();
@@ -874,35 +644,12 @@ fn signed_fresh_standalone_borrows_support() {
         .unwrap();
     assert!(matches!(existing.operation, Operation::Ensure { .. }));
     assert!(!existing.deployment.unwrap().changed);
-    let switch = Request {
-        runtime: Some(Runtime {
-            game: Game::Wuwa,
-            layout: Proxy,
-        }),
-        ..update
-    };
-    let other = products.resolve_set(&switch, store).unwrap();
-    products
-        .stage_set(
-            &switch,
-            store,
-            &other.revision,
-            &signed(),
-            &Default::default(),
-            |_, _| panic!(),
-        )
-        .unwrap();
-    assert!(matches!(
-        products.review_runtime(&switch, &lab.store, &other.revision, &lab.current),
-        Err(stagehand::products::Error::Stale)
-    ));
     drop(products);
     assert_eq!(
         fs::read(lab.bin.join("d3d12.dll")).unwrap(),
         fs::read(signed().join("overtone-d3d12-runtime.dll")).unwrap()
     );
     assert!(!lab.bin.join("version.dll").exists() && !lab.bin.join("dxgi.dll").exists());
-    assert!(game::plan(&lab.store, &lab.current, Operation::RollbackLayout).is_err());
     lab.apply(&lab.approve(remove()));
     for name in [COMPILER, SCHEMA] {
         assert_eq!(

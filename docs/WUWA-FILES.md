@@ -1,4 +1,6 @@
-# Why WuWa ships five files
+# Why earlier WuWa releases shipped five files
+
+The [current deployment](ONE-WAY-IN.md) uses Standalone only.
 
 Evidence review for the [Kuro investigation](KURO.md). No change to deployment
 policy. References below are relative to the Overtone repository. The signed

@@ -33,13 +33,6 @@ fn hashes(dir: &Path) -> Hashes {
         .collect()
 }
 
-fn migration(release: &str) -> Intent {
-    Intent::Migrate {
-        release: release.into(),
-        addons: vec![],
-    }
-}
-
 struct Case {
     _root: tempfile::TempDir,
     bin: PathBuf,
@@ -87,7 +80,7 @@ impl Case {
             users: [(id.clone(), ["fixture".into()].into())].into(),
             id,
             target,
-            owner: Owner::PendingTransfer,
+            owner: Owner::Backline,
         };
         Self {
             _root: root,
@@ -98,9 +91,8 @@ impl Case {
         }
     }
 
-    fn refuse_zzz_install(mut self, version: &str, reason: &str) {
+    fn refuse_install(self, version: &str, reason: &str) {
         let before = hashes(&self.bin);
-        self.selection.owner = Owner::Backline;
         let operation = Operation::install(version);
         let reviewed = game::plan(&self.store, &self.selection, operation).unwrap();
         assert!(reviewed.blockers.contains(&Blocker::Conflict));
@@ -108,7 +100,9 @@ impl Case {
         assert!(
             plan.steps
                 .iter()
-                .any(|s| s.action == Action::Block && s.reason == Some(reason))
+                .any(|s| s.action == Action::Block && s.reason == Some(reason)),
+            "expected {reason}, got {:?}",
+            plan.steps
         );
         let intent = Intent::Install {
             release: version.into(),
@@ -129,8 +123,7 @@ impl Case {
         self.install.unregister().unwrap();
     }
 
-    fn remove(mut self) -> Hashes {
-        self.selection.owner = Owner::Backline;
+    fn remove(self) -> Hashes {
         let before = hashes(&self.bin);
         let operation = Operation::Retire {
             product: "fixture".into(),
@@ -208,49 +201,41 @@ fn copied_slots_refuse_unowned_files_and_restore_fresh_install() {
         let baseline = lab.join("baseline").join(key);
         let captured = hashes(&baseline);
         let clean = lab.join("clean").join(key);
-        if game == Game::Wuwa {
-            // Even five exact signed files require the owner's durable release.
-            // transfer::ownership_roundtrip and detached_copy cover real v1 releases.
-            for source in [&baseline, &clean] {
-                let case = Case::new(game, &lab, source, version);
-                let before = hashes(&case.bin);
-                assert!(matches!(
-                    case.install.plan(migration(version)),
-                    Err(Error::HandoffRequired)
-                ));
-                assert_eq!(hashes(&case.bin), before);
-                case.install.unregister().unwrap();
-            }
-        } else {
-            Case::new(game, &lab, &baseline, version)
-                .refuse_zzz_install(version, "foreign_occupant");
+        Case::new(game, &lab, &baseline, version).refuse_install(version, "foreign_occupant");
+        if game == Game::Zzz {
             Case::new(game, &lab, &lab.join("mixed/zzz"), version)
-                .refuse_zzz_install(version, "incompatible_dxgi");
-            // The signed bytes still belong to an independent writer.
-            Case::new(game, &lab, &clean, version)
-                .refuse_zzz_install(version, "external_activation");
+                .refuse_install(version, "incompatible_dxgi");
         }
+        // The historical WuWa clean layout contains an incompatible DXGI module.
+        let reason = if game == Game::Wuwa {
+            "layout_conflict"
+        } else {
+            "external_activation"
+        };
+        Case::new(game, &lab, &clean, version).refuse_install(version, reason);
         // A separate empty fixture has no legacy occupants.
         let removed = lab.join("removed").join(key);
         assert!(hashes(&removed).is_empty());
         let fresh = Case::new(game, &lab, &removed, version);
-        let intent = match game {
-            Game::Wuwa => Intent::Ensure {
-                release: version.clone(),
-            },
-            Game::Zzz => Intent::Install {
-                release: version.clone(),
-                layout: RuntimeLayout::Standalone,
-            },
-            _ => unreachable!(),
+        let intent = Intent::Install {
+            release: version.clone(),
+            layout: RuntimeLayout::Standalone,
         };
         let approved = fresh.install.plan(intent).unwrap();
         assert!(approved.ready());
         approved.apply(&fresh.install).unwrap();
         let installed = hashes(&fresh.bin);
-        for (name, digest) in hashes(&clean) {
-            assert_eq!(installed.get(&name), Some(&digest));
+        for (name, source) in [
+            (COMPILER, COMPILER),
+            (SCHEMA, SCHEMA),
+            ("d3d12.dll", "overtone-d3d12-runtime.dll"),
+        ] {
+            assert_eq!(
+                fs::read(fresh.bin.join(name)).unwrap(),
+                fs::read(signed.join(source)).unwrap()
+            );
         }
+        assert!(!fresh.bin.join("dxgi.dll").exists() && !fresh.bin.join("version.dll").exists());
         if game == Game::Zzz {
             let earlier = index
                 .releases()

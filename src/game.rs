@@ -11,7 +11,6 @@ use std::collections::{BTreeMap, BTreeSet};
 pub enum Owner {
     Unknown,
     Legacy,
-    PendingTransfer,
     Backline,
 }
 
@@ -27,7 +26,7 @@ pub struct Selection {
 }
 
 // Product policy only. Backline validates support and interprets legacy receipts
-// using its original defaults. Never use this choice for an update or handoff.
+// using its original defaults. Never use this choice for an update.
 pub(crate) fn install_layout() -> RuntimeLayout {
     RuntimeLayout::Standalone
 }
@@ -41,16 +40,8 @@ pub enum Operation {
         #[serde(default = "install_layout")]
         layout: RuntimeLayout,
     },
-    MigrateLayout {
-        layout: RuntimeLayout,
-    },
-    RollbackLayout,
     Ensure {
         release: String,
-    },
-    Migrate {
-        release: String,
-        addons: Vec<Addon>,
     },
     Repair,
     Retire {
@@ -60,7 +51,7 @@ pub enum Operation {
 
 impl Operation {
     /// ONE-WAY-IN for a fresh game-local install. The review always includes
-    /// the concrete layout. Unsupported targets fail without trying Proxy.
+    /// the concrete layout. Unsupported targets fail without fallback.
     pub fn install(release: impl Into<String>) -> Self {
         Self::Install {
             release: release.into(),
@@ -75,14 +66,8 @@ impl Operation {
                 release: release.clone(),
                 layout: *layout,
             },
-            Self::MigrateLayout { layout } => Intent::MigrateLayout { layout: *layout },
-            Self::RollbackLayout => Intent::RollbackLayout,
             Self::Ensure { release } => Intent::Ensure {
                 release: release.clone(),
-            },
-            Self::Migrate { release, addons } => Intent::Migrate {
-                release: release.clone(),
-                addons: addons.clone(),
             },
             Self::Repair => Intent::Repair,
             Self::Retire { .. } => Intent::Remove,
@@ -94,7 +79,6 @@ impl Operation {
 #[serde(rename_all = "snake_case")]
 pub enum Blocker {
     OwnerUnconfirmed,
-    ExternalOwner,
     RegistrationOnly,
     IncompleteReferences,
     Conflict,
@@ -142,19 +126,13 @@ pub fn inspect(store: &Deployment, selection: &Selection) -> Result<Review> {
     plan(store, selection, Operation::Inspect)
 }
 
-/// Guidance for custody refusals. None of these responses permits an
-/// automatic retry, a new registration or switching to the other writer.
+/// Recovery guidance only. Never retry a write on a lost reply.
 #[derive(Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum NextStep {
     CheckRegistration,
     ReviewRetirement,
     CheckSharedStore,
-    RequestOvertoneRelease,
-    RecoverOvertone,
-    VerifyOwnership,
-    ConsultCurrentOwner,
-    InspectReleasedFiles,
     ReconcileBackline,
 }
 
@@ -164,11 +142,6 @@ pub fn next_step(error: &Error) -> Option<NextStep> {
         Error::RegistrationUncertain => CheckRegistration,
         Error::Replacement | Error::Quarantined => ReviewRetirement,
         Error::SharedStoreRequired => CheckSharedStore,
-        Error::HandoffRequired => RequestOvertoneRelease,
-        Error::HandoffUnfinished => RecoverOvertone,
-        Error::OwnershipUnknown => VerifyOwnership,
-        Error::OwnedElsewhere => ConsultCurrentOwner,
-        Error::InventoryChanged => InspectReleasedFiles,
         Error::RecoveryRequired => ReconcileBackline,
         _ => return None,
     })
@@ -182,7 +155,7 @@ pub fn retirement(store: &Deployment, id: &str) -> Result<Retirement> {
 
 pub fn plan(store: &Deployment, selection: &Selection, operation: Operation) -> Result<Review> {
     let install = store.target(&selection.id)?;
-    let mut guard = install.read_guard()?;
+    let guard = install.read_guard()?;
     let status = install.status(&Snapshot::capture())?;
     let registered = match guard.registration() {
         Err(Error::Stale) if selection.target.supports_replacement_review() => {
@@ -213,9 +186,6 @@ pub fn plan(store: &Deployment, selection: &Selection, operation: Operation) -> 
     let mut blockers = Vec::new();
     if selection.owner != Owner::Backline {
         blockers.push(Blocker::OwnerUnconfirmed)
-    }
-    if status.external_owner.is_some() {
-        blockers.push(Blocker::ExternalOwner)
     }
     if status.release.is_none() && !matches!(operation, Operation::Install { .. }) {
         blockers.push(Blocker::RegistrationOnly)
@@ -259,26 +229,7 @@ pub fn plan(store: &Deployment, selection: &Selection, operation: Operation) -> 
         disposition = Disposition::Blocked;
     }
     // A remove preview is informative even on a new registration. A plan never transfers ownership.
-    let preview = if let Some(intent) = intent.filter(|_| status.external_owner.is_none()) {
-        guard.check()?;
-        // Custody-aware plans take Overtone's lock before Backline's
-        // registry locks. Avoid holding our reader lease in the opposite order.
-        if registered.target.game.uses_overtone_custody() {
-            drop(guard);
-            let preview = install.plan(intent)?;
-            guard = install.read_guard()?;
-            if revision(&guard.registration()?)? != revision(&registered)?
-                || revision(&install.status(&Snapshot::capture())?)? != revision(&status)?
-            {
-                return Err(Error::Stale);
-            }
-            Some(preview)
-        } else {
-            Some(install.plan(intent)?)
-        }
-    } else {
-        None
-    };
+    let preview = intent.map(|intent| install.plan(intent)).transpose()?;
     let inspection = install.inspect()?;
     let deployment = if let Some(preview) = preview {
         if preview.generation != status.generation || preview.bindings != status.bindings {

@@ -266,7 +266,6 @@ fn signed_writer_requires_one_live_role_for_exact_windows_bytes() {
     };
     for (product, name, role) in [
         ("runtime", "overtone.exe", "cli"),
-        ("runtime", "overtone-handoff.exe", "handoff"),
         ("runtime", "overtone-elevated.exe", "elevated"),
         ("mcp", "overtone-mcp.exe", "overtone-mcp"),
     ] {
@@ -287,6 +286,10 @@ fn signed_writer_requires_one_live_role_for_exact_windows_bytes() {
             assert!(!accepts(&bad, name), "{bad}");
         }
     }
+    assert!(!accepts(
+        &claim("runtime", "overtone-handoff.exe", "handoff"),
+        "overtone-handoff.exe"
+    ));
     assert!(!accepts(
         &claim("runtime", "overtone.exe", "handoff"),
         "overtone.exe"

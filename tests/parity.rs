@@ -59,17 +59,16 @@ fn fresh_install_defaults_to_one_way_in_only() {
         );
     }
     for game in [Game::Wuwa, Game::Zzz] {
-        assert!(
-            game.runtime_layouts(Placement::GameLocal)
-                .contains(&RuntimeLayout::Standalone)
+        assert_eq!(
+            game.runtime_layouts(Placement::GameLocal),
+            &[RuntimeLayout::Standalone]
         );
     }
-    let mut explicit = request;
-    explicit["layout"] = json!("proxy");
-    let proxy: Operation = serde_json::from_value(explicit.clone()).unwrap();
-    assert_eq!(serde_json::to_value(proxy).unwrap(), explicit);
     for invalid in [
-        json!({"action":"migrate_layout"}),
+        json!({"action":"install","release":"26.1224.0","layout":"proxy"}),
+        json!({"action":"migrate_layout","layout":"standalone"}),
+        json!({"action":"rollback_layout"}),
+        json!({"action":"migrate","release":"26.1224.0","addons":[]}),
         json!({"action":"ensure","release":"26.1224.0","layout":"standalone"}),
         json!({"action":"install","release":"26.1224.0","layout":null}),
     ] {
@@ -559,7 +558,7 @@ fn only_backline_deploys_the_demo_and_shared_users_prevent_removal() {
     let shared = plan(&store, &s, retire()).unwrap();
     assert!(matches!(shared.disposition, Disposition::DetachProduct));
     assert!(shared.deployment.is_none());
-    for owner in [Owner::Unknown, Owner::PendingTransfer, Owner::Legacy] {
+    for owner in [Owner::Unknown, Owner::Legacy] {
         s.owner = owner;
         assert!(matches!(
             plan(&store, &s, retire()).unwrap().disposition,
@@ -731,9 +730,7 @@ fn cli_rechecks_review_and_refuses_newer_requests() {
     assert_eq!(invoke(&removal)["error"], "record_invalid");
     let migration = json!({"version":1,"command":"review","selection":s,"store":dir.path().join("state"),
         "operation":{"action":"migrate","release":"demo-1","addons":[]}});
-    let preview = invoke(&migration);
-    assert_eq!(preview["result"]["disposition"], "blocked");
-    assert!(preview["result"]["deployment"]["revision"].is_string());
+    assert_eq!(invoke(&migration)["error"], "record_invalid");
     assert!(!bin.join("backline-example.txt").exists());
     let mut request = json!({"version":1,"command":"review","selection":s,"store":dir.path().join("state"),"operation":retire()});
     let reply = invoke(&request);

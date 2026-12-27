@@ -1,4 +1,4 @@
-//! Shared setup policy. Backline and delegated owners have separate write paths.
+//! Shared product lifecycle with Backline as the sole game deployment writer.
 use cap_fs_ext::MetadataExt;
 use serde::Serialize;
 use std::{io, path::Path};
@@ -31,4 +31,3 @@ pub mod mcp {
     pub use crate::products::{Action, Bin, Build, Context, Error, Outcome, Plan};
 }
 pub mod pilot;
-pub mod wuwa;
