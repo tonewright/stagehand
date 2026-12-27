@@ -10,7 +10,7 @@ import os
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Literal
 
 
 class StagehandError(RuntimeError):
@@ -95,20 +95,7 @@ class Plan:
         return self._apply()
 
 
-Confirmation = Callable[[Plan], bool] | bool
-
-
-def _run(review: Callable[[], Plan], confirm: Confirmation) -> dict:
-    if confirm is not False and not callable(confirm):
-        raise TypeError("Pass confirm=False for unattended use or supply a callback")
-    plan = review()
-    if not plan.ready:
-        raise StagehandError("conflict", "Review the blocked plan", plan=plan)
-    if not plan.changed:
-        return {"changed": False, "target": plan.preview.get("target")}
-    if confirm is not False and confirm(plan) is not True:
-        return {"changed": False, "declined": True}
-    return plan.apply()
+Confirmation = Callable[[Plan], bool] | Literal[False]
 
 
 @dataclass(frozen=True)
@@ -134,26 +121,38 @@ class Game:
         revision = review["revision"]
         return Plan(**review, _apply=lambda: self._stage._call(**request, revision=revision))
 
+    def _run(self, action: str, confirm: Confirmation, **options) -> dict:
+        if confirm is not False and not callable(confirm):
+            raise TypeError("Pass confirm=False for unattended use or supply a callback")
+        plan = self.plan(action, **options)
+        if not plan.ready:
+            raise StagehandError("conflict", "Review the blocked plan", plan=plan)
+        if not plan.changed:
+            return {"changed": False, "target": plan.preview.get("target")}
+        if confirm is not False and confirm(plan) is not True:
+            return {"changed": False, "declined": True}
+        return plan.apply()
+
     def plan_install(self, *, source="official", library=None, version=None) -> Plan:
         return self.plan("install", source=source, library=library, version=version)
 
     def install(self, *, source="official", library=None, version=None, confirm: Confirmation) -> dict:
-        return _run(lambda: self.plan_install(source=source, library=library, version=version), confirm)
+        return self._run("install", confirm, source=source, library=library, version=version)
 
     def update(self, *, source="official", version=None, confirm: Confirmation) -> dict:
-        return _run(lambda: self.plan("update", source=source, version=version), confirm)
+        return self._run("update", confirm, source=source, version=version)
 
     def repair(self, *, source=None, confirm: Confirmation) -> dict:
-        return _run(lambda: self.plan("repair", source=source), confirm)
+        return self._run("repair", confirm, source=source)
 
     def configure(self, *, confirm: Confirmation) -> dict:
         """Restore the registered Install and Library preferences."""
-        return _run(lambda: self.plan("configure"), confirm)
+        return self._run("configure", confirm)
 
     def remove(self, *, confirm: Confirmation) -> dict:
         """Remove the runtime. Keep the binding, preferences and mod library."""
-        return _run(lambda: self.plan("remove"), confirm)
+        return self._run("remove", confirm)
 
     def recover(self, *, confirm: Confirmation) -> dict:
         """Resolve the saved checkpoint without replaying the interrupted action."""
-        return _run(lambda: self.plan("recover"), confirm)
+        return self._run("recover", confirm)

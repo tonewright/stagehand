@@ -1,10 +1,33 @@
-//! Signed local acquisition. Preview can populate the verified object cache.
+//! Signed acquisition. Only preview can use the network. Each path stages
+//! through the same independent catalog and payload checks.
+use super::download;
 use crate::{
     backline::*,
     products::{MACHINE, match_runtime},
     release::{Catalog, Error as IndexError, Stamp},
 };
-use std::{io::Read, path::Path};
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::{
+    io::Read,
+    path::{Path, PathBuf},
+};
+use tempfile::TempDir;
+
+/// Only an explicit official request can use the network. A directory is offline.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Input {
+    Official,
+    #[serde(untagged)]
+    Directory(PathBuf),
+}
+
+impl From<PathBuf> for Input {
+    fn from(dir: PathBuf) -> Self {
+        Self::Directory(dir)
+    }
+}
 
 fn read(path: &Path, limit: u64) -> Result<Vec<u8>> {
     if !path.symlink_metadata()?.is_file() {
@@ -43,7 +66,7 @@ pub fn rejected(error: IndexError) -> Error {
     })
 }
 
-pub(super) fn select(
+fn select(
     store: &Deployment,
     game: Game,
     dir: &Path,
@@ -67,20 +90,61 @@ pub(super) fn select(
     Ok((release, catalog))
 }
 
-pub(super) fn stage(
-    store: &Deployment,
+pub(super) fn obtain(
     game: Game,
-    dir: &Path,
     pin: Option<&str>,
     installed: Option<&str>,
-) -> Result<Release> {
-    let (release, catalog) = select(store, game, dir, pin, installed)?;
-    let source = store.source(game);
-    let source = source.at_catalog(&catalog);
-    if source.stage(release.version(), dir)? != release
-        || !source.missing(release.version())?.is_empty()
+    mut fetch: impl FnMut(&str) -> Result<Box<dyn Read>>,
+) -> Result<TempDir> {
+    let dir = download::index(&mut fetch)?;
+    let store = Deployment::open_user()?;
+    let (release, catalog) = select(&store, game, dir.path(), pin, installed)?;
+    for item in store
+        .source(game)
+        .at_catalog(&catalog)
+        .missing(release.version())?
     {
-        return Err(Error::Stale);
+        download::artifact(dir.path(), &item, &mut fetch)?;
     }
-    Ok(release)
+    Ok(dir)
+}
+
+// Apply reopens the exact accepted index and verified cache offline. A newer
+// catalog changes the revision, and an evicted object cannot be redownloaded.
+fn cached_catalog(store: &Deployment) -> Result<TempDir> {
+    let catalog = store.accepted_catalog()?.ok_or(Error::Stale)?;
+    let dir = tempfile::tempdir()?;
+    let (bytes, sig) = catalog.signed();
+    fs::write(dir.path().join("index.toml"), bytes)?;
+    fs::write(dir.path().join("index.toml.sig"), sig)?;
+    Ok(dir)
+}
+
+impl Input {
+    pub(super) fn stage(
+        &self,
+        store: &Deployment,
+        game: Game,
+        downloaded: Option<&Path>,
+        pin: Option<&str>,
+        installed: Option<&str>,
+    ) -> Result<Release> {
+        let cached;
+        let dir = match (self, downloaded) {
+            (Self::Directory(path), _) => path.as_path(),
+            (Self::Official, Some(path)) => path,
+            (Self::Official, None) => {
+                cached = cached_catalog(store)?;
+                cached.path()
+            }
+        };
+        let (release, catalog) = select(store, game, dir, pin, installed)?;
+        let source = store.source(game).at_catalog(&catalog);
+        if source.stage(release.version(), dir)? != release
+            || !source.missing(release.version())?.is_empty()
+        {
+            return Err(Error::Stale);
+        }
+        Ok(release)
+    }
 }

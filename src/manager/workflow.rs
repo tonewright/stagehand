@@ -1,6 +1,6 @@
 //! A single reviewed action, shared by Rust and the JSON client.
 use super::{
-    Registry, download,
+    Input, Registry, download,
     effects::{self, Paths},
     registry::Record,
     source,
@@ -24,21 +24,6 @@ pub struct Location {
     pub game: Game,
     pub root: PathBuf,
     pub environment: Environment,
-}
-
-/// Only an explicit official request can use the network. A directory is offline.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Input {
-    Official,
-    #[serde(untagged)]
-    Directory(PathBuf),
-}
-
-impl From<PathBuf> for Input {
-    fn from(dir: PathBuf) -> Self {
-        Self::Directory(dir)
-    }
 }
 
 /// One operation and its acquisition policy.
@@ -68,19 +53,23 @@ pub enum Task {
 }
 
 impl Task {
-    fn online(&self) -> bool {
-        matches!(
-            self,
-            Self::Install {
-                source: Input::Official,
-                ..
-            } | Self::Update {
-                source: Input::Official,
-                ..
-            } | Self::Repair {
-                source: Some(Input::Official)
-            }
-        )
+    fn source(&self) -> Option<&Input> {
+        match self {
+            Self::Install { source, .. } | Self::Update { source, .. } => Some(source),
+            Self::Repair { source } => source.as_ref(),
+            _ => None,
+        }
+    }
+
+    // Apply the same selection policy before download and under the
+    // manager lock when staging (including a fully offline apply).
+    fn pin<'a>(&'a self, installed: Option<&'a str>) -> Result<Option<&'a str>> {
+        match self {
+            Self::Install { version, .. } => Ok(version.as_deref()),
+            Self::Update { version, .. } if installed.is_some() => Ok(version.as_deref()),
+            Self::Repair { .. } if installed.is_some() => Ok(installed),
+            _ => Err(Error::Blocked),
+        }
     }
 }
 
@@ -119,7 +108,7 @@ impl Manager {
         task: Task,
         fetch: impl FnMut(&str) -> Result<Box<dyn Read>>,
     ) -> Result<Plan> {
-        let files = if task.online() {
+        let files = if matches!(task.source(), Some(Input::Official)) {
             // Never hold a manager lock over network I/O or host callbacks.
             let bound = self.registry()?.locate(&self.location)?;
             if bound
@@ -129,13 +118,8 @@ impl Manager {
                 return Err(Error::RecoveryRequired);
             }
             let installed = bound.as_ref().and_then(|b| b.2.release.as_deref());
-            let pin = match &task {
-                Task::Install { version, .. } => version.as_deref(),
-                Task::Update { version, .. } if installed.is_some() => version.as_deref(),
-                Task::Repair { .. } if installed.is_some() => installed,
-                _ => return Err(Error::Blocked),
-            };
-            Some(download::obtain(self.location.game, pin, installed, fetch)?)
+            let pin = task.pin(installed)?;
+            Some(source::obtain(self.location.game, pin, installed, fetch)?)
         } else {
             None
         };
@@ -220,6 +204,7 @@ impl Registry {
             Ok(guard) => match guard.bindings() {
                 [] => {
                     effects::binaries(loc)?;
+                    self.check_vacant(&guard)?;
                     return Ok(None);
                 }
                 [id] => id.clone(),
@@ -359,32 +344,11 @@ impl Registry {
                 next: Next::Recover(record.id.clone(), id.clone(), outcome),
             });
         }
-        let stage = |input: &Input, pin: Option<&str>| {
-            let cached;
-            let dir = match input {
-                Input::Directory(path) => path.as_path(),
-                Input::Official => match downloaded {
-                    Some(path) => path,
-                    None => {
-                        cached = download::cached(&self.store)?;
-                        cached.path()
-                    }
-                },
-            };
-            source::stage(&self.store, loc.game, dir, pin, installed)
-        };
-        let release = match task {
-            Task::Install {
-                source, version, ..
-            } => Some(stage(source, version.as_deref())?),
-            Task::Update { source, version } if installed.is_some() => {
-                Some(stage(source, version.as_deref())?)
-            }
-            Task::Repair { source: Some(dir) } if installed.is_some() => {
-                Some(stage(dir, installed)?)
-            }
-            Task::Configure {} | Task::Remove {} | Task::Repair { source: None } => None,
-            _ => return Err(Error::Blocked),
+        let release = if let Some(input) = task.source() {
+            let pin = task.pin(installed)?;
+            Some(input.stage(&self.store, loc.game, downloaded, pin, installed)?)
+        } else {
+            None
         };
         let catalog = self
             .store

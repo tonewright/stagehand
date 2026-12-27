@@ -38,7 +38,7 @@ fn registration_boundaries() {
             placement: Placement::GameLocal,
         };
         let manager = Manager::new("one", loc.clone()).unwrap();
-        let rival = Manager::new("two", loc).unwrap();
+        let rival = Manager::new("two", loc.clone()).unwrap();
         let open = || Registry::open(home::store(), "one".into()).unwrap();
         let reserve = || {
             let registry = open();
@@ -50,6 +50,20 @@ fn registration_boundaries() {
         assert_eq!(manager.status().unwrap()["state"], "recovery_required");
         assert_eq!(rival.status().unwrap()["state"], "unmanaged");
         assert!(rival.plan(Task::Recover {}).is_err());
+        // A trailing separator gives the same physical slot a different
+        // spelling, and therefore a different serialized checkpoint key.
+        let mut alias = target.clone();
+        alias.root.push("");
+        let alias_manager = Manager::new(
+            "two",
+            Location {
+                root: alias.root.clone(),
+                ..loc
+            },
+        )
+        .unwrap();
+        assert_eq!(alias_manager.status().unwrap()["state"], "unmanaged");
+        assert!(open().registration(&alias).is_err());
         let stale = recover().unwrap();
         assert_eq!(stale.preview["effect"], "clear_unbound");
         stale.apply().unwrap();

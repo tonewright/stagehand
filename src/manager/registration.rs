@@ -20,6 +20,26 @@ pub(super) struct Start {
 }
 
 impl Registry {
+    // An unbound checkpoint has no Backline ID yet. A different path
+    // spelling must not let another caller register the same client slot.
+    // Only the original request may resolve the checkpoint via start_at.
+    pub(super) fn check_vacant(&self, guard: &LookupGuard) -> Result<()> {
+        let identity = guard.directory_identity().ok_or(Error::Blocked)?;
+        if !guard.bindings().is_empty() {
+            return Err(Error::Blocked);
+        }
+        for entry in fs::read_dir(&self.path)? {
+            let path = entry?.path();
+            if path.extension().is_some_and(|ext| ext == "start")
+                && let Some(start) = self.read_checked::<Start>(&path)?
+                && start.identity == identity
+            {
+                return Err(Error::Blocked);
+            }
+        }
+        Ok(())
+    }
+
     fn start_path(&self, game: Game, root: &Path) -> Result<PathBuf> {
         let key = revision(&("register/1", game, root))?;
         Ok(self.path.join(format!("{key}.start")))
@@ -123,14 +143,8 @@ impl Registry {
         {
             return Err(Error::Stale);
         }
-        let record = Record {
-            format: 1,
-            manager: self.manager.clone(),
-            id: id.clone(),
-            selection: target.clone(),
-            pending: None,
-        };
-        let previous: Option<Record> = self.read_checked(&self.path.join(format!("{id}.json")))?;
+        let record = self.new_record(&install, target);
+        let previous: Option<Record> = self.read_checked(&self.binding_path(id))?;
         if let Some(previous) = previous {
             if revision(&previous)? != revision(&record)? {
                 return Err(Error::Record);

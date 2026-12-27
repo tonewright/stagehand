@@ -174,6 +174,8 @@ the same physical slot remains empty of bindings. `finish_registration`
 publishes manager ownership only for the exact saved ID and matching,
 idle, single, never-deployed registration. Neither recovery writes game
 files or changes preferences. Review the installation again to continue.
+Use the original root and prefix. A path alias to a reserved directory
+cannot bypass recovery or authorize a new registration.
 
 Backline generates the ID inside its registration call. If the process
 dies after Backline commits but before Stagehand records that ID, even
@@ -250,5 +252,12 @@ mappings. The Rust mirror serves detached signed bytes and a fixture ZIP
 through the transport callback. Python stops only its disposable worker.
 No game, Wine, Proton executable or DLL runs. The tests cover one signed
 version. See the [isolated UMU-Proton check](PROTON.md) for a separate
-run against a newly initialized prefix. Public HTTPS availability, gameplay and an upgrade between
-distinct signed versions remain unverified.
+run against a newly initialized prefix.
+
+Windows and Linux HTTPS checks used public index sequence 68 on fresh
+disposable layouts for both games. Version `26.1224.0` installed, updated unchanged,
+repaired and retired. Backline refused the earlier `26.1223.0` pin before
+registration. The compiler archive used Windows path separators. The
+reader accepts either separator and rejects ambiguous matches.
+Gameplay and an upgrade between distinct compatible signed versions
+remain unverified.

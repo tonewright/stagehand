@@ -1,9 +1,8 @@
 //! Transport only. Backline selects destinations, pins the extracted compiler
 //! and checks every object before publishing it in its content cache.
-use super::source;
 use crate::backline::*;
 use std::{
-    fs::{self, File},
+    fs::File,
     io::{self, Read},
     path::Path,
     time::Duration,
@@ -39,7 +38,7 @@ fn copy(input: impl Read, file: &File, limit: u64) -> Result<u64> {
     Ok(size)
 }
 
-fn artifact(
+pub(super) fn artifact(
     dir: &Path,
     file: &Artifact,
     fetch: &mut impl FnMut(&str) -> Result<Box<dyn Read>>,
@@ -70,9 +69,12 @@ fn artifact(
         copy(fetch(url)?, &zip, ZIP_LIMIT)?;
         let mut archive =
             zip::ZipArchive::new(zip).map_err(|_| Error::Release("invalid compiler archive"))?;
+        // Microsoft's archive uses Windows separators even on Linux.
+        // Compare names only, never interpret a member as a filesystem path.
+        let index = member_index(&archive, member)?;
         let entry = archive
-            .by_name(member)
-            .map_err(|_| Error::Release("missing compiler member"))?;
+            .by_index(index)
+            .map_err(|_| Error::Release("unreadable compiler member"))?;
         if !entry.is_file() || entry.size() > MEMBER_LIMIT {
             return Err(Error::Release("invalid compiler member"));
         }
@@ -81,36 +83,47 @@ fn artifact(
     Ok(())
 }
 
-pub(super) fn obtain(
-    game: Game,
-    pin: Option<&str>,
-    installed: Option<&str>,
-    mut fetch: impl FnMut(&str) -> Result<Box<dyn Read>>,
-) -> Result<TempDir> {
+fn member_index<R: Read + io::Seek>(archive: &zip::ZipArchive<R>, member: &str) -> Result<usize> {
+    let mut found = None;
+    for (i, name) in archive.file_names().enumerate() {
+        let name = name.map_err(|_| Error::Release("invalid compiler archive name"))?;
+        if name.replace('\\', "/") == member && found.replace(i).is_some() {
+            return Err(Error::Release("ambiguous compiler member"));
+        }
+    }
+    found.ok_or(Error::Release("missing compiler member"))
+}
+
+pub(super) fn index(fetch: &mut impl FnMut(&str) -> Result<Box<dyn Read>>) -> Result<TempDir> {
     let dir = tempfile::tempdir()?;
     for (suffix, limit) in [("", 16 << 20), (".sig", 512)] {
         let file = File::create_new(dir.path().join(format!("index.toml{suffix}")))?;
         copy(fetch(&format!("{INDEX}{suffix}"))?, &file, limit)?;
     }
-    let store = Deployment::open_user()?;
-    let (release, catalog) = source::select(&store, game, dir.path(), pin, installed)?;
-    for item in store
-        .source(game)
-        .at_catalog(&catalog)
-        .missing(release.version())?
-    {
-        artifact(dir.path(), &item, &mut fetch)?;
-    }
     Ok(dir)
 }
 
-// Apply reopens the exact accepted index and verified cache offline. A newer
-// catalog changes the revision, and an evicted object cannot be redownloaded.
-pub(super) fn cached(store: &Deployment) -> Result<TempDir> {
-    let catalog = store.accepted_catalog()?.ok_or(Error::Stale)?;
-    let dir = tempfile::tempdir()?;
-    let (bytes, sig) = catalog.signed();
-    fs::write(dir.path().join("index.toml"), bytes)?;
-    fs::write(dir.path().join("index.toml.sig"), sig)?;
-    Ok(dir)
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn compiler_member_is_exact_and_unique() {
+        let member = "bin/x64/dxcompiler.dll";
+        let windows = r"bin\x64\dxcompiler.dll";
+        for (names, expected) in [
+            (vec![member], Some(0)),
+            (vec![r"bin\arm64\dxcompiler.dll", windows], Some(1)),
+            (vec![member, windows], None),
+            (vec!["../bin/x64/dxcompiler.dll"], None),
+        ] {
+            let mut writer = zip::ZipWriter::new(io::Cursor::new(Vec::new()));
+            for name in names {
+                writer
+                    .start_file(name, zip::write::SimpleFileOptions::default())
+                    .unwrap();
+            }
+            let archive = zip::ZipArchive::new(writer.finish().unwrap()).unwrap();
+            assert_eq!(member_index(&archive, member).ok(), expected);
+        }
+    }
 }

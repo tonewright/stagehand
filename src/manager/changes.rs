@@ -21,8 +21,8 @@ impl Registry {
         }
         let plan = self.store.review_registration(selection)?;
         let guard = self.store.lookup_guarded(selection.game, &selection.root)?;
-        if !guard.bindings().is_empty()
-            || !plan.prior_bindings.is_empty()
+        self.check_vacant(&guard)?;
+        if !plan.prior_bindings.is_empty()
             || guard.directory_identity() != Some(plan.directory_identity)
         {
             return Err(Error::Blocked);
@@ -36,13 +36,7 @@ impl Registry {
         revision: &str,
     ) -> Result<(Installation, Record)> {
         let install = self.store.register_reviewed(selection.clone(), revision)?;
-        let record = Record {
-            format: 1,
-            manager: self.manager.clone(),
-            id: install.id().to_owned(),
-            selection: selection.clone(),
-            pending: None,
-        };
+        let record = self.new_record(&install, selection);
         self.save(&record, true)
             .map_err(|_| Error::RegistrationUncertain)?;
         Ok((install, record))

@@ -115,7 +115,7 @@ impl Registry {
     }
 
     // Only use the validated ID returned by Backline to construct filenames.
-    fn path(&self, id: &str) -> PathBuf {
+    pub(super) fn binding_path(&self, id: &str) -> PathBuf {
         self.path.join(format!("{id}.json"))
     }
 
@@ -151,7 +151,7 @@ impl Registry {
     pub fn binding(&self, id: &str) -> Result<(Installation, Record, Status)> {
         let install = self.store.target(id)?;
         let record: Record = self
-            .read_checked(&self.path(install.id()))?
+            .read_checked(&self.binding_path(install.id()))?
             .ok_or(Error::Blocked)?;
         if record.format != 1 || record.id != id {
             return Err(Error::Record);
@@ -172,8 +172,18 @@ impl Registry {
         Ok((install, record, status))
     }
 
+    pub(super) fn new_record(&self, install: &Installation, selection: &Target) -> Record {
+        Record {
+            format: 1,
+            manager: self.manager.clone(),
+            id: install.id().to_owned(),
+            selection: selection.clone(),
+            pending: None,
+        }
+    }
+
     pub fn save(&self, record: &Record, fresh: bool) -> Result<()> {
-        self.write_checked(&self.path(&record.id), record, fresh)
+        self.write_checked(&self.binding_path(&record.id), record, fresh)
     }
 
     pub(super) fn read_checked<T: serde::de::DeserializeOwned + Serialize>(
@@ -227,7 +237,7 @@ impl Registry {
 
     pub fn forget(&self, install: &Installation) -> Result<()> {
         install.unregister()?;
-        fs::remove_file(self.path(install.id()))?;
+        fs::remove_file(self.binding_path(install.id()))?;
         Ok(())
     }
 }

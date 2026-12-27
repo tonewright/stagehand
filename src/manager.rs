@@ -27,7 +27,8 @@ mod registration;
 mod registry;
 pub mod source;
 mod workflow;
-pub use workflow::{Input, Location, Manager, Plan, Task};
+pub use source::Input;
+pub use workflow::{Location, Manager, Plan, Task};
 
 use crate::{
     backline::*,
@@ -151,61 +152,64 @@ pub fn run(bytes: &[u8]) -> Result<Value> {
         return Err(Error::Record);
     }
     use Request::*;
-    if matches!(request, Capabilities { .. }) {
-        let games: Vec<_> = Game::ALL
-            .iter()
-            .map(|&game| {
-                json!({
-                    "game":game,"standalone":game.supports_standalone(Placement::GameLocal),
-                    "requirements":game.requirements()
-                })
-            })
-            .collect();
-        return Ok(
-            json!({"integration":1,"workflow":1,"games":games,"placements":["game_local","managed_external"],
-            "activation":[1],"presentation":[1],"network":true,"official_download":1,"elevation":false,"launch":false}),
-        );
-    }
-    if let Workflow {
-        location,
-        task,
-        revision,
-    } = request
-    {
-        let client = Manager::new(manager, location)?;
-        return match revision {
-            None => Ok(json!(client.plan(task)?)),
-            Some(id) => client.apply(&task, &id),
-        };
-    }
-    let store = Deployment::open_user()?;
+    let registry = || Registry::open(Deployment::open_user()?, manager.clone());
     match request {
-        Capabilities { .. } => unreachable!(),
-        Status { location } => Registry::open(store, manager)?.status(&location),
-        Workflow { .. } => unreachable!(),
-        Discover { game, sources } => {
-            Ok(json!(discovery::discover_guarded(&store, game, &sources)?))
+        Capabilities { .. } => {
+            let games: Vec<_> = Game::ALL
+                .iter()
+                .map(|&game| {
+                    json!({
+                        "game":game,"standalone":game.supports_standalone(Placement::GameLocal),
+                        "requirements":game.requirements()
+                    })
+                })
+                .collect();
+            Ok(json!({
+                "integration":1, "workflow":1, "games":games,
+                "placements":["game_local","managed_external"],
+                "activation":[1], "presentation":[1],
+                "network":true, "official_download":1, "elevation":false, "launch":false
+            }))
         }
+        Status { location } => Manager::new(manager, location)?.status(),
+        Workflow {
+            location,
+            task,
+            revision,
+        } => {
+            let client = Manager::new(manager, location)?;
+            match revision {
+                None => Ok(json!(client.plan(task)?)),
+                Some(id) => client.apply(&task, &id),
+            }
+        }
+        Discover { game, sources } => Ok(json!(discovery::discover_guarded(
+            &Deployment::open_user()?,
+            game,
+            &sources
+        )?)),
         Resolve {
             game,
             release,
             directory,
-        } => acquire(&store, game, &release, directory, None),
+        } => acquire(&Deployment::open_user()?, game, &release, directory, None),
         Stage {
             game,
             release,
             directory,
             revision,
-        } => acquire(&store, game, &release, directory, Some(revision)),
-        Plan { change } => Registry::open(store, manager)?.change(change, None),
-        Apply { change, revision } => {
-            Registry::open(store, manager)?.change(change, Some(revision))
-        }
-        Inspect { target } => Registry::open(store, manager)?.inspect(&target),
-        Recover { target, revision } => {
-            Registry::open(store, manager)?.recover(&target, &revision, None)
-        }
-        action => Registry::open(store, manager)?.runner(action),
+        } => acquire(
+            &Deployment::open_user()?,
+            game,
+            &release,
+            directory,
+            Some(revision),
+        ),
+        Plan { change } => registry()?.change(change, None),
+        Apply { change, revision } => registry()?.change(change, Some(revision)),
+        Inspect { target } => registry()?.inspect(&target),
+        Recover { target, revision } => registry()?.recover(&target, &revision, None),
+        action => registry()?.runner(action),
     }
 }
 

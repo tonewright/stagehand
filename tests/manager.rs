@@ -14,7 +14,7 @@ use stagehand::{
 use std::{
     fs,
     io::{self, Cursor, Read},
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 #[test]
@@ -47,7 +47,7 @@ fn mirror(url: &str) -> stagehand::backline::Result<Box<dyn Read>> {
         let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
         archive
             .start_file(
-                "bin/x64/dxcompiler.dll",
+                r"bin\x64\dxcompiler.dll",
                 zip::write::SimpleFileOptions::default()
                     .compression_method(zip::CompressionMethod::Stored),
             )
@@ -90,6 +90,41 @@ fn fresh_locations_have_no_implicit_authority() {
     let _ = home::store();
 }
 
+fn write_layout(game: Game, root: &Path) {
+    let description = game.description().unwrap();
+    for entry in [Entry::Starter, Entry::Client] {
+        let file = root.join(description.path(entry));
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, b"inert").unwrap();
+    }
+}
+
+fn client_dir(game: Game, root: &Path) -> PathBuf {
+    root.join(game.description().unwrap().path(Entry::Client))
+        .parent()
+        .unwrap()
+        .to_owned()
+}
+
+fn fixture(game: Game) -> (Location, PathBuf) {
+    let base = home::root().join(format!("{game:?}"));
+    let root = base.join("game");
+    let library = base.join("mods");
+    write_layout(game, &root);
+    fs::create_dir(&library).unwrap();
+    (
+        Location {
+            root,
+            game,
+            #[cfg(windows)]
+            environment: Environment::Windows,
+            #[cfg(target_os = "linux")]
+            environment: prefix::prefix(&base, "prefix"),
+        },
+        library,
+    )
+}
+
 #[test]
 #[ignore = "requires detached signed fixtures under target/copy-review/signed"]
 fn signed_manager_both_games() {
@@ -98,27 +133,11 @@ fn signed_manager_both_games() {
     }
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/copy-review/signed");
     for game in [Game::Wuwa, Game::Zzz] {
-        let base = home::root().join(format!("{game:?}"));
-        let root = base.join("game");
-        let library = base.join("mods");
-        let description = game.description().unwrap();
-        let starter = root.join(description.path(Entry::Starter));
-        let client = root.join(description.path(Entry::Client));
-        let bin = client.parent().unwrap();
-        fs::create_dir_all(bin).unwrap();
-        fs::write(starter, "inert").unwrap();
-        fs::write(&client, "inert").unwrap();
-        fs::create_dir(&library).unwrap();
+        let (location, library) = fixture(game);
+        let root = location.root.clone();
+        let bin = client_dir(game, &root);
         let compiler = bin.join("dxcompiler.dll");
         fs::write(&compiler, b"original").unwrap();
-        let location = Location {
-            root: root.clone(),
-            game,
-            #[cfg(windows)]
-            environment: Environment::Windows,
-            #[cfg(target_os = "linux")]
-            environment: prefix::prefix(&base, "prefix"),
-        };
         let manager = Manager::new("org.example.manager", location.clone()).unwrap();
         let rival = Manager::new("other", location).unwrap();
         let install = Task::Install {
@@ -132,11 +151,8 @@ fn signed_manager_both_games() {
         ));
         assert_eq!(manager.status().unwrap()["state"], "unregistered");
         let old = manager.plan(install.clone()).unwrap();
-        let saved = base.join("old");
-        fs::rename(&root, &saved).unwrap();
-        fs::create_dir_all(bin).unwrap();
-        fs::write(root.join(description.path(Entry::Starter)), "inert").unwrap();
-        fs::write(&client, "inert").unwrap();
+        fs::rename(&root, root.with_file_name("old")).unwrap();
+        write_layout(game, &root);
         fs::write(&compiler, b"original").unwrap();
         assert!(matches!(old.apply(), Err(Error::Stale)));
         assert_eq!(manager.status().unwrap()["state"], "unregistered");
@@ -171,24 +187,7 @@ fn signed_download_and_cached_apply() {
         return;
     }
     for (i, game) in [Game::Wuwa, Game::Zzz].into_iter().enumerate() {
-        let base = home::root().join(format!("{game:?}"));
-        let root = base.join("root");
-        let library = base.join("mods");
-        let description = game.description().unwrap();
-        for entry in [Entry::Starter, Entry::Client] {
-            let file = root.join(description.path(entry));
-            fs::create_dir_all(file.parent().unwrap()).unwrap();
-            fs::write(file, b"inert").unwrap();
-        }
-        fs::create_dir(&library).unwrap();
-        let loc = Location {
-            root,
-            game,
-            #[cfg(windows)]
-            environment: Environment::Windows,
-            #[cfg(target_os = "linux")]
-            environment: prefix::prefix(&base, "prefix"),
-        };
+        let (loc, library) = fixture(game);
         let manager = Manager::new("manager.one", loc).unwrap();
         let install = Task::Install {
             source: Input::Official,
