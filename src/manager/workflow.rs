@@ -1,6 +1,6 @@
 //! A single reviewed action, shared by Rust and the JSON client.
 use super::{
-    Registry,
+    Registry, download,
     effects::{self, Paths},
     registry::Record,
     source,
@@ -12,7 +12,10 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::path::PathBuf;
+use std::{
+    io::Read,
+    path::{Path, PathBuf},
+};
 
 /// Exact game root and runtime environment, including the selected Proton user.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -23,30 +26,62 @@ pub struct Location {
     pub environment: Environment,
 }
 
-/// A local signed import is a directory containing index, signature and artifacts.
+/// Only an explicit official request can use the network. A directory is offline.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Input {
+    Official,
+    #[serde(untagged)]
+    Directory(PathBuf),
+}
+
+impl From<PathBuf> for Input {
+    fn from(dir: PathBuf) -> Self {
+        Self::Directory(dir)
+    }
+}
+
+/// One operation and its acquisition policy.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Task {
     /// Register if needed, configure explicitly selected paths and install.
     /// A version pin is exact. Omit it for the newest eligible release.
     Install {
-        source: PathBuf,
+        source: Input,
         version: Option<String>,
         library: Option<PathBuf>,
     },
     /// Update an existing receipt. Never substitute an older release.
     Update {
-        source: PathBuf,
+        source: Input,
         version: Option<String>,
     },
     /// Restore the recorded runtime. A source may supply missing cache files.
-    Repair { source: Option<PathBuf> },
+    Repair { source: Option<Input> },
     /// Reapply the registered paths, preserving unrelated preferences.
     Configure {},
     /// Retire owned files and keep the registration and borrowed support.
     Remove {},
     /// Review the saved operation after a missing reply or interrupted write.
     Recover {},
+}
+
+impl Task {
+    fn online(&self) -> bool {
+        matches!(
+            self,
+            Self::Install {
+                source: Input::Official,
+                ..
+            } | Self::Update {
+                source: Input::Official,
+                ..
+            } | Self::Repair {
+                source: Some(Input::Official)
+            }
+        )
+    }
 }
 
 /// One trusted manager and one explicit location. Holds no lock across user input.
@@ -74,7 +109,44 @@ impl Manager {
 
     /// May verify and stage signed files in Backline's private cache.
     pub fn plan(&self, task: Task) -> Result<Plan> {
-        Ok(self.registry()?.prepare(&self.location, &task)?.0)
+        self.plan_with(task, download::https)
+    }
+
+    /// Use the host's HTTP client or offline mirror. Only called for official
+    /// inputs. Return the raw response body, including the intact compiler ZIP.
+    pub fn plan_with(
+        &self,
+        task: Task,
+        fetch: impl FnMut(&str) -> Result<Box<dyn Read>>,
+    ) -> Result<Plan> {
+        let files = if task.online() {
+            // Never hold a manager lock over network I/O or host callbacks.
+            let bound = self.registry()?.locate(&self.location)?;
+            if bound
+                .as_ref()
+                .is_some_and(|(_, r, s)| r.pending.is_some() || s.recovery_required)
+            {
+                return Err(Error::RecoveryRequired);
+            }
+            let installed = bound.as_ref().and_then(|b| b.2.release.as_deref());
+            let pin = match &task {
+                Task::Install { version, .. } => version.as_deref(),
+                Task::Update { version, .. } if installed.is_some() => version.as_deref(),
+                Task::Repair { .. } if installed.is_some() => installed,
+                _ => return Err(Error::Blocked),
+            };
+            Some(download::obtain(self.location.game, pin, installed, fetch)?)
+        } else {
+            None
+        };
+        Ok(self
+            .registry()?
+            .prepare(&self.location, &task, files.as_ref().map(|d| d.path()))?
+            .0)
+    }
+
+    pub(super) fn apply(&self, task: &Task, revision: &str) -> Result<Value> {
+        self.registry()?.workflow(&self.location, task, revision)
     }
 
     /// The caller decides whether to prompt. A callback runs once, without locks.
@@ -106,9 +178,7 @@ impl Plan {
     }
     /// Recompute and apply exactly this review. On any lost reply, check status.
     pub fn apply(&self) -> Result<Value> {
-        self.manager
-            .registry()?
-            .workflow(&self.manager.location, &self.task, Some(&self.revision))
+        self.manager.apply(&self.task, &self.revision)
     }
 }
 
@@ -135,10 +205,14 @@ enum Next {
         paths: Option<Paths>,
     },
     Recover(String, String, native::Outcome),
+    FinishRegistration(Box<super::registration::Start>),
 }
 
 impl Registry {
     fn locate(&self, loc: &Location) -> Result<Option<Binding>> {
+        if self.start_at(loc)?.is_some() {
+            return Err(Error::RecoveryRequired);
+        }
         if !loc.game.supports_standalone(Placement::GameLocal) {
             return Err(Error::Blocked);
         }
@@ -170,6 +244,17 @@ impl Registry {
 
     pub(super) fn status(&self, loc: &Location) -> Result<Value> {
         match self.locate(loc) {
+            Err(Error::RecoveryRequired) => {
+                let start = self.start_at(loc)?.ok_or(Error::RecoveryRequired)?;
+                let state = match self.settle_start(&start, false) {
+                    Ok(_) => "recovery_required",
+                    Err(Error::RegistrationUncertain) => "registration_uncertain",
+                    Err(e) => return Err(e),
+                };
+                Ok(
+                    json!({"state":state,"operation":{"action":"register"},"target":start.id,"selection":start.selection,"checkpoint":revision(&start)?}),
+                )
+            }
             Err(Error::Blocked) => Ok(json!({"state":"unmanaged"})),
             Err(e) => Err(e),
             Ok(None) => {
@@ -202,13 +287,18 @@ impl Registry {
         }
     }
 
-    fn prepare(&self, loc: &Location, task: &Task) -> Result<(Plan, Next)> {
+    fn prepare(
+        &self,
+        loc: &Location,
+        task: &Task,
+        downloaded: Option<&Path>,
+    ) -> Result<(Plan, Next)> {
         let Draft {
             ready,
             changed,
             preview,
             next,
-        } = self.review_task(loc, task)?;
+        } = self.review_task(loc, task, downloaded)?;
         let revision = revision(&(
             "manager/1",
             &self.manager,
@@ -232,7 +322,22 @@ impl Registry {
         Ok((plan, next))
     }
 
-    fn review_task(&self, loc: &Location, task: &Task) -> Result<Draft> {
+    fn review_task(&self, loc: &Location, task: &Task, downloaded: Option<&Path>) -> Result<Draft> {
+        if matches!(task, Task::Recover {})
+            && let Some(start) = self.start_at(loc)?
+        {
+            let effect = if self.settle_start(&start, false)?.is_some() {
+                "finish_registration"
+            } else {
+                "clear_unbound"
+            };
+            return Ok(Draft {
+                ready: true,
+                changed: true,
+                preview: json!({"target":start.id,"selection":start.selection,"checkpoint":revision(&start)?,"operation":{"action":"register"},"effect":effect}),
+                next: Next::FinishRegistration(Box::new(start)),
+            });
+        }
         let bound = self.locate(loc)?;
         let installed = bound.as_ref().and_then(|b| b.2.release.as_deref());
         if let Some((_, record, _)) = &bound
@@ -254,7 +359,18 @@ impl Registry {
                 next: Next::Recover(record.id.clone(), id.clone(), outcome),
             });
         }
-        let stage = |dir: &PathBuf, pin: Option<&str>| {
+        let stage = |input: &Input, pin: Option<&str>| {
+            let cached;
+            let dir = match input {
+                Input::Directory(path) => path.as_path(),
+                Input::Official => match downloaded {
+                    Some(path) => path,
+                    None => {
+                        cached = download::cached(&self.store)?;
+                        cached.path()
+                    }
+                },
+            };
             source::stage(&self.store, loc.game, dir, pin, installed)
         };
         let release = match task {
@@ -416,16 +532,8 @@ impl Registry {
         })
     }
 
-    pub(super) fn workflow(
-        &self,
-        loc: &Location,
-        task: &Task,
-        approved: Option<&str>,
-    ) -> Result<Value> {
-        let (plan, next) = self.prepare(loc, task)?;
-        let Some(revision) = approved else {
-            return Ok(json!(plan));
-        };
+    pub(super) fn workflow(&self, loc: &Location, task: &Task, revision: &str) -> Result<Value> {
+        let (plan, next) = self.prepare(loc, task, None)?;
         if plan.revision != revision {
             return Err(Error::Stale);
         }
@@ -436,6 +544,12 @@ impl Registry {
             return Ok(json!({"changed":false,"target":plan.preview["target"]}));
         }
         let (mut record, paths, deployment) = match next {
+            Next::FinishRegistration(start) => {
+                self.settle_start(&start, true)?;
+                return Ok(
+                    json!({"changed":true,"target":start.id,"registered":start.id.is_some()}),
+                );
+            }
             Next::Recover(id, inner, expected) => {
                 let mut result = self.recover(&id, &inner, Some(expected))?;
                 result["target"] = json!(id);
@@ -454,7 +568,7 @@ impl Registry {
                 version,
                 paths,
             } => {
-                let (_, record) = self.register(&target, &registration)?;
+                let record = self.begin_install(target, registration)?;
                 let review =
                     game::plan(&self.store, &record.current(), Operation::install(version))?;
                 let saved = native::checkpoint(&review)?;

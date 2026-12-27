@@ -12,7 +12,7 @@
 //! let manager = Manager::new("org.example.manager", Location {
 //!     game: Game::Wuwa, root: game_root, environment: Environment::Windows,
 //! })?;
-//! let task = Task::Install { source: signed_files, version: None, library: Some(mods) };
+//! let task = Task::Install { source: signed_files.into(), version: None, library: Some(mods) };
 //! let result = manager.run(task, |_| true)?;
 //! # Ok(())
 //! # }
@@ -21,11 +21,13 @@
 //! No caller-supplied store, owner, checkpoint, product inventory or launch
 //! command is accepted. Keep manager identities and approval policies outside mods.
 mod changes;
+mod download;
 mod effects;
+mod registration;
 mod registry;
 pub mod source;
 mod workflow;
-pub use workflow::{Location, Manager, Plan, Task};
+pub use workflow::{Input, Location, Manager, Plan, Task};
 
 use crate::{
     backline::*,
@@ -161,18 +163,26 @@ pub fn run(bytes: &[u8]) -> Result<Value> {
             .collect();
         return Ok(
             json!({"integration":1,"workflow":1,"games":games,"placements":["game_local","managed_external"],
-            "activation":[1],"presentation":[1],"network":false,"elevation":false,"launch":false}),
+            "activation":[1],"presentation":[1],"network":true,"official_download":1,"elevation":false,"launch":false}),
         );
+    }
+    if let Workflow {
+        location,
+        task,
+        revision,
+    } = request
+    {
+        let client = Manager::new(manager, location)?;
+        return match revision {
+            None => Ok(json!(client.plan(task)?)),
+            Some(id) => client.apply(&task, &id),
+        };
     }
     let store = Deployment::open_user()?;
     match request {
         Capabilities { .. } => unreachable!(),
         Status { location } => Registry::open(store, manager)?.status(&location),
-        Workflow {
-            location,
-            task,
-            revision,
-        } => Registry::open(store, manager)?.workflow(&location, &task, revision.as_deref()),
+        Workflow { .. } => unreachable!(),
         Discover { game, sources } => {
             Ok(json!(discovery::discover_guarded(&store, game, &sources)?))
         }

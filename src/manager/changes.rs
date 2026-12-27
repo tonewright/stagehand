@@ -16,6 +16,9 @@ impl Registry {
         selection: &Target,
     ) -> Result<(RegistrationPlan, LookupGuard)> {
         self.separate(selection)?;
+        if self.start_for(selection.game, &selection.root)?.is_some() {
+            return Err(Error::RecoveryRequired);
+        }
         let plan = self.store.review_registration(selection)?;
         let guard = self.store.lookup_guarded(selection.game, &selection.root)?;
         if !guard.bindings().is_empty()

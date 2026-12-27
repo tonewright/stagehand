@@ -73,6 +73,22 @@ def test(base, name, exe, source):
     prefs.write_bytes(original)
 
     game = sdk.game(name, root=root, **proton)
+    # Verify the Python defaults without sending a network request. The Rust
+    # suite exercises the same official requests with an offline mirror.
+    with patch.object(Stagehand, "_call", return_value=dict(
+            ready=True, changed=False, preview={}, revision="fixture")) as helper:
+        game.install(library=lib, confirm=False)
+        assert helper.call_args.kwargs["task"]["source"] == "official"
+        game.update(confirm=False)
+        assert helper.call_args.kwargs["task"]["source"] == "official"
+        game.repair(confirm=False)
+        assert helper.call_args.kwargs["task"]["source"] is None
+        try:
+            game.install(library=lib, confirm=True)
+        except TypeError:
+            assert helper.call_count == 3
+        else:
+            raise AssertionError("invalid policy triggered a download")
     assert game.status()["state"] == "unregistered"
     assert len(sdk.discover(name, manual=[str(root)])["candidates"]) == 1
     options = dict(source=source, library=lib)

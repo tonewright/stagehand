@@ -1,7 +1,7 @@
 """Stagehand manager client for Python 3.10+. See docs/MANAGER-API.md.
 
-Use an absolute, trusted Stagehand executable. No network, persistent helper,
-shell, automatic recovery or implicit confirmation.
+Use an absolute, trusted Stagehand executable. Install and update default to
+the official signed feed. Supply a directory for completely offline use.
 """
 from __future__ import annotations
 
@@ -98,9 +98,10 @@ class Plan:
 Confirmation = Callable[[Plan], bool] | bool
 
 
-def _run(plan: Plan, confirm: Confirmation) -> dict:
+def _run(review: Callable[[], Plan], confirm: Confirmation) -> dict:
     if confirm is not False and not callable(confirm):
         raise TypeError("Pass confirm=False for unattended use or supply a callback")
+    plan = review()
     if not plan.ready:
         raise StagehandError("conflict", "Review the blocked plan", plan=plan)
     if not plan.changed:
@@ -121,7 +122,11 @@ class Game:
     def plan(self, action: str, **options) -> Plan:
         """Review install, update, repair, configure, remove or recover."""
         task = {**options, "kind": action}
+        if action in ("install", "update"):
+            task.setdefault("source", "official")
         for name in ("source", "library"):
+            if name == "source" and task.get(name) == "official":
+                continue
             if task.get(name) is not None:
                 task[name] = _path(task[name])
         request = dict(command="workflow", location=self._location, task=task)
@@ -129,26 +134,26 @@ class Game:
         revision = review["revision"]
         return Plan(**review, _apply=lambda: self._stage._call(**request, revision=revision))
 
-    def plan_install(self, *, source, library=None, version=None) -> Plan:
+    def plan_install(self, *, source="official", library=None, version=None) -> Plan:
         return self.plan("install", source=source, library=library, version=version)
 
-    def install(self, *, source, library=None, version=None, confirm: Confirmation) -> dict:
-        return _run(self.plan_install(source=source, library=library, version=version), confirm)
+    def install(self, *, source="official", library=None, version=None, confirm: Confirmation) -> dict:
+        return _run(lambda: self.plan_install(source=source, library=library, version=version), confirm)
 
-    def update(self, *, source, version=None, confirm: Confirmation) -> dict:
-        return _run(self.plan("update", source=source, version=version), confirm)
+    def update(self, *, source="official", version=None, confirm: Confirmation) -> dict:
+        return _run(lambda: self.plan("update", source=source, version=version), confirm)
 
     def repair(self, *, source=None, confirm: Confirmation) -> dict:
-        return _run(self.plan("repair", source=source), confirm)
+        return _run(lambda: self.plan("repair", source=source), confirm)
 
     def configure(self, *, confirm: Confirmation) -> dict:
         """Restore the registered Install and Library preferences."""
-        return _run(self.plan("configure"), confirm)
+        return _run(lambda: self.plan("configure"), confirm)
 
     def remove(self, *, confirm: Confirmation) -> dict:
         """Remove the runtime. Keep the binding, preferences and mod library."""
-        return _run(self.plan("remove"), confirm)
+        return _run(lambda: self.plan("remove"), confirm)
 
     def recover(self, *, confirm: Confirmation) -> dict:
         """Resolve the saved checkpoint without replaying the interrupted action."""
-        return _run(self.plan("recover"), confirm)
+        return _run(lambda: self.plan("recover"), confirm)

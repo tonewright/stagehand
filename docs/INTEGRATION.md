@@ -40,6 +40,10 @@ Require `integration: 1` in the result. Inspect the game's `standalone` and
 helper keeps its [read-only commands](../README.md#inspect-and-plan).
 Old Backline RPC messages are unsupported.
 
+`official_download: 1` supports `"source":"official"` during high-level
+workflow preview. Only this input authorizes HTTPS acquisition.
+Apply, local imports and the lower-level protocol below stay offline.
+
 ## Deploy without launching
 
 The examples below show only the inner `request`. All paths are absolute
@@ -148,8 +152,10 @@ beside Backline, under LocalAppData on Windows or XDG state on Linux. Keep
 both together. A local file lock serializes cooperating managers. No request
 can supply a store, an owner, a product inventory or a checkpoint. Do not
 share the selected directory with another writer, including a product host.
-If registration was interrupted, use guarded discovery and inspect the ID.
-A missing manager record requires operator review. Never adopt it.
+If a high-level installation was interrupted, check
+[workflow status](MANAGER-API.md#after-an-interruption) first.
+For a separate low-level registration, use guarded discovery and inspect
+the ID. A missing manager record requires operator review. Never adopt it.
 
 For uncertain deployment replies, reopen with `inspect`. A saved Standalone
 `checkpoint` is the outer approval revision. Send `recover` with `target`

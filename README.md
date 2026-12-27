@@ -36,10 +36,13 @@ from stagehand import Stagehand
 
 stage = Stagehand(binary=exe, manager="org.example.manager")
 game = stage.game("wuwa", root=game_root)
-result = game.install(source=signed_files, library=mods, confirm=False)
+result = game.install(library=mods, confirm=False)
 ```
 
-Use `confirm=show_review` for one decision in your own UI. See the
+Install and update fetch the official signed release by default. For offline
+use, pass `source=signed_files` with a local directory. Repair uses the
+cache unless you request a source. Use `confirm=show_review` for one
+decision in your own UI. See the
 [quickstart](docs/MANAGER-API.md) for ZZZ, Proton, release selection,
 separate plan/apply and interruption handling.
 

@@ -12,15 +12,16 @@ for WuWa and ZZZ, including a real interruption of the disposable helper.
 Build with `cargo build --locked`. Put [stagehand.py](../python/stagehand.py)
 on the import path of Python 3.10 or later. No Python dependencies are required.
 Supply the absolute path to the trusted Stagehand executable, a stable manager
-ID, the **game root containing the starter**, an existing mod library and a local
-directory of signed release files. The helper has no network access of its own.
+ID, the **game root containing the starter** and an existing mod library.
+Install and update fetch the official signed runtime. To work offline, pass
+`source=signed_files` with a directory of signed release files.
 
 ```python
 from stagehand import Stagehand
 
 stage = Stagehand(binary=exe, manager="org.example.manager")
 game = stage.game("wuwa", root=game_root)
-result = game.install(source=signed_files, library=mods, confirm=False)
+result = game.install(library=mods, confirm=False)
 target_id = result["target"]
 ```
 
@@ -44,9 +45,9 @@ trusted callers. Never let a mod choose the executable, ID or confirmation polic
 
 | Manager experience | Call |
 | --- | --- |
-| Your Install button already means approval | `game.install(source=files, library=mods, confirm=False)` |
-| Show one review in the manager | `game.install(source=files, library=mods, confirm=show_review)` |
-| Separate Preview and Apply buttons | `plan = game.plan_install(source=files, library=mods)`, then `plan.apply()` |
+| Your Install button already means approval | `game.install(library=mods, confirm=False)` |
+| Show one review in the manager | `game.install(library=mods, confirm=show_review)` |
+| Separate Preview and Apply buttons | `plan = game.plan_install(library=mods)`, then `plan.apply()` |
 
 A callback receives one `Plan` **after the locks have been released**.
 Only a literal `True` accepts. Any other return value gives
@@ -59,7 +60,7 @@ An unchanged call returns `changed=False`.
 def show_review(plan):
     return my_ui.confirm_install(files=plan.steps, paths=plan.paths)
 
-plan = game.plan_install(source=signed_files, library=mods)
+plan = game.plan_install(library=mods)
 if plan.ready and plan.changed and show_review(plan):
     result = plan.apply()
 ```
@@ -77,9 +78,9 @@ profile paths and deployed files unchanged.
 | Python operation | Effect |
 | --- | --- |
 | `game.status()` | Read progress, binding and file evidence. No approval needed. |
-| `game.install(source=files, library=mods, version=pin, confirm=policy)` | Fresh install or completion of a registered installation. An identical healthy install is unchanged. |
-| `game.update(source=files, confirm=policy)` | Select a compatible release for the installed runtime. No downgrade. |
-| `game.repair(confirm=policy)` | Restore the recorded version. Supply `source=files` if its cache needs replenishment. |
+| `game.install(library=mods, version=pin, confirm=policy)` | Fresh install or completion of a registered installation. An identical healthy install is unchanged. |
+| `game.update(confirm=policy)` | Select a compatible release for the installed runtime. No downgrade. |
+| `game.repair(confirm=policy)` | Restore the recorded version from cache. Pass `source="official"` or a directory to replenish it. |
 | `game.configure(confirm=policy)` | Restore the registered Install and Library preferences. This cannot move a library or retarget a binding. |
 | `game.remove(confirm=policy)` | Restore originals and remove owned files. Keep the registration, borrowed files, settings and library. |
 | `game.recover(confirm=policy)` | Reconcile the saved checkpoint or restore an interrupted write after review. |
@@ -89,7 +90,20 @@ and the equivalent names from the table. Use the lower-level
 [unregister and runner operations](INTEGRATION.md) for releasing the clean
 binding or continuing an existing launch. No implicit takeover or launch occurs.
 
-**Release input.** Supply the exact `index.toml`, `index.toml.sig` and the
+### Where the files come from
+
+The official preview fetches the latest index and signature from
+`tonewright/overtone-releases` over HTTPS. Stagehand and Backline verify the
+catalog before any payload requests. Only missing objects are fetched.
+Backline pins the compiler's extracted bytes. Stagehand reads just the
+selected ZIP member and never extracts archive paths to disk.
+Downloads run outside manager locks. Call the synchronous API off the UI
+thread. Apply works offline and rechecks the accepted catalog and cache.
+If the catalog advanced or an object was evicted, ask for a fresh plan.
+An interrupted download can be planned again after checking status.
+Only verified cache objects are reused. Partial downloads start over.
+
+For an offline import, supply the exact `index.toml`, `index.toml.sig` and the
 runtime artifacts required by Backline, including the compiler. If you need
 a download list, use [resolve](INTEGRATION.md#deploy-without-launching).
 An omitted version selects the newest eligible runtime row for Windows x64,
@@ -124,6 +138,7 @@ individually checked writes. It is not atomic across the profile and game.
 | `registered` | The manager has a binding without a runtime. Check `paths_pending`. Review installation again only if still wanted. This also follows a successful removal. |
 | `installed` | Check `status.release`, `status.generation`, inspection and drift before declaring success. This state reports a receipt, not launch readiness. |
 | `recovery_required` | Review the pending operation and checkpoint. Other writes are refused. |
+| `registration_uncertain` | Stop. A binding appeared but the exact returned ID was never recorded. Preserve both stores for operator review. |
 
 ```python
 state = game.status()
@@ -151,10 +166,19 @@ after registration. Before consent Stagehand limits the proposed effects
 to the signed destinations and requested preferences. After registration
 it checks the actual Backline review against those effects before editing
 the profile or deploying. A Backline-only conflict can leave a manager-owned
-registration for a later review. If the process stops between Backline
-registration and saving manager ownership, the missing record requires
-operator review. A matching path or DLL cannot establish ownership.
-A completed preference edit survives a failed deployment.
+registration for a later review. A completed preference edit survives a failed deployment.
+
+Before calling Backline, Stagehand saves the exact selection and a unique
+registration checkpoint. `clear_unbound` discards that checkpoint only if
+the same physical slot remains empty of bindings. `finish_registration`
+publishes manager ownership only for the exact saved ID and matching,
+idle, single, never-deployed registration. Neither recovery writes game
+files or changes preferences. Review the installation again to continue.
+
+Backline generates the ID inside its registration call. If the process
+dies after Backline commits but before Stagehand records that ID, even
+an identical empty registration could belong to another caller. This is
+the `registration_uncertain` case. No path-based adoption or replay is safe.
 
 ## Rust and other languages
 
@@ -162,20 +186,24 @@ Rust callers can use the same implementation directly. No helper is needed.
 
 ```rust
 use stagehand::backline::{Environment, Game};
-use stagehand::manager::{Location, Manager, Task};
+use stagehand::manager::{Input, Location, Manager, Task};
 
 let manager = Manager::new("org.example.manager", Location {
     game: Game::Wuwa, root: game_root, environment: Environment::Windows,
 })?;
-let task = Task::Install { source: signed_files, version: None, library: Some(mods) };
+let task = Task::Install { source: Input::Official, version: None, library: Some(mods) };
 let result = manager.run(task, |plan| show_review(&plan.preview))?;
 ```
 
 For unattended Rust use `|_| true`. For separate steps use `manager.plan(task)?`
 and `plan.apply()?`. Declining returns `Error::Cancelled` in Rust.
+For a local `PathBuf`, use `source: signed_files.into()`. To use an existing
+host transport, `manager.plan_with(task, fetch)` asks for a reader per
+URL. Return the raw body, including the intact compiler archive. All
+verification stays in the same workflow.
 
 Other languages can call `stagehand integration`. Check for `workflow: 1`
-in `capabilities`. Use the [version 1 envelope](INTEGRATION.md).
+and `official_download: 1` in `capabilities`. Use the [version 1 envelope](INTEGRATION.md).
 Send one request to preview.
 
 ```json
@@ -191,7 +219,7 @@ Send one request to preview.
     },
     "task": {
       "kind": "install",
-      "source": "<absolute signed directory>",
+      "source": "official",
       "library": "<absolute library>"
     }
   }
@@ -211,10 +239,16 @@ disposable layout, run the following. On Windows use Python and append
 
 ```sh
 cargo build --locked --offline
+cargo test --locked --offline --lib registration_boundaries
 cargo test --locked --offline --test manager -- --include-ignored --test-threads=1
 python3 -B examples/check_manager.py target/debug/stagehand target/copy-review/signed
 ```
 
-The Python test stops only its disposable worker. It never loads a DLL or
-starts a game. The fixtures cover one signed version, so a real upgrade
-between distinct signed versions remains unverified.
+On Linux, use a native filesystem for the disposable checkout and temporary
+directory. The tests create separate Proton-shaped prefixes and guest
+mappings. The Rust mirror serves detached signed bytes and a fixture ZIP
+through the transport callback. Python stops only its disposable worker.
+No game, Wine, Proton executable or DLL runs. The tests cover one signed
+version. See the [isolated UMU-Proton check](PROTON.md) for a separate
+run against a newly initialized prefix. Public HTTPS availability, gameplay and an upgrade between
+distinct signed versions remain unverified.

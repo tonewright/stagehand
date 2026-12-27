@@ -64,6 +64,7 @@ fn handshake_and_malformed_requests_never_touch_the_store() {
     let caps = call(json!({"command":"capabilities"}));
     assert_eq!(caps["integration"], 1);
     assert_eq!(caps["workflow"], 1);
+    assert_eq!(caps["official_download"], 1);
     assert_eq!(caps["launch"], false);
     assert_eq!(caps["presentation"], json!([1]));
     for request_body in [

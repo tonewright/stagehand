@@ -43,13 +43,13 @@ pub fn rejected(error: IndexError) -> Error {
     })
 }
 
-pub(super) fn stage(
+pub(super) fn select(
     store: &Deployment,
     game: Game,
     dir: &Path,
     pin: Option<&str>,
     installed: Option<&str>,
-) -> Result<Release> {
+) -> Result<(Release, AcceptedCatalog)> {
     if !dir.is_absolute() {
         return Err(Error::Setup("select an absolute release directory"));
     }
@@ -64,8 +64,22 @@ pub(super) fn stage(
         return Err(Error::Stale);
     }
     match_runtime(row, &release).map_err(|_| Error::Stale)?;
+    Ok((release, catalog))
+}
+
+pub(super) fn stage(
+    store: &Deployment,
+    game: Game,
+    dir: &Path,
+    pin: Option<&str>,
+    installed: Option<&str>,
+) -> Result<Release> {
+    let (release, catalog) = select(store, game, dir, pin, installed)?;
+    let source = store.source(game);
     let source = source.at_catalog(&catalog);
-    if source.stage(&row.version, dir)? != release || !source.missing(&row.version)?.is_empty() {
+    if source.stage(release.version(), dir)? != release
+        || !source.missing(release.version())?.is_empty()
+    {
         return Err(Error::Stale);
     }
     Ok(release)

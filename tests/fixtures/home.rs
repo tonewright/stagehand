@@ -1,6 +1,6 @@
 //! Run one test per disposable OS user environment. Process-local environment
 //! changes would race other tests, especially when a child dies mid-commit.
-use stagehand::backline::Deployment;
+use backline_deploy::Deployment;
 use std::{
     env, fs,
     path::{Path, PathBuf},

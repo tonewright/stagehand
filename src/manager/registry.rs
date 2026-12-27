@@ -18,7 +18,7 @@ use std::{
 pub(super) struct Registry {
     pub store: Deployment,
     pub manager: String,
-    path: PathBuf,
+    pub(super) path: PathBuf,
     _lock: File,
 }
 
@@ -150,22 +150,20 @@ impl Registry {
     }
     pub fn binding(&self, id: &str) -> Result<(Installation, Record, Status)> {
         let install = self.store.target(id)?;
-        let mut bytes = Vec::new();
-        let file = match regular(&self.path(install.id())) {
-            Err(Error::Io(e)) if e.kind() == io::ErrorKind::NotFound => return Err(Error::Blocked),
-            result => result?,
-        };
-        file.take(131073).read_to_end(&mut bytes)?;
-        if bytes.len() > 131072 {
-            return Err(Error::Record);
-        }
-        let (record, hash): (Record, String) =
-            serde_json::from_slice(&bytes).map_err(|_| Error::Record)?;
-        if record.format != 1 || record.id != id || hash != revision(&record)? {
+        let record: Record = self
+            .read_checked(&self.path(install.id()))?
+            .ok_or(Error::Blocked)?;
+        if record.format != 1 || record.id != id {
             return Err(Error::Record);
         }
         if record.manager != self.manager {
             return Err(Error::Blocked);
+        }
+        if self
+            .start_for(record.selection.game, &record.selection.root)?
+            .is_some()
+        {
+            return Err(Error::RecoveryRequired);
         }
         let status = install.status(&Snapshot::capture())?;
         if status.bindings != [id] || status.placement != record.selection.placement {
@@ -175,6 +173,36 @@ impl Registry {
     }
 
     pub fn save(&self, record: &Record, fresh: bool) -> Result<()> {
+        self.write_checked(&self.path(&record.id), record, fresh)
+    }
+
+    pub(super) fn read_checked<T: serde::de::DeserializeOwned + Serialize>(
+        &self,
+        path: &Path,
+    ) -> Result<Option<T>> {
+        let mut bytes = Vec::new();
+        let file = match regular(path) {
+            Err(Error::Io(e)) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            result => result?,
+        };
+        file.take(131073).read_to_end(&mut bytes)?;
+        if bytes.len() > 131072 {
+            return Err(Error::Record);
+        }
+        let (record, hash): (T, String) =
+            serde_json::from_slice(&bytes).map_err(|_| Error::Record)?;
+        if hash != revision(&record)? {
+            return Err(Error::Record);
+        }
+        Ok(Some(record))
+    }
+
+    pub(super) fn write_checked(
+        &self,
+        path: &Path,
+        record: &impl Serialize,
+        fresh: bool,
+    ) -> Result<()> {
         let bytes = serde_json::to_vec(&(record, revision(record)?)).map_err(|_| Error::Record)?;
         if bytes.len() > 131072 {
             return Err(Error::Record);
@@ -182,13 +210,16 @@ impl Registry {
         let mut file = tempfile::NamedTempFile::new_in(&self.path)?;
         file.write_all(&bytes)?;
         file.as_file().sync_all()?;
-        let path = self.path(&record.id);
         if fresh {
             file.persist_noclobber(path)
         } else {
             file.persist(path)
         }
         .map_err(|e| e.error)?;
+        self.sync()
+    }
+
+    pub(super) fn sync(&self) -> Result<()> {
         #[cfg(unix)]
         File::open(&self.path)?.sync_all()?;
         Ok(())
