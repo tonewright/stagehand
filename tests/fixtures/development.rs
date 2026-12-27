@@ -73,6 +73,31 @@ fn verified(vector: &Value, index: usize, trust: &DevelopmentTrust) -> Developme
     build
 }
 
+#[path = "development_cycle.rs"]
+mod cycle;
+
+fn vector(game: Game) -> (Value, DevelopmentTrust) {
+    let exchange: Value = serde_json::from_str(DEVELOPMENT_VECTORS).unwrap();
+    assert_eq!(exchange["format"], 1);
+    let vectors = exchange["vectors"].as_array().unwrap();
+    assert_eq!(vectors.len(), 2);
+
+    let vector = vectors
+        .iter()
+        .find(|row| row["game"] == serde_json::json!(game))
+        .unwrap();
+    let enrollment = &vector["enrollment"];
+    let trust = DevelopmentTrust {
+        public_key: hex::decode(text(enrollment, "public_key"))
+            .unwrap()
+            .try_into()
+            .unwrap(),
+        builder: text(enrollment, "builder").into(),
+        checkout: text(enrollment, "checkout").into(),
+    };
+    (vector.clone(), trust)
+}
+
 #[test]
 fn read_only_producer_exchange() {
     if home::spawned() {
@@ -81,26 +106,10 @@ fn read_only_producer_exchange() {
     let store = home::store();
     let bin = Bin::create(&home::root().join("products")).unwrap();
     let prior = serde_json::to_value(bin.inspect().unwrap()).unwrap();
-    let exchange: Value = serde_json::from_str(DEVELOPMENT_VECTORS).unwrap();
-    assert_eq!(exchange["format"], 1);
-    let vectors = exchange["vectors"].as_array().unwrap();
-    assert_eq!(vectors.len(), 2);
     for game in [Game::Wuwa, Game::Zzz] {
-        let vector = vectors
-            .iter()
-            .find(|row| row["game"] == serde_json::json!(game))
-            .unwrap();
-        let enrollment = &vector["enrollment"];
-        let trust = DevelopmentTrust {
-            public_key: hex::decode(text(enrollment, "public_key"))
-                .unwrap()
-                .try_into()
-                .unwrap(),
-            builder: text(enrollment, "builder").into(),
-            checkout: text(enrollment, "checkout").into(),
-        };
-        let first = verified(vector, 0, &trust);
-        let next = verified(vector, 1, &trust);
+        let (vector, trust) = vector(game);
+        let first = verified(&vector, 0, &trust);
+        let next = verified(&vector, 1, &trust);
         assert_eq!(first.game(), game);
         assert_eq!(next.game(), game);
         assert_eq!(first.source_digest(), next.source_digest());
@@ -154,14 +163,15 @@ fn read_only_producer_exchange() {
         assert!(old.authorize(host.clone()).is_err());
         let current = next.authorize(host.clone()).unwrap();
         check(&current).unwrap();
-        assert_blocked(&store, &bin, &req, &current);
+        // Verified bytes alone cannot authorize an operation.
+        assert_blocked(&store, &bin, &req, &next);
         host.enrolled.lock().unwrap().trust.builder = "0".repeat(64);
         assert!(check(&current).is_err());
         host.enrolled.lock().unwrap().trust = trust.clone();
         host.enrolled.lock().unwrap().trust.public_key[0] ^= 1;
         assert!(check(&current).is_err());
         host.enrolled.lock().unwrap().trust = trust.clone();
-        host.enrolled.lock().unwrap().trust.checkout = text(vector, "invalidated_checkout").into();
+        host.enrolled.lock().unwrap().trust.checkout = text(&vector, "invalidated_checkout").into();
         assert!(check(&current).is_err());
         host.enrolled.lock().unwrap().trust = trust;
         host.enrolled.lock().unwrap().current.clear();
@@ -185,10 +195,7 @@ fn assert_blocked(store: &Deployment, bin: &Bin, req: &Request, build: &Developm
         RuntimeChange::SelectDevelopment(build),
         RuntimeChange::RepairDevelopment(build),
     ] {
-        assert!(matches!(
-            bin.review_runtime_change(req, &binding, change),
-            Err(products::Error::Deployment(Error::Blocked))
-        ));
+        assert!(bin.review_runtime_change(req, &binding, change).is_err());
     }
     assert!(matches!(
         scoped

@@ -110,9 +110,9 @@ The registry coordinates cooperating callers in one user account.
 
 ## Development evidence
 
-**Verification only.** Consumer builds refuse development staging, placement,
-repair and Play. A development launcher can continue using a signed runtime.
-Third-party managers stay signed-only. `Installed::Development` constrains
+**Trusted native hosts only.** A development launcher can use a signed
+runtime or explicitly select an enrolled local build. Third-party managers
+and CLI requests stay signed-only. `Installed::Development` constrains
 product compatibility and grants no runtime authority.
 
 ### Check a build
@@ -152,8 +152,37 @@ bin.check_development(&request, &store, &build, &authority)?;
 Its lookup reads the current enrollment and pointer afresh under the
 existing locks. Reject missing or ambiguous evidence. Never echo the
 requested ID, acquire another lock or call Backline in the callback.
-Discard verified handles before releasing the locks. Attaching the
-reader via `build.authorize` grants no deployment or Play permission.
+The inventory lock must interoperate with the producer's exclusive creation
+of `inventory.lock`. Stop on an existing lock. Retire the enrollment before
+reusing a pooled checkout, even at the same path.
+
+### Select, repair and play
+
+1. Attach the fresh host reader with `build.authorize(reader.clone())?`.
+   Use the returned build for this operation. Discard all scoped handles
+   before releasing the host locks. Repeat verification after consent or
+   restart. A successful evidence check alone grants no permission.
+2. Stage through `store.source(game).stage_development(&authorized, object)`
+   using the enrolled object directory. The pinned compiler must already
+   be cached or supplied from a verified source. Never copy a producer file
+   into the game. Check that the returned ID matches the approval.
+3. Reopen the provider binding, release the registry lock and call
+   `Bin::review_runtime_change` with `RuntimeChange::SelectDevelopment(&authorized)`.
+   An explicit switch is required even if two builds have identical bytes.
+   For repair use `RepairDevelopment` with the exact installed ID.
+   Save `native::checkpoint` and host approval privately. Recheck all
+   inputs and call `Bin::apply_runtime_change` once. The bin binds the
+   request, product state and build to the deployment review.
+4. For Play require a ready, unchanged repair review of the approved ID.
+   Reopen the installation on `store.with_development(&authorized)`.
+   Use `prepare_development(authorized.id())` and `begin_launch` for direct
+   Play. For Windows WuWa manual Play use `review_development_play`, match
+   its deployment revision to Repair, then `prepare_development_play` and
+   `begin_external_play` with fresh options. Keep the same route, graphics,
+   tier and consent checks as signed Play. Refresh authority before reserve
+   and consumption. Never retry a lost dispatch or fall back to another route.
+   Persist the binding and session before continuing. Observation and
+   reconciliation use the ordinary store.
 
 ### Recovery and signed return
 
@@ -198,6 +227,12 @@ enrollment for each game and checks two generations, changed pins,
 revocation and refusal before writes. No signing key, sibling checkout,
 signed import or game launch is needed. Real protected enrollment, product
 integration, Kuro update detection and gameplay remain unverified.
+
+With the [detached signed fixture](ONE-WAY-IN.md#reproduction), run
+`cargo test --locked --offline --test parity authorized_build_play_and_signed_return -- --ignored`.
+This exercises both games using inert outputs and simulated enrollment.
+It binds Play without starting a client, interrupts a signed return and
+recovers through the ordinary store after revocation.
 
 ## Direct switch for both games
 

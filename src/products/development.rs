@@ -2,18 +2,18 @@
 //! consumer references and library requirements under its lock on every call.
 use super::{acquisition::stamp, *};
 use crate::{
-    backline::{Deployment, DevelopmentAuthority, DevelopmentBuild, Progress},
-    game::Review,
+    backline::{Deployment, DevelopmentAuthority, DevelopmentBuild, Progress, RuntimeOrigin},
+    game::{self, Operation, Review},
     native::{self, Binding, Checkpoint},
 };
 
-/// Only explicit signed return can be applied. Checking producer evidence
-/// never authorizes development placement or Play.
+/// A native host must supply a freshly authorized build for each review and
+/// apply. Drop scoped handles before releasing the host locks.
 #[derive(Clone, Copy)]
 pub enum RuntimeChange<'a> {
-    /// Reserved for native hosts. Placement is currently blocked.
+    /// Explicit install or switch, including a new identity with identical files.
     SelectDevelopment(&'a DevelopmentBuild),
-    /// Reserved for native hosts. Development repair is currently blocked.
+    /// Restore the exact installed build. Play requires an unchanged review.
     RepairDevelopment(&'a DevelopmentBuild),
     /// Revision from a fresh signed runtime-only acquisition after staging.
     ReturnToSigned { acquisition: &'a str },
@@ -43,6 +43,22 @@ impl Bin {
         authority: &dyn DevelopmentAuthority,
     ) -> Result<()> {
         let _writer = self.writer.try_lock().map_err(|_| Error::Busy)?;
+        let state = self.development_state(request, store, build)?;
+        build.recheck(authority)?;
+        if store.accepted_catalog()?.as_ref().map(stamp) != state.floor {
+            return Err(Error::Stale);
+        }
+        Ok(())
+    }
+
+    // Both read-only qualification and the operation itself use the same
+    // compatibility rules. A local build must never advance either floor.
+    fn development_state(
+        &self,
+        request: &Request,
+        store: &Deployment,
+        build: &DevelopmentBuild,
+    ) -> Result<State> {
         request.runtime_only(build.game())?;
         let state = self.idle()?;
         let floor = store.accepted_catalog()?.as_ref().map(stamp);
@@ -63,11 +79,7 @@ impl Bin {
         {
             return Err(release::Error::Incompatible.into());
         }
-        build.recheck(authority)?;
-        if store.accepted_catalog()?.as_ref().map(stamp) != floor {
-            return Err(Error::Stale);
-        }
-        Ok(())
+        Ok(state)
     }
 
     /// Supply a runtime-only request with the host's current pins and floors.
@@ -104,17 +116,48 @@ impl Bin {
         binding: &Binding,
         change: RuntimeChange<'_>,
     ) -> Result<(Deployment, Review)> {
-        let RuntimeChange::ReturnToSigned { acquisition } = change else {
-            return Err(crate::backline::Error::Blocked.into());
-        };
-        request.runtime_only(binding.target().game)?;
+        let current = binding.selection();
         let store = binding.checked_store()?;
-        let mut review =
-            self.signed_review(request, &store, acquisition, binding.selection(), true)?;
+        let (store, mut review, product) = match change {
+            RuntimeChange::ReturnToSigned { acquisition } => {
+                request.runtime_only(current.target.game)?;
+                let review = self.signed_review(request, &store, acquisition, current, true)?;
+                (store, review, acquisition.to_owned())
+            }
+            RuntimeChange::SelectDevelopment(build) | RuntimeChange::RepairDevelopment(build) => {
+                if build.game() != current.target.game {
+                    return Err(Error::Conflict);
+                }
+                let state = self.development_state(request, &store, build)?;
+                let scoped = store.with_development(build);
+                let repair = matches!(change, RuntimeChange::RepairDevelopment(_));
+                let operation = if repair {
+                    Operation::Repair
+                } else {
+                    Operation::SelectDevelopment {
+                        build: build.id().clone(),
+                    }
+                };
+                // Backline rechecks the attached authority while planning and
+                // again at commit. A scoped handle alone grants no permission.
+                let review = game::plan(&scoped, current, operation)?;
+                if repair
+                    && review.status.origin()
+                        != Some(RuntimeOrigin::Development(build.id().clone()))
+                {
+                    return Err(Error::Stale);
+                }
+                if scoped.accepted_catalog()?.as_ref().map(stamp) != state.floor {
+                    return Err(Error::Stale);
+                }
+                let product = crate::revision(&(&self.root, state, request, build.id()))?;
+                (scoped, review, product)
+            }
+        };
         // Scope the approval to the product inputs. A raw game-only recheck
         // cannot replay it without the bin's state and the host's fresh request.
         review.revision =
-            crate::revision(&("products/runtime-change/1", acquisition, &review.revision))?;
+            crate::revision(&("products/runtime-change/1", product, &review.revision))?;
         Ok((store, review))
     }
 }
