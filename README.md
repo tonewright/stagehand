@@ -4,6 +4,8 @@ A shared Rust library and small JSON helper for Overtone and Timbre setup, updat
 
 See [How Overtone uses the three libraries](docs/OVERTONE.md) for the intended product integration, current gaps and installation defaults.
 
+The [proposed mod manager API](docs/MANAGER-API.md) describes interactive and unattended installation with the same checks.
+
 ## Build and test
 
 Use Rust 1.95 and Cargo. The lockfile pins Backline and its Prelude dependency. No product checkout, installed app or signing credentials are required. The current Git revisions are local to the upstream development branches. Until they are published, a cold Cargo cache needs access to those exact commits. In this workspace the populated Windows cache is under `target/cargo-home` and the Linux cache under `target/lscratch/cargo`. Set `CARGO_HOME` to the corresponding absolute path for offline builds.
