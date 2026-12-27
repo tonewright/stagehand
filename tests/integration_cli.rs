@@ -63,10 +63,13 @@ fn handshake_and_malformed_requests_never_touch_the_store() {
     }
     let caps = call(json!({"command":"capabilities"}));
     assert_eq!(caps["integration"], 1);
+    assert_eq!(caps["workflow"], 1);
     assert_eq!(caps["launch"], false);
     assert_eq!(caps["presentation"], json!([1]));
     for request_body in [
         json!({"command":"capabilities","store":"."}),
+        json!({"command":"workflow","location":{"game":"wuwa","root":"ignored","environment":{"kind":"windows"}},"task":{"kind":"remove","confirm":false}}),
+        json!({"command":"workflow","location":{"game":"zzz","root":"ignored","environment":{"kind":"windows"}},"task":{"kind":"install","source":"ignored","layout":"proxy"}}),
         json!({"command":"plan","change":{"action":"deploy","target":"x","intent":{"action":"remove","layout":"proxy"}}}),
         json!({"command":"plan","change":{"action":"deploy","target":"x","intent":{"action":"install","release":"1","layout":"standalone"}}}),
         json!({"command":"apply","change":{"action":"paths","target":"x"},"owner":"backline","revision":"r"}),

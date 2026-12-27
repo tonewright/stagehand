@@ -4,7 +4,8 @@ A shared Rust library and local JSON CLI for Overtone and Timbre setup, updates,
 
 See [How Overtone uses the three libraries](docs/OVERTONE.md) for the intended product integration, current gaps and installation defaults.
 
-The [proposed mod manager API](docs/MANAGER-API.md) describes interactive and unattended installation with the same checks.
+Building a mod manager? Start with the [manager API](docs/MANAGER-API.md).
+The Rust library, JSON helper and dependency-free Python client share one workflow.
 
 ## Build and test
 
@@ -26,6 +27,21 @@ cargo clippy --workspace --locked --all-targets -- -D warnings
 ```
 
 ## Integrate a mod manager or runner
+
+With [stagehand.py](python/stagehand.py) on your import path, supply the
+trusted CLI's absolute path and an existing disposable layout.
+
+```python
+from stagehand import Stagehand
+
+stage = Stagehand(binary=exe, manager="org.example.manager")
+game = stage.game("wuwa", root=game_root)
+result = game.install(source=signed_files, library=mods, confirm=False)
+```
+
+Use `confirm=show_review` for one decision in your own UI. See the
+[quickstart](docs/MANAGER-API.md) for ZZZ, Proton, release selection,
+separate plan/apply and interruption handling.
 
 Use [`stagehand integration`](docs/INTEGRATION.md) for a third-party manager
 or an existing runner such as Proton-Anime. The manager can install, update,

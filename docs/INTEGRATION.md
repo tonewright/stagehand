@@ -1,5 +1,11 @@
 # Integrate a mod manager or runner
 
+For WuWa and ZZZ game-local installs start with the
+[high-level workflow](MANAGER-API.md). It uses the same manager identity,
+registration, private checkpoints and store as the individual operations below.
+Use its returned `target` for runner cooperation. The low-level route is still
+available for managed external activation or separate registration and path reviews.
+
 Run a trusted local `stagehand integration` binary as the player. A mod
 manager can deploy Overtone, point the runtime at an existing library and
 stop there. It owns mod downloads, format support, profiles and consent.

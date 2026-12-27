@@ -1,13 +1,13 @@
 //! One cooperative manager per fresh registration. Never infer authority
 //! from equivalent paths, an existing receipt or a caller's product list.
 use crate::revision::revision;
-use cap_fs_ext::MetadataExt;
-use serde::{Deserialize, Serialize};
-use stagehand::{
+use crate::{
     backline::*,
     game::{Owner, Selection},
     native::{self, Checkpoint},
 };
+use cap_fs_ext::MetadataExt;
+use serde::{Deserialize, Serialize};
 use std::{
     env,
     fs::{self, File, TryLockError},
@@ -117,6 +117,36 @@ impl Registry {
     // Only use the validated ID returned by Backline to construct filenames.
     fn path(&self, id: &str) -> PathBuf {
         self.path.join(format!("{id}.json"))
+    }
+
+    // Only on RecoveryRequired. A normal lookup must never be replaced
+    // with an unguarded path search or an imported product identity.
+    pub fn pending_id(&self, loc: &super::Location) -> Result<String> {
+        let mut found = None;
+        for entry in fs::read_dir(&self.path)? {
+            let path = entry?.path();
+            if path.extension().is_none_or(|e| e != "json") {
+                continue;
+            }
+            let id = path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .ok_or(Error::Record)?;
+            let Ok((_, record, _)) = self.binding(id) else {
+                continue;
+            };
+            if record.pending.is_some()
+                && record.selection.root == loc.root
+                && record.selection.game == loc.game
+                && record.selection.environment == loc.environment
+            {
+                if found.is_some() {
+                    return Err(Error::Record);
+                }
+                found = Some(record.id);
+            }
+        }
+        found.ok_or(Error::RecoveryRequired)
     }
     pub fn binding(&self, id: &str) -> Result<(Installation, Record, Status)> {
         let install = self.store.target(id)?;

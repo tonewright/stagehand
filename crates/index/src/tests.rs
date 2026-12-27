@@ -73,6 +73,31 @@ fn signed_input_expiry_and_artifacts() {
 }
 
 #[test]
+fn runtime_pin_is_exact_and_never_relaxes_the_installed_floor() {
+    let rows = [
+        row("runtime", 2, ""),
+        row("runtime", 10, ""),
+        row("runtime", 11, "").replace("commit=", "withdrawn=true\ncommit="),
+    ]
+    .concat();
+    let catalog = read(&document(&rows), &[]).unwrap();
+    let select = |pin, old| catalog.runtime("windows-x86_64", pin, old);
+    assert_eq!(select(None, None).unwrap().version, "26.1226.10");
+    assert_eq!(
+        select(Some("26.1226.2"), None).unwrap().version,
+        "26.1226.2"
+    );
+    for (pin, old) in [
+        (Some("26.1226.11"), None),
+        (Some("26.1226.9"), None),
+        (Some("26.1226.2"), Some("26.1226.10")),
+        (None, Some("26.1226.12")),
+    ] {
+        assert_eq!(select(pin, old).unwrap_err(), Error::Incompatible);
+    }
+}
+
+#[test]
 fn newest_compatible_whole_set_checks_every_pair() {
     use Product::*;
     let rows = [

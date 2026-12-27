@@ -57,7 +57,7 @@ pub struct Staged {
     pub runtime: Option<backline::Release>,
 }
 
-pub(super) fn match_runtime(row: &release::Release, result: &backline::Release) -> Result<()> {
+pub(crate) fn match_runtime(row: &release::Release, result: &backline::Release) -> Result<()> {
     if result.layout() != Some(RuntimeLayout::Standalone) || result.version() != row.version {
         return Err(Error::Stale);
     }

@@ -1,15 +1,39 @@
-//! One trusted, local caller per request. No caller-supplied store, owner,
-//! checkpoint, executable, product inventory or launch command.
+//! Install a signed game-local runtime from a trusted mod manager.
+//!
+//! Use [Manager::run] for one decision, or [Manager::plan] followed by
+//! [Plan::apply] for a separate review screen. The callback never holds a
+//! store lock. Pass `|_| true` only when your manager authorizes unattended
+//! changes. On a lost reply check [Manager::status] before doing anything else.
+//!
+//! ```no_run
+//! use stagehand::{backline::{Environment, Game}, manager::{Location, Manager, Task}};
+//! use std::path::PathBuf;
+//! # fn install(game_root: PathBuf, mods: PathBuf, signed_files: PathBuf) -> stagehand::backline::Result<()> {
+//! let manager = Manager::new("org.example.manager", Location {
+//!     game: Game::Wuwa, root: game_root, environment: Environment::Windows,
+//! })?;
+//! let task = Task::Install { source: signed_files, version: None, library: Some(mods) };
+//! let result = manager.run(task, |_| true)?;
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! No caller-supplied store, owner, checkpoint, product inventory or launch
+//! command is accepted. Keep manager identities and approval policies outside mods.
 mod changes;
+mod effects;
 mod registry;
+pub mod source;
+mod workflow;
+pub use workflow::{Location, Manager, Plan, Task};
 
-use registry::Registry;
-use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
-use stagehand::{
+use crate::{
     backline::*,
     discovery::{self, Sources},
 };
+use registry::Registry;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use std::path::PathBuf;
 
 #[derive(Deserialize)]
@@ -33,6 +57,14 @@ enum Change {
 #[serde(tag = "command", rename_all = "snake_case", deny_unknown_fields)]
 enum Request {
     Capabilities {},
+    Status {
+        location: Location,
+    },
+    Workflow {
+        location: Location,
+        task: Task,
+        revision: Option<String>,
+    },
     Discover {
         game: Game,
         sources: Sources,
@@ -93,19 +125,27 @@ enum Request {
     },
 }
 
+fn validate(manager: &str) -> Result<()> {
+    if manager.is_empty()
+        || manager.len() > 128
+        || !manager
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
+    {
+        return Err(Error::Record);
+    }
+    Ok(())
+}
+
+/// Handle one local integration v1 envelope. The CLI owns transport and size limits.
 pub fn run(bytes: &[u8]) -> Result<Value> {
     let Envelope {
         version,
         manager,
         request,
     } = serde_json::from_slice(bytes).map_err(|_| Error::Record)?;
-    if version != 1
-        || manager.is_empty()
-        || manager.len() > 128
-        || !manager
-            .bytes()
-            .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
-    {
+    validate(&manager)?;
+    if version != 1 {
         return Err(Error::Record);
     }
     use Request::*;
@@ -120,13 +160,19 @@ pub fn run(bytes: &[u8]) -> Result<Value> {
             })
             .collect();
         return Ok(
-            json!({"integration":1,"games":games,"placements":["game_local","managed_external"],
+            json!({"integration":1,"workflow":1,"games":games,"placements":["game_local","managed_external"],
             "activation":[1],"presentation":[1],"network":false,"elevation":false,"launch":false}),
         );
     }
     let store = Deployment::open_user()?;
     match request {
         Capabilities { .. } => unreachable!(),
+        Status { location } => Registry::open(store, manager)?.status(&location),
+        Workflow {
+            location,
+            task,
+            revision,
+        } => Registry::open(store, manager)?.workflow(&location, &task, revision.as_deref()),
         Discover { game, sources } => {
             Ok(json!(discovery::discover_guarded(&store, game, &sources)?))
         }
@@ -146,7 +192,9 @@ pub fn run(bytes: &[u8]) -> Result<Value> {
             Registry::open(store, manager)?.change(change, Some(revision))
         }
         Inspect { target } => Registry::open(store, manager)?.inspect(&target),
-        Recover { target, revision } => Registry::open(store, manager)?.recover(&target, &revision),
+        Recover { target, revision } => {
+            Registry::open(store, manager)?.recover(&target, &revision, None)
+        }
         action => Registry::open(store, manager)?.runner(action),
     }
 }

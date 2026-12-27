@@ -3,16 +3,73 @@ use super::{
     registry::{Record, Registry},
 };
 use crate::revision::revision;
-use serde_json::{Value, json};
-use stagehand::{
+use crate::{
     backline::*,
     game::{self, Operation},
     native::{self, Outcome},
 };
+use serde_json::{Value, json};
 
 impl Registry {
+    pub(super) fn registration(
+        &self,
+        selection: &Target,
+    ) -> Result<(RegistrationPlan, LookupGuard)> {
+        self.separate(selection)?;
+        let plan = self.store.review_registration(selection)?;
+        let guard = self.store.lookup_guarded(selection.game, &selection.root)?;
+        if !guard.bindings().is_empty()
+            || !plan.prior_bindings.is_empty()
+            || guard.directory_identity() != Some(plan.directory_identity)
+        {
+            return Err(Error::Blocked);
+        }
+        Ok((plan, guard))
+    }
+
+    pub(super) fn register(
+        &self,
+        selection: &Target,
+        revision: &str,
+    ) -> Result<(Installation, Record)> {
+        let install = self.store.register_reviewed(selection.clone(), revision)?;
+        let record = Record {
+            format: 1,
+            manager: self.manager.clone(),
+            id: install.id().to_owned(),
+            selection: selection.clone(),
+            pending: None,
+        };
+        self.save(&record, true)
+            .map_err(|_| Error::RegistrationUncertain)?;
+        Ok((install, record))
+    }
+
+    pub(super) fn commit(
+        &self,
+        record: &mut Record,
+        approved: String,
+        saved: native::Checkpoint,
+    ) -> Result<Value> {
+        record.pending = Some((approved, saved));
+        self.save(record, false)?;
+        let (_, saved) = record.pending.as_ref().ok_or(Error::Record)?;
+        let outcome = native::apply(&self.store, &record.current(), saved, |_| true)?;
+        record.pending = None;
+        self.save(record, false)?;
+        Ok(json!({"changed":outcome==Outcome::Committed}))
+    }
+
     pub fn inspect(&self, id: &str) -> Result<Value> {
         let (install, record, status) = self.binding(id)?;
+        Self::inspection(&install, &record, &status)
+    }
+
+    pub(super) fn inspection(
+        install: &Installation,
+        record: &Record,
+        status: &Status,
+    ) -> Result<Value> {
         let pending = install.pending_deployment()?;
         let checkpoint = record.pending.as_ref().map(|(id, _)| id);
         let mut result = json!({"status":status,"selection":record.selection,"pending":pending,"checkpoint":checkpoint});
@@ -44,34 +101,14 @@ impl Registry {
         };
         let id = match &change {
             Change::Register { selection } => {
-                self.separate(selection)?;
-                let plan = self.store.review_registration(selection)?;
-                {
-                    let guard = self.store.lookup_guarded(selection.game, &selection.root)?;
-                    if !guard.bindings().is_empty()
-                        || !plan.prior_bindings.is_empty()
-                        || guard.directory_identity() != Some(plan.directory_identity)
-                    {
-                        return Err(Error::Blocked);
-                    }
-                }
+                let (plan, guard) = self.registration(selection)?;
+                drop(guard);
                 if let Some(response) =
                     review(json!({"registration":plan,"selection":selection}), true)?
                 {
                     return Ok(response);
                 }
-                let install = self
-                    .store
-                    .register_reviewed(selection.clone(), &plan.revision)?;
-                let record = Record {
-                    format: 1,
-                    manager: self.manager.clone(),
-                    id: install.id().to_owned(),
-                    selection: selection.clone(),
-                    pending: None,
-                };
-                self.save(&record, true)
-                    .map_err(|_| Error::RegistrationUncertain)?;
+                let (install, _) = self.register(selection, &plan.revision)?;
                 return Ok(json!({"target":install.id()}));
             }
             Change::Deploy { target, .. }
@@ -134,13 +171,7 @@ impl Registry {
                 if let Some(response) = review(json!(plan), saved.is_ok())? {
                     return Ok(response);
                 }
-                record.pending = Some((approved.ok_or(Error::Stale)?, saved?));
-                self.save(&record, false)?;
-                let (_, saved) = record.pending.as_ref().ok_or(Error::Record)?;
-                let outcome = native::apply(&self.store, &current, saved, |_| true)?;
-                record.pending = None;
-                self.save(&record, false)?;
-                Ok(json!({"changed":outcome==Outcome::Committed}))
+                self.commit(&mut record, approved.ok_or(Error::Stale)?, saved?)
             }
             Change::Deploy { intent, .. } => {
                 // Managed bundles and the inert Example have no Standalone
@@ -157,7 +188,7 @@ impl Registry {
         }
     }
 
-    pub fn recover(&self, id: &str, approved: &str) -> Result<Value> {
+    pub fn recover(&self, id: &str, approved: &str, expected: Option<Outcome>) -> Result<Value> {
         let (install, mut record, _) = self.binding(id)?;
         if let Some((revision, saved)) = &record.pending {
             if revision != approved {
@@ -165,6 +196,9 @@ impl Registry {
             }
             let current = record.current();
             let outcome = native::reconcile(&self.store, &current, saved)?;
+            if expected.is_some_and(|prior| prior != outcome) {
+                return Err(Error::Stale);
+            }
             if outcome == Outcome::RecoveryRequired {
                 native::recover(&self.store, &current, saved)?;
             }

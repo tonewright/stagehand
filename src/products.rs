@@ -1,6 +1,7 @@
 //! Shared verified acquisition and coordinated product changes in a private bin.
 //! No CLI mutation surface. This pilot requires a trusted, cooperating caller and store.
 mod acquisition;
+pub(crate) use acquisition::match_runtime;
 mod setup;
 mod transaction;
 use crate::{
@@ -31,7 +32,7 @@ use tests::verify;
 
 const ACTIVE: &str = "overtone-mcp.exe";
 const RECORD: &str = ".stagehand-mcp.json";
-const MACHINE: &str = "windows-x86_64";
+pub(crate) const MACHINE: &str = "windows-x86_64";
 const LIMIT: u64 = 512 * 1024 * 1024;
 
 #[derive(Debug, thiserror::Error)]

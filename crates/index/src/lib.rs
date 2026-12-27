@@ -86,6 +86,18 @@ pub struct Release {
 }
 
 impl Release {
+    fn eligible(&self, machine: &str, minimum: [u32; 3]) -> bool {
+        !machine.is_empty()
+            && version(&self.version).is_ok_and(|v| v >= minimum)
+            && match self.product {
+                Product::Runtime => self
+                    .files
+                    .iter()
+                    .any(|f| f.machine.as_deref().is_none_or(|m| m == machine)),
+                _ => self.installer(machine).is_some(),
+            }
+    }
+
     pub fn agrees(&self, other: &Contracts) -> bool {
         self.contracts
             .iter()
@@ -287,6 +299,25 @@ impl Catalog {
         self.rows.iter().filter(|row| !row.withdrawn)
     }
 
+    /// Select a runtime alone. An exact pin never permits a downgrade or
+    /// a substitution. Backline still verifies the game-specific artifacts.
+    pub fn runtime(
+        &self,
+        machine: &str,
+        pin: Option<&str>,
+        installed: Option<&str>,
+    ) -> Result<&Release, Error> {
+        self.current()?;
+        let floor = installed.map(version).transpose()?.unwrap_or_default();
+        self.releases()
+            .find(|row| {
+                row.product == Product::Runtime
+                    && pin.is_none_or(|v| row.version == v)
+                    && row.eligible(machine, floor)
+            })
+            .ok_or(Error::Incompatible)
+    }
+
     /// Lookup includes withdrawn and ambiguous matches so neither can silently
     /// fall through to a different release. Platform trust is checked by the host.
     pub fn windows_writer(
@@ -398,15 +429,7 @@ impl Catalog {
             return true;
         };
         for r in self.releases().filter(|r| r.product == *product) {
-            let available = match product {
-                Product::Runtime => r
-                    .files
-                    .iter()
-                    .any(|f| f.machine.as_deref().is_none_or(|m| m == machine)),
-                _ => r.installer(machine).is_some(),
-            };
-            if available
-                && version(&r.version).is_ok_and(|v| v >= *minimum)
+            if r.eligible(machine, *minimum)
                 && r.agrees(pinned)
                 && chosen.iter().all(|other| r.agrees(&other.contracts))
             {
