@@ -11,7 +11,7 @@ checksum = "e9d4ee0d472d1cd2e28c97dfa124b3d8d992e10eb0a035f33f5d12e3a177ba3b"
 [[package]]
 name = "backline-deploy"
 version = "0.1.0"
-source = "git+https://github.com/tonewright/backline?rev=1cd93c066f677431ac8d7cab1bda3439fba19c28#1cd93c066f677431ac8d7cab1bda3439fba19c28"
+source = "git+https://github.com/tonewright/backline?rev=41bd7bcec7716b295b987e596d633df10548541c#41bd7bcec7716b295b987e596d633df10548541c"
 dependencies = [
  "cap-fs-ext",
  "cap-std",
@@ -265,7 +265,7 @@ checksum = "4a6394b9e965e73d0a289ee54f589087e2c676aedf60885baf52c76b771e4958"
 [[package]]
 name = "prelude-launch"
 version = "0.1.0"
-source = "git+https://github.com/tonewright/prelude?rev=40008b6cf6c9e574d4b08a05b7db732ca1b9638c#40008b6cf6c9e574d4b08a05b7db732ca1b9638c"
+source = "git+https://github.com/tonewright/prelude?rev=d9ef14288bafd69f657bef7840d62d3bf32d5d23#d9ef14288bafd69f657bef7840d62d3bf32d5d23"
 dependencies = [
  "serde_json",
  "windows-sys 0.61.2",

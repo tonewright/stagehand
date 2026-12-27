@@ -82,16 +82,10 @@ pub fn stage(
         }
         _ => None,
     };
+    let mut catalog = None;
     for (layout, version) in previous.into_iter().chain([next]) {
-        let source = store.source(Game::Wuwa, Some(layout))?;
-        let resolved = source.resolve(version, import)?;
-        if resolved.layout() != Some(layout)
-            || resolved.version() != version
-            || source.stage(version, import)? != resolved
-            || !source.missing(version)?.is_empty()
-        {
-            return Err(Error::Stale);
-        }
+        let (observed, _) = super::stage_signed(store, layout, version, import, catalog.as_ref())?;
+        catalog = Some(observed);
     }
     Ok(())
 }

@@ -40,14 +40,12 @@ call Stagehand. They should never write game files behind Backline's back.
 
 - **Prelude** needs no product API. Keep runtime layouts, release trust,
   launcher-specific product policy and game IDs out of its generic process logic.
-- **Backline** currently contains a fixed game catalog and game-specific
-  branches. The target is a shared Overtone deployment engine with reviewed
-  descriptions of client paths, safe destinations and allowed layouts. Keep
-  the definitions in trusted code. Preserve legacy receipt interpretation.
-  Expose the accepted signed sequence and digest together, including after
-  refusal, so Stagehand can reconcile updater and deployment catalogs.
+- **Backline** owns trusted game descriptions and shared Overtone deployment
+  logic. It now exposes the verified catalog even after refusal. Keep paths,
+  layouts and custody rules in trusted descriptions. Preserve existing
+  receipt interpretation when adding support for another game.
 - **Stagehand** has the library and fixture paths for discovery, review,
-  signed selection, MCP placement and the WuWa handoff. Its JSON game commands
+  signed set acquisition, MCP placement, removal preflight and the WuWa handoff. Its JSON game commands
   are read-only. Complete the [product transactions](PRODUCTS.md) and connect
   the approved library path to a product host. Treat full writer qualification
   as a transfer concern. Keep the existing protections for ownership changes.

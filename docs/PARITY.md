@@ -21,8 +21,8 @@ Compared Overtone at checkout 9aa5c0061 (WuWa table 15 and ZZZ table 11), Backli
 - Share the reviewed game catalog, including publisher IDs and launcher hints. Check named search
   coverage and benchmark discovery before changing the picker. Use the same user store in production.
   Keep settings with Overtone and agree on console configuration ownership.
-- Require Backline to expose accepted sequence and index digest even after selection refusal.
-  Reconcile the signed index and compare runtime artifacts before using resolve, missing and stage.
+- Use [shared acquisition](PRODUCTS.md) to reconcile Backline's verified catalog
+  with the updater and bind staging to the approved sequence and digest.
   Keep Backline responsible for backups, rollback, recovery and final restoration.
 - Test actual signed deployment, compiler restoration, linked aliases, concurrent writers, multiple
   Proton bindings, ACL denial and recovery after interruption before any transfer. The Windows locked

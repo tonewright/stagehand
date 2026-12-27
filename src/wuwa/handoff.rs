@@ -108,14 +108,8 @@ fn files(release: &backline::Release) -> Files {
 
 impl Proxy {
     pub fn stage(store: &Deployment, release: &str, import: &Path) -> Result<Self> {
-        let source = store.source(Game::Wuwa, Some(RuntimeLayout::Proxy))?;
-        let resolved = source.resolve(release, import)?;
-        if resolved.layout() != Some(RuntimeLayout::Proxy)
-            || resolved.version() != release
-            || source.stage(release, import)? != resolved
-        {
-            return Err(Error::Stale);
-        }
+        let (_, resolved) =
+            super::stage_signed(store, RuntimeLayout::Proxy, release, import, None)?;
         Ok(Self {
             release: resolved,
             standalone: None,
@@ -132,9 +126,19 @@ impl Proxy {
         route: &super::execution::KuroRoute,
     ) -> Result<Self> {
         let trial = route.review(&store.target(binding)?)?;
-        let mut package = Self::stage(store, release, import)?;
-        let source = store.source(Game::Wuwa, Some(RuntimeLayout::Standalone))?;
-        let next = source.stage(release, import)?;
+        let (catalog, proxy) =
+            super::stage_signed(store, RuntimeLayout::Proxy, release, import, None)?;
+        let mut package = Self {
+            release: proxy,
+            standalone: None,
+        };
+        let (_, next) = super::stage_signed(
+            store,
+            RuntimeLayout::Standalone,
+            release,
+            import,
+            Some(&catalog),
+        )?;
         let support = package.files();
         let files = files(&next);
         if next.layout() != Some(RuntimeLayout::Standalone)
@@ -159,7 +163,13 @@ impl Proxy {
     }
 
     fn check(&self, store: &Deployment, binding: &str) -> Result<()> {
-        let source = store.source(Game::Wuwa, Some(RuntimeLayout::Proxy))?;
+        let catalog = store.accepted_catalog()?.ok_or(Error::Stale)?;
+        if self.release.sequence() != catalog.sequence() {
+            return Err(Error::Stale);
+        }
+        let source = store
+            .source(Game::Wuwa, Some(RuntimeLayout::Proxy))?
+            .at_catalog(&catalog);
         // Never acquire new bytes on an approval path. An empty path cannot
         // supply an object if the cache changes between checks.
         if !source.missing(self.release.version())?.is_empty()
@@ -170,7 +180,9 @@ impl Proxy {
         if let Some(next) = &self.standalone {
             let trial = next.trial.as_ref().ok_or(Error::Stale)?;
             trial.recheck(&store.target(binding)?)?;
-            let source = store.source(Game::Wuwa, Some(RuntimeLayout::Standalone))?;
+            let source = store
+                .source(Game::Wuwa, Some(RuntimeLayout::Standalone))?
+                .at_catalog(&catalog);
             if !source.missing(&next.version)?.is_empty()
                 || files(&source.stage(&next.version, Path::new(""))?) != next.files
             {

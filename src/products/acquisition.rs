@@ -85,7 +85,36 @@ fn match_runtime(
     Ok(())
 }
 
+fn stamp(catalog: &backline::AcceptedCatalog) -> Stamp {
+    Stamp {
+        sequence: catalog.sequence(),
+        digest: catalog.digest().to_owned(),
+    }
+}
+
 impl Bin {
+    // Even a refused resolve can advance Backline's floor. Never substitute
+    // an empty snapshot for a read failure or ignore conflicting older floors.
+    fn observe_locked(
+        &self,
+        store: &Deployment,
+        floors: &[Stamp],
+    ) -> Result<Option<backline::AcceptedCatalog>> {
+        let observed = store.accepted_catalog()?;
+        if let Some(remote) = &observed {
+            let other = stamp(remote);
+            let local = self.state()?.floor;
+            let highest = Stamp::reconcile(floors.iter().chain(&local).chain([&other]))?;
+            if highest == Some(&other) && local.as_ref() != Some(&other) {
+                let (bytes, signature) = remote.signed();
+                if self.accept_locked(bytes, signature, floors)? != other {
+                    return Err(Error::Stale);
+                }
+            }
+        }
+        Ok(observed)
+    }
+
     /// Resolve under the updater lock. Backline independently verifies the
     /// exact accepted bytes in an empty private folder. No network or game IO
     /// from a caller-selected download path is required for resolution.
@@ -99,6 +128,9 @@ impl Bin {
     }
 
     fn resolve_locked(&self, request: &Request, store: Option<&Deployment>) -> Result<Acquisition> {
+        if let Some(store) = store {
+            self.observe_locked(store, &request.floors)?;
+        }
         let state = self.idle()?;
         let index = self.catalog(&state, &request.floors)?;
         let mut installed = request.installed.clone();
@@ -144,14 +176,23 @@ impl Bin {
         for row in rows {
             if row.product == Product::Runtime {
                 let target = request.runtime.ok_or(Error::Conflict)?;
-                let source = store
-                    .ok_or(Error::Conflict)?
-                    .source(target.game, Some(target.layout))?;
+                let store = store.ok_or(Error::Conflict)?;
+                let source = store.source(target.game, Some(target.layout))?;
                 let temp = tempfile::tempdir_in(&self.root)?;
                 let (bytes, signature) = index.signed();
                 fs::write(temp.path().join("index.toml"), bytes)?;
                 fs::write(temp.path().join("index.toml.sig"), signature)?;
-                let resolved = source.resolve(&row.version, temp.path())?;
+                let resolved = source.resolve(&row.version, temp.path());
+                let observed = self.observe_locked(store, &request.floors)?;
+                let resolved = resolved?;
+                let observed = observed.ok_or(Error::Stale)?;
+                if stamp(&observed) != plan.stamp
+                    || observed.signed().0 != bytes
+                    || resolved.sequence() != observed.sequence()
+                {
+                    return Err(Error::Stale);
+                }
+                let source = source.at_catalog(&observed);
                 match_runtime(row, target, &resolved)?;
                 plan.missing_runtime = source.missing(&row.version)?;
                 if !plan
@@ -265,9 +306,16 @@ impl Bin {
             paths.insert(entry.product, path);
         }
         if let (Some(target), Some(expected)) = (request.runtime, &plan.runtime) {
+            let store = store.ok_or(Error::Conflict)?;
+            let observed = self
+                .observe_locked(store, &request.floors)?
+                .ok_or(Error::Stale)?;
+            if stamp(&observed) != plan.stamp {
+                return Err(Error::Stale);
+            }
             let source = store
-                .ok_or(Error::Conflict)?
-                .source(target.game, Some(target.layout))?;
+                .source(target.game, Some(target.layout))?
+                .at_catalog(&observed);
             if source.stage(expected.version(), import)? != *expected {
                 return Err(Error::Stale);
             }

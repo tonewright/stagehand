@@ -18,6 +18,34 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub const PROVIDER: &str = "overtone";
 
+/// Keep both sides of a layout change on the same verified catalog. Backline
+/// advances its floor even if the requested release is no longer available.
+fn stage_signed(
+    store: &crate::backline::Deployment,
+    layout: crate::backline::RuntimeLayout,
+    version: &str,
+    import: &std::path::Path,
+    prior: Option<&crate::backline::AcceptedCatalog>,
+) -> Result<(crate::backline::AcceptedCatalog, crate::backline::Release)> {
+    let source = store.source(Game::Wuwa, Some(layout))?;
+    let result = prior
+        .map_or(source, |catalog| source.at_catalog(catalog))
+        .resolve(version, import);
+    let observed = store.accepted_catalog()?;
+    let resolved = result?;
+    let observed = observed.ok_or(Error::Stale)?;
+    let source = source.at_catalog(&observed);
+    if resolved.sequence() != observed.sequence()
+        || resolved.layout() != Some(layout)
+        || resolved.version() != version
+        || source.stage(version, import)? != resolved
+        || !source.missing(version)?.is_empty()
+    {
+        return Err(Error::Stale);
+    }
+    Ok((observed, resolved))
+}
+
 /// Older journals carry no approval. Leave those for separate review.
 fn require_pending(install: &Installation, directory: [u64; 2], revision: &str) -> Result<()> {
     let pending = install.pending_deployment()?.ok_or(Error::Stale)?;

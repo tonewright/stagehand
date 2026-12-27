@@ -10,6 +10,12 @@ A pending record requires recovery before any new set can be prepared.
 
 1. Accept the signed catalog before selection. Supply all trusted store
    observations. An index can advance the floor even when selection fails.
+   Pass the shared Backline store whenever it exists, even for an installer-only
+   request. Stagehand reads `accepted_catalog()` before selection, reconciles
+   every supplied sequence and digest, and independently verifies newer
+   Backline bytes before caching them. This can initialize an empty bin.
+   A damaged store, equal-sequence conflict or expired highest catalog stops
+   acquisition. An external floor without matching bytes requires a new import.
 2. Call [resolve_set](../src/products/acquisition.rs) with the requested
    products in priority order, current contracts and installed versions.
    A managed MCP version comes from the bin. If it stays in place, its
@@ -22,7 +28,11 @@ A pending record requires recovery before any new set can be prepared.
    layout, names, URLs, lengths and digests, and leaves the extracted compiler
    pin with Backline. The acquisition revision covers the bin, journal, inputs
    and complete selection including Backline's dependencies. Cache hits may
-   change across attempts. No game files change here.
+   change across attempts. Stagehand reads Backline's accepted index again
+   even on refusal. On success it compares the exact index bytes and sequence
+   and binds missing-file and staging calls with `Source::at_catalog`.
+   The two stores retain separate locks. Refresh both before authorizing
+   placement. No game files change here.
 4. Release the handle for downloads and review. Use the missing installer
    product IDs and Backline's missing files. Reopen, refresh the request under
    inventory coordination and pass the approved acquisition revision to
@@ -42,7 +52,11 @@ cancellation, trust and recovery cases. The opt-in
 `cargo test --locked --test native_wuwa signed_fresh_standalone -- --ignored`
 uses the [detached signed fixture](ONE-WAY-IN.md#reproduction) to check a
 three-product selection, missing installers, runtime staging, cache reuse,
-deployment and preservation through removal. The real installer is never run.
+deployment and preservation through removal. On Windows,
+`cargo test --locked --test parity signed_zzz -- --ignored` starts with
+a missing release, imports Backline's accepted catalog into an empty bin,
+checks conflicting floors and damaged evidence and installs and removes
+the signed Standalone fixture. Neither test runs a setup executable.
 
 ## Standalone MCP placement
 
@@ -64,7 +78,7 @@ The record tracks only transactions in this new bin. It is not a general invento
 ## Integration sequence
 
 - Agree on one product priority for incompatible newest combinations and automatic-update policy inputs. Compare frozen setup, CLI and Timbre requests. Require signed per-machine command majors and mandatory operations before host-dependent setup. Add generated public payload pins, sizes and archive member metadata from their owner.
-- Move the shared catalog verifier below both consumers. Require a public Backline API for its accepted sequence and digest even after selection refusal. Reverify the highest signed bytes in both stores and require identical runtime version, game, machine and artifacts through resolve, missing and stage. Block stale, conflicting or withdrawn selections. Only an unchanged previously accepted launch can use expired metadata.
+- Share the catalog verifier below both consumers where practical. Runtime eligibility is checked after compatible selection. An incomplete newest candidate stops acquisition. A read-only Backline eligibility check would allow selection among complete candidates within the same catalog.
 - Bundle the platform verifier and helper. Version request, reply and recovery formats together. Test newer-record refusal before replacing the installed helper. Extend the shared acquisition lock to a coordinated placement journal, failure injection, progress, rollback compatibility with library stamps and process preflight before switching any contract. The products retain library migration.
 - Prove directory ownership and Play handoff as described in [game parity](PARITY.md). Never activate a second game writer. Keep the current installer and uninstaller until all callers can switch together.
 - `removal::review` checks all supplied game bindings, preserves shared users in the proposed actions and requires explicit Blender and client checks for full removal. The host must enumerate every installation, including unrelated directories that cannot be inferred from a single binding. A successful preflight grants no authority to remove files. Recheck all observations and recompute remaining actions after each binding change. Still needed are bundled Blender and client adapters, inventory discovery, ordered restoration and explicit remaining-file reports. Preserve nested libraries, archives, link targets, shared dependencies and recovery state. Silent mode must report failures. No upgrade invokes full uninstall. Exercise setup hook exit behavior with the application absent before switching it.

@@ -289,6 +289,10 @@ impl Bin {
     /// Cache a verified index and advance the floor even when selection will fail.
     pub fn accept(&self, bytes: &[u8], signature: &str, other: &[Stamp]) -> Result<Stamp> {
         let _writer = self.writer.try_lock().map_err(|_| Error::Busy)?;
+        self.accept_locked(bytes, signature, other)
+    }
+
+    fn accept_locked(&self, bytes: &[u8], signature: &str, other: &[Stamp]) -> Result<Stamp> {
         let mut state = self.state()?;
         if state.pending.is_some() {
             return Err(Error::Recovery);

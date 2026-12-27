@@ -103,8 +103,9 @@ may therefore be unusable even when an older complete set exists.
 
 Expose a read-only runtime eligibility check from the deployment owner or shared
 public metadata. Include it in set selection before offering a result. Agree on a
-single priority and downgrade policy across setup, CLI and Timbre. Reconcile signed
-sequence and digest observations from both stores, including after refusal. Distinguish
+single priority and downgrade policy across setup, CLI and Timbre. [Product acquisition](PRODUCTS.md)
+now reconciles both stores when supplied, including after refusal, and binds runtime
+staging to the signed sequence and digest. Distinguish
 an incomplete candidate from a signature, withdrawal or replay refusal. Never retry
 against an older index. Revalidate exact artifacts before staging and apply.
 

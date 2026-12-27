@@ -357,8 +357,59 @@ fn signed_zzz_uses_the_same_fresh_install_default() {
         unreachable!()
     };
     let source = store.source(selection.target.game, Some(*layout)).unwrap();
-    let resolved = source.resolve(release, &import).unwrap();
-    assert_eq!(source.stage(release, &import).unwrap(), resolved);
+    use stagehand::{
+        products::{self, Bin, Request, Runtime},
+        release::{self, Product, Stamp},
+    };
+    let products = Bin::create(&d.path().join("products")).unwrap();
+    assert!(store.accepted_catalog().unwrap().is_none());
+    // Backline advanced its floor, despite refusing the missing runtime.
+    assert!(source.resolve("0.0.0", &import).is_err());
+    let accepted = store.accepted_catalog().unwrap().unwrap();
+    let mut request = Request {
+        priority: vec![Product::Runtime],
+        runtime: Some(Runtime::fresh(Game::Zzz)),
+        ..Default::default()
+    };
+    let plan_set = products.resolve_set(&request, Some(&store)).unwrap();
+    assert_eq!(plan_set.stamp.sequence, accepted.sequence());
+    assert_eq!(plan_set.stamp.digest, accepted.digest());
+    assert_eq!(
+        products.inspect().unwrap().stamp.as_ref(),
+        Some(&plan_set.stamp)
+    );
+    assert_eq!(plan_set.runtime.as_ref().unwrap().version(), release);
+    for seq in [accepted.sequence(), accepted.sequence() + 1] {
+        request.floors = vec![Stamp {
+            sequence: seq,
+            digest: "0".repeat(64),
+        }];
+        assert!(matches!(
+            products.resolve_set(&request, Some(&store)),
+            Err(products::Error::Release(release::Error::Replay))
+        ));
+    }
+    request.floors.clear();
+    let stage = || {
+        products.stage_set(
+            &request,
+            Some(&store),
+            &plan_set.revision,
+            &import,
+            &Default::default(),
+            |_, _| panic!(),
+        )
+    };
+    // Damage only the disposable store. It cannot be treated as a first run.
+    let cached = d.path().join("state/objects").join(accepted.digest());
+    let original = fs::read(&cached).unwrap();
+    assert_eq!(original, accepted.signed().0);
+    fs::write(&cached, b"foreign").unwrap();
+    assert!(matches!(stage(), Err(products::Error::Deployment(_))));
+    assert!(!bin.join("d3d12.dll").exists());
+    fs::write(&cached, original).unwrap();
+    let resolved = stage().unwrap().runtime.unwrap();
+    assert_eq!(Some(&resolved), plan_set.runtime.as_ref());
     let review = plan(&store, &selection, install).unwrap();
     assert!(review.blockers.is_empty());
     let preview = review.deployment.unwrap();
