@@ -1,5 +1,8 @@
 # Single-client and delayed-client Proton proofs
 
+For the public runner interface see [Proton-Anime and other runners](INTEGRATION.md#proton-anime-and-other-runners).
+The tests below exercise process and prefix behavior separately.
+
 This test exercises a ZZZ-shaped launch with one Windows executable in the
 installation root and the required `-force-d3d12` argument. Two fixtures keep the
 trust boundary explicit.

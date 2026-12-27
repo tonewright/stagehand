@@ -1,3 +1,6 @@
+mod integration;
+mod revision;
+
 use serde::Deserialize;
 use serde_json::{Value, json};
 use stagehand::{
@@ -92,6 +95,13 @@ fn run() -> backline::Result<Value> {
     io::stdin().take(65537).read_to_end(&mut bytes)?;
     if bytes.len() > 65536 {
         return Err(Error::Record);
+    }
+    let mut args = std::env::args_os().skip(1);
+    if let Some(mode) = args.next() {
+        if mode != "integration" || args.next().is_some() {
+            return Err(Error::Record);
+        }
+        return integration::run(&bytes);
     }
     match serde_json::from_slice(&bytes).map_err(|_| Error::Record)? {
         Request::Select {

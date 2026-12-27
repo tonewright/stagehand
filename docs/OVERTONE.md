@@ -189,7 +189,9 @@ separate [MCP writer checks](PRODUCTS.md#mcp-writer-exclusion).
   logic. It now exposes the verified catalog even after refusal. Keep paths,
   layouts and placement rules in trusted descriptions.
 - **Stagehand** provides game discovery, approvals, reconciliation and
-  [product transactions](PRODUCTS.md). Its JSON game commands are read-only.
+  [product transactions](PRODUCTS.md). The no-argument helper remains read-only.
+  [Integration mode](INTEGRATION.md) manages fresh, exclusive registrations.
+  It cannot take over a product host's binding.
 - **Overtone** must switch all game callers together, prove refusal and
   recovery without fallback and verify the selected runtime in gameplay.
   The isolated host trial alone cannot establish shipping readiness.
