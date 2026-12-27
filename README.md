@@ -11,7 +11,7 @@ The Rust library, JSON helper and dependency-free Python client share one workfl
 
 ## Build and test
 
-Use Rust 1.95 and Cargo. This local branch pins Backline `db1d1e8` and
+Use Rust 1.95 and Cargo. This local branch pins Backline `e588d8c` and
 [Prelude v0.1.0](https://github.com/tonewright/prelude/releases/tag/v0.1.0).
 Backline provides reserved registration IDs and [read-only development evidence checks](docs/OVERTONE.md#development-evidence).
 Development placement and Play are disabled. The inert vectors are a test-only dependency.

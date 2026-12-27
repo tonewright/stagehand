@@ -10,7 +10,7 @@ rust-version = "1.95"
 publish = false
 
 [dependencies]
-backline-deploy = { git = "https://github.com/tonewright/backline", rev = "db1d1e84f2d8dd2090f94b1dc4f6e81baa62c8cc" }
+backline-deploy = { git = "https://github.com/tonewright/backline", rev = "e588d8cc94d9655db0c0d158237f8026335dd28c" }
 cap-fs-ext = "4"
 cap-std = "4"
 hex = "0.4"
@@ -27,5 +27,5 @@ stagehand-index = { path = "crates/index" }
 unsafe_code = "forbid"
 
 [dev-dependencies]
-backline-deploy = { git = "https://github.com/tonewright/backline", rev = "db1d1e84f2d8dd2090f94b1dc4f6e81baa62c8cc", features = ["development-fixtures"] }
+backline-deploy = { git = "https://github.com/tonewright/backline", rev = "e588d8cc94d9655db0c0d158237f8026335dd28c", features = ["development-fixtures"] }
 stagehand-index = { path = "crates/index", features = ["test-support"] }
