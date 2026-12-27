@@ -54,12 +54,11 @@ fn verified(vector: &Value, index: usize, trust: &DevelopmentTrust) -> Developme
             .verify_output(DevelopmentRole::Schema, runtime)
             .is_err()
     );
+    let modified = text(vector, "modified_runtime").as_bytes();
+    assert_eq!(modified.len(), runtime.len());
     assert!(
         build
-            .verify_output(
-                DevelopmentRole::Runtime,
-                text(vector, "modified_runtime").as_bytes()
-            )
+            .verify_output(DevelopmentRole::Runtime, modified)
             .is_err()
     );
     // Equivalent JSON with one extra byte is a different provenance document.
@@ -163,8 +162,13 @@ fn read_only_producer_exchange() {
         assert!(old.authorize(host.clone()).is_err());
         let current = next.authorize(host.clone()).unwrap();
         check(&current).unwrap();
+        let (selection, folder) = signed_binding(&store, game);
+        let binding = native::Bindings::open_user()
+            .unwrap()
+            .open_binding(&selection.id)
+            .unwrap();
         // Verified bytes alone cannot authorize an operation.
-        assert_blocked(&store, &bin, &req, &next);
+        assert_blocked(&store, &bin, &req, &binding, &folder, &next);
         host.enrolled.lock().unwrap().trust.builder = "0".repeat(64);
         assert!(check(&current).is_err());
         host.enrolled.lock().unwrap().trust = trust.clone();
@@ -175,19 +179,25 @@ fn read_only_producer_exchange() {
         assert!(check(&current).is_err());
         host.enrolled.lock().unwrap().trust = trust;
         host.enrolled.lock().unwrap().current.clear();
-        assert!(check(&current).is_err());
+        // Retirement invalidates previously authorized handles as well as fresh requests.
+        for build in [&old, &current] {
+            assert!(check(build).is_err());
+            assert!(build.authorize(host.clone()).is_err());
+            assert_blocked(&store, &bin, &req, &binding, &folder, build);
+        }
     }
     assert_eq!(serde_json::to_value(bin.inspect().unwrap()).unwrap(), prior);
     assert!(store.accepted_catalog().unwrap().is_none());
 }
 
-fn assert_blocked(store: &Deployment, bin: &Bin, req: &Request, build: &DevelopmentBuild) {
-    // Set up an inert registration only. No signed release or checkout required.
-    let (selection, folder) = signed_binding(store, build.game());
-    let binding = native::Bindings::open_user()
-        .unwrap()
-        .open_binding(&selection.id)
-        .unwrap();
+fn assert_blocked(
+    store: &Deployment,
+    bin: &Bin,
+    req: &Request,
+    binding: &native::Binding,
+    folder: &Path,
+    build: &DevelopmentBuild,
+) {
     let scoped = store.with_development(build);
     let install = scoped.target(binding.id()).unwrap();
     let before = install.status(&Snapshot::capture()).unwrap();
@@ -195,12 +205,10 @@ fn assert_blocked(store: &Deployment, bin: &Bin, req: &Request, build: &Developm
         RuntimeChange::SelectDevelopment(build),
         RuntimeChange::RepairDevelopment(build),
     ] {
-        assert!(bin.review_runtime_change(req, &binding, change).is_err());
+        assert!(bin.review_runtime_change(req, binding, change).is_err());
     }
     assert!(matches!(
-        scoped
-            .source(build.game())
-            .stage_development(build, &folder),
+        scoped.source(build.game()).stage_development(build, folder),
         Err(Error::Blocked)
     ));
     assert!(matches!(
