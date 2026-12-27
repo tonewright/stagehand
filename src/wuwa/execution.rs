@@ -339,6 +339,20 @@ impl Executor {
         let undo = game::plan(&self.store, &self.current, Operation::RollbackLayout)?;
         native::checkpoint(&undo)?;
         let release = undo.status.release.as_deref().ok_or(Error::Stale)?;
+        if let Ok(review) = ledger.release()
+            && let Some(next) = &review.standalone
+        {
+            next.check_start(release, arguments)?;
+            let installed = undo
+                .inspection
+                .slots
+                .iter()
+                .filter_map(|s| Some((s.name.to_owned(), s.sha256.clone()?)))
+                .collect::<super::Files>();
+            if installed != next.files {
+                return Err(Error::Stale);
+            }
+        }
         let binding = self.store.target(&self.current.id)?;
         let reservation = self.tx().prepare_current(release, arguments)?;
         if let Err(error) = self.recheck_writers() {

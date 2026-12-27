@@ -120,7 +120,21 @@ impl Lab {
             #[cfg(target_os = "linux")]
             environment: prefix::prefix(base, "pfx"),
         };
-        let id = store.register(target.clone()).unwrap().id().to_owned();
+        let binding = store.review_registration(&target).unwrap();
+        assert_eq!(
+            binding.directory_identity,
+            survey.candidates[0].directory_id
+        );
+        assert!(binding.prior_bindings.is_empty());
+        assert!(matches!(
+            store.register_reviewed(target.clone(), "unapproved"),
+            Err(Error::Stale)
+        ));
+        let id = store
+            .register_reviewed(target.clone(), &binding.revision)
+            .unwrap()
+            .id()
+            .to_owned();
         let current = Selection {
             users: [(id.clone(), [PROVIDER.into()].into())].into(),
             id,

@@ -7,6 +7,116 @@ fn writer() -> PathBuf {
     helper().with_file_name("overtone.exe")
 }
 
+pub(super) fn pilot(store: &Deployment) -> Package {
+    Package::stage_for_standalone(
+        store,
+        VERSION,
+        &signed(),
+        &[
+            "-DX12".into(),
+            "-krqlv=sd".into(),
+            "-unrelated-launcher-option".into(),
+        ],
+    )
+    .unwrap()
+}
+
+#[test]
+fn kuro_uhd_needs_explicit_graphics_and_a_current_bundle() {
+    if home::spawned() {
+        return;
+    }
+    let lab = Lab::new();
+    let root = &lab.current.target.root;
+    let install = lab.store.target(&lab.current.id).unwrap();
+    let settings = install.settings(stagehand::backline::Edit::Paths).unwrap();
+    install
+        .configure(settings.edit, &settings.revision)
+        .unwrap();
+    let listing = root.join("launcherDownloadConfig.json");
+    let bundles = |uhd| {
+        fs::write(
+            &listing,
+            serde_json::json!({"bundles":{
+                "HD":{"version":"4.0.0"}, "UHD":{"version":uhd}
+            }})
+            .to_string(),
+        )
+        .unwrap();
+    };
+    let explicit = ["-dx12".into(), "-krqlv=uhd".into()];
+    assert!(install.preflight(&explicit).is_err());
+    fs::create_dir_all(root.join("Client/Content/UHD")).unwrap();
+    bundles("3.9.9");
+    assert!(install.preflight(&explicit).is_err());
+    bundles("4.0.0");
+    install.preflight(&explicit).unwrap();
+    // The launcher may rely on a default. Never manufacture an argument
+    // from a previous run's observed renderer or from the installed tier.
+    let implicit = ["-krqlv=uhd".into()];
+    assert!(install.preflight(&implicit).is_err());
+    assert!(matches!(
+        Package::stage_for_standalone(
+            &lab.store,
+            VERSION,
+            &lab.dir.path().join("no-import"),
+            &implicit
+        ),
+        Err(handoff::Error::Deployment(Error::Setup(
+            "check the graphics and texture tier options"
+        )))
+    ));
+    assert!(!home::root().join("backline/accepted.json").exists());
+}
+
+#[test]
+#[ignore = "requires the signed WuWa import"]
+fn proxy_alone_cannot_start_a_standalone_handoff() {
+    if home::spawned() {
+        return;
+    }
+    let lab = Lab::new();
+    let import = lab.dir.path().join("proxy-only");
+    fs::create_dir(&import).unwrap();
+    for file in ["index.toml", "index.toml.sig"]
+        .into_iter()
+        .chain(FILES.map(|(_, asset)| asset))
+    {
+        fs::copy(signed().join(file), import.join(file)).unwrap();
+    }
+    let legacy = Package::stage(&lab.store, VERSION, &import).unwrap();
+    let resolved = lab
+        .store
+        .source(Game::Wuwa, Some(Proxy))
+        .unwrap()
+        .resolve(VERSION, &import)
+        .unwrap();
+    assert_eq!(
+        serde_json::to_vec(&legacy).unwrap(),
+        serde_json::to_vec(&resolved).unwrap()
+    );
+    assert!(
+        Package::stage_for_standalone(
+            &lab.store,
+            VERSION,
+            &import,
+            &["-dx12".into(), "-krqlv=sd".into()]
+        )
+        .is_err()
+    );
+    assert!(
+        Package::stage_for_standalone(
+            &lab.store,
+            VERSION,
+            &signed(),
+            &["-dx11".into(), "-krqlv=sd".into()]
+        )
+        .is_err()
+    );
+    assert!(!lab.bin.join("version.dll").exists());
+    assert!(!home::root().join("Stagehand").exists());
+}
+
 pub(super) fn helper() -> PathBuf {
     scratch()
         .join(fixture_dir())
@@ -179,6 +289,11 @@ fn failed_external_start(lab: &Lab, committed: &str) {
         Err(handoff::Error::Writers)
     ));
     active.store(false, Ordering::SeqCst);
+    // Both graphics spellings are valid, but the reviewed one was -dx12.
+    assert!(matches!(
+        host.begin_standalone_test(committed, &["-d3d12".into(), "-krqlv=sd".into()]),
+        Err(handoff::Error::Stale)
+    ));
     assert!(
         host.begin_standalone_test(committed, &["-dx11".into()])
             .is_err()
@@ -211,7 +326,7 @@ pub(super) fn interrupt(dir: &Path) -> ! {
     let mut session = Executor::open(&selection, &builds()).unwrap();
     let saved = session.latest().unwrap().unwrap();
     assert_eq!(saved.state(), State::Approved);
-    let pkg = Package::stage(&home::store(), VERSION, &signed()).unwrap();
+    let pkg = pilot(&home::store());
     session
         .apply(saved.revision(), Some(&pkg), |p| {
             if p.completed == 1 {
@@ -250,6 +365,15 @@ pub(super) fn cycle(lab: &Lab, pkg: &Package, case: &str) {
         fs::File::create_new(scratch().join(fixture_dir()).join("auth/inventory.lock")).is_err()
     );
     let proposal = session.release(pkg).unwrap();
+    let shown = serde_json::to_value(&proposal).unwrap();
+    let next = &shown["change"]["overtone"]["standalone"];
+    assert_eq!(next["version"], VERSION);
+    assert_eq!(next["options"], serde_json::json!(["-dx12", "-krqlv=sd"]));
+    assert_eq!(
+        next["files"]["d3d12.dll"],
+        digest(&fs::read(signed().join("overtone-d3d12-runtime.dll")).unwrap())
+    );
+    assert!(!shown.to_string().contains("unrelated-launcher-option"));
     if adoption {
         let review = &serde_json::to_value(&proposal).unwrap()["change"]["overtone"];
         assert_eq!(review["plan"]["request"]["action"], "adopt");
@@ -265,6 +389,19 @@ pub(super) fn cycle(lab: &Lab, pkg: &Package, case: &str) {
     assert!(session.approve(proposal, "another review").is_err());
     let proposal = session.release(pkg).unwrap();
     let id = approve(&mut session, proposal);
+    if case == "adapter_copy" {
+        let legacy = Package::stage(&lab.store, VERSION, &signed()).unwrap();
+        assert!(session.apply(&id, Some(&legacy), |_| panic!()).is_err());
+        let profile = home::root().join("Roaming/Overtone/settings.ini");
+        let original = fs::read(&profile).unwrap();
+        fs::write(&profile, "[Game.wuwa]\r\n").unwrap();
+        assert!(matches!(
+            session.apply(&id, Some(pkg), |_| panic!()),
+            Err(handoff::Error::Deployment(Error::Setup(_)))
+        ));
+        fs::write(&profile, original).unwrap();
+        assert_eq!(session.latest().unwrap().unwrap().state(), State::Approved);
+    }
     assert!(session.release(pkg).is_err());
     assert!(session.apply("wrong", Some(pkg), |_| panic!()).is_err());
     let path = fs::read_dir(home::root().join("Stagehand/wuwa"))

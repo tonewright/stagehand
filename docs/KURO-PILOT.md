@@ -6,6 +6,25 @@ game loads a module or the user's mods draw. Keep the existing deployment
 until the conditions below hold. The Stagehand JSON CLI is read-only for
 this handoff. Its output cannot grant consent.
 
+## Kuro graphics selection
+
+The observed Kuro crash report recorded D3D12 as the renderer and
+`-krqlv=uhd` on the command line. That command line contained neither
+`-dx12` nor `-d3d12`. Both installed texture bundles reported 4.0.0.
+Renderer evidence from a previous run cannot establish the next run's
+arguments. Backline at `a60c13b` requires one explicit D3D12 option.
+Do not silently add an option to the preflight or change launcher settings.
+Overtone finding 602 documents a client that used DX11 despite the
+launcher's DX12 preference. Finding 514 covers explicit DX11 requests.
+The absence of DX11 flags is insufficient evidence for DX12.
+
+The [Windows regression](../tests/fixtures/adapter.rs)
+`kuro_uhd_needs_explicit_graphics_and_a_current_bundle` checks this
+distinction. The implicit case stops before acquisition. An explicit
+option still fails with an absent or older UHD bundle. Matching current
+content passes with explicit D3D12. The end-to-end fixture uses explicit
+D3D12 and SD. It cannot certify Kuro's implicit selection.
+
 ## What matters for development
 
 | Source | Treatment for the selected game |
@@ -78,6 +97,10 @@ need no keys. Revoke a lost key or reused publication checkout and
 invalidate outstanding approvals. A byte-identical new publication still
 requires fresh approval.
 
+For a new protected profile, use the [first enrollment review](QUALIFICATION.md#authority-and-inventory)
+once. This is separate from changing the game. A successful enrollment
+can still leave other accessible writers unresolved.
+
 ## First approved test
 
 1. Recheck the selected physical directory, client and starter. Confirm
@@ -91,13 +114,18 @@ requires fresh approval.
    and approvals at every boundary. Present each exact proposal separately.
    Do not hold game locks over consent. Save the private baseline and verify
    recovery space before allowing the first write.
-3. For the rehearsed private build, approve Overtone `restore`, explicitly
+3. If the folder has no binding, separately review and register it with
+   Backline after verifying discovery and inventory. Use
+   [`Proxy::stage_for_standalone`](HANDOFF.md#order-of-operations) with
+   the effective Kuro arguments before requesting release. Verify both
+   signed variants, the runtime profile and the selected texture tier.
+   For the rehearsed private build, approve Overtone `restore`, explicitly
    leaving the compiler of uncertain origin. Require recoverable saved
    files and config. At `released` review Backline `install` for signed
    Proxy. Confirm `taken`, Overtone nonwritable, one owner, signed file
    hashes and no drift. A changed baseline requires a new plan.
 4. To play Standalone first, use signed Proxy only as the rollback point.
-   Stage both variants. Review and approve the migration separately. Verify
+   Recheck both variants. Review and approve the migration separately. Verify
    the full signed D3D12 runtime, absence of the Proxy DLLs and availability
    of the saved Proxy. Confirm the effective Kuro graphics and texture tier
    arguments. Use the [manual start handoff](HANDOFF.md#manual-standalone-start)
@@ -150,5 +178,37 @@ is needed.
 **Stagehand host** needs a protected approval surface and evidence for the
 actual execution boundary before live use. The diagnostic reports visible
 paths. It does not enforce isolation or lock arbitrary shell launches.
-**Backline and Prelude** need no new deployment operation for this pilot.
-Manual Kuro observation remains a separate game test.
+**Backline** can use the [external start handoff](#backline-handoff)
+to investigate the missing graphics option.
+**Prelude** needs no new deployment operation. Manual Kuro observation
+remains a separate game test.
+
+### Backline handoff
+
+Work in Backline only. Keep changes and commits local. Use disposable
+Windows fixtures with inert files. No real launcher, game, profile, access
+changes or elevation. Read Backline's `docs/INTEGRATION.md` and
+`docs/ONE-WAY-IN.md`, Overtone findings 514 and 602, and the Kuro
+graphics observation above.
+
+At `a60c13b`, `Requirements::validate` and `Installation::preflight`
+require explicit DX12. Stagehand uses them before releasing a private
+deployment and before reserving an external start. Determine whether
+Kuro can supply verifiable explicit graphics arguments. If so, document
+the evidence and how the host should obtain it. Otherwise decide whether
+a separately reviewed external Kuro trial can safely represent an
+unconfirmed renderer. Keep an unproven route blocked if the required
+evidence or safe distinction is unavailable.
+
+Keep direct launches strict. Never infer DX12 from a preference, prior
+run or absence of a DX11 flag. Preserve the idle, ownership, path,
+profile, tier, rollback and dispatch checks. If an external trial is
+supported, report the renderer as unconfirmed until the current client
+demonstrates D3D12 initialization. A process sighting cannot prove this.
+Keep the existing hold on a missed start. Document how Stagehand should
+review the route before release and again at dispatch.
+
+Test explicit DX12, UHD without a graphics option, conflicting and DX11
+options, missing and outdated tiers, changed profile, lost dispatch and
+return to idle. Report the exact revision, API, tests and remaining live
+checks. No new deployment owner or launcher.

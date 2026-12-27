@@ -417,7 +417,11 @@ fn ownership_roundtrip() {
         writers: &inventory(),
         helper: &helper,
     };
-    let package = Package::stage(&lab.store, VERSION, &signed()).unwrap();
+    let package = if case.starts_with("adapter") {
+        adapter::pilot(&lab.store)
+    } else {
+        Package::stage(&lab.store, VERSION, &signed()).unwrap()
+    };
     let adopt = Intent::Migrate {
         release: VERSION.into(),
         addons: vec![],

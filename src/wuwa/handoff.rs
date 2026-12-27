@@ -76,7 +76,52 @@ impl Writers {
 /// A verified Proxy acquired before disturbing the old owner. A fresh
 /// acquisition after restart must agree with the previously reviewed one.
 #[derive(Debug, Serialize)]
-pub struct Proxy(backline::Release);
+pub struct Proxy {
+    // Keep existing Proxy-only package revisions stable across upgrades.
+    #[serde(flatten)]
+    release: backline::Release,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    standalone: Option<Standalone>,
+}
+
+/// Signed destination and effective graphics choices for a Standalone-first
+/// handoff. Never persist an arbitrary launcher command line in an approval.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Standalone {
+    pub version: String,
+    pub files: Files,
+    pub options: Vec<String>,
+}
+
+fn files(release: &backline::Release) -> Files {
+    release
+        .artifacts()
+        .iter()
+        .map(|a| (a.destination.clone(), a.sha256.clone()))
+        .collect()
+}
+
+impl Standalone {
+    fn options(arguments: &[String]) -> Result<Vec<String>> {
+        let requirements = Game::Wuwa.requirements();
+        requirements.validate(arguments)?;
+        Ok(requirements
+            .graphics
+            .iter()
+            .chain(requirements.tiers)
+            .filter(|option| arguments.iter().any(|a| a.eq_ignore_ascii_case(option)))
+            .map(|option| (*option).to_owned())
+            .collect())
+    }
+
+    pub(super) fn check_start(&self, release: &str, arguments: &[String]) -> Result<()> {
+        if self.version != release || self.options != Self::options(arguments)? {
+            return Err(Error::Stale);
+        }
+        Ok(())
+    }
+}
 
 impl Proxy {
     pub fn stage(store: &Deployment, release: &str, import: &Path) -> Result<Self> {
@@ -88,25 +133,63 @@ impl Proxy {
         {
             return Err(Error::Stale);
         }
-        Ok(Self(resolved))
+        Ok(Self {
+            release: resolved,
+            standalone: None,
+        })
+    }
+
+    /// Cache both signed layouts before allowing Overtone to release anything.
+    /// Backline selects Standalone from the same accepted index as Proxy.
+    pub fn stage_for_standalone(
+        store: &Deployment,
+        release: &str,
+        import: &Path,
+        arguments: &[String],
+    ) -> Result<Self> {
+        let options = Standalone::options(arguments)?;
+        let mut package = Self::stage(store, release, import)?;
+        let source = store.source(Game::Wuwa, Some(RuntimeLayout::Standalone))?;
+        let next = source.stage(release, import)?;
+        let support = package.files();
+        let files = files(&next);
+        if next.layout() != Some(RuntimeLayout::Standalone)
+            || next.version() != release
+            || ["dxcompiler.dll", "overtone.settings.json"]
+                .iter()
+                .any(|&name| !support.contains_key(name) || support.get(name) != files.get(name))
+        {
+            return Err(Error::Stale);
+        }
+        package.standalone = Some(Standalone {
+            version: release.to_owned(),
+            files,
+            options,
+        });
+        Ok(package)
     }
 
     fn files(&self) -> Files {
-        self.0
-            .artifacts()
-            .iter()
-            .map(|a| (a.destination.clone(), a.sha256.clone()))
-            .collect()
+        files(&self.release)
     }
 
-    fn check(&self, store: &Deployment) -> Result<()> {
+    fn check(&self, store: &Deployment, binding: &str) -> Result<()> {
         let source = store.source(Game::Wuwa, Some(RuntimeLayout::Proxy))?;
         // Never acquire new bytes on an approval path. An empty path cannot
         // supply an object if the cache changes between checks.
-        if !source.missing(self.0.version())?.is_empty()
-            || source.stage(self.0.version(), Path::new(""))? != self.0
+        if !source.missing(self.release.version())?.is_empty()
+            || source.stage(self.release.version(), Path::new(""))? != self.release
         {
             return Err(Error::Stale);
+        }
+        if let Some(next) = &self.standalone {
+            store.target(binding)?.preflight(&next.options)?;
+            let source = store.source(Game::Wuwa, Some(RuntimeLayout::Standalone))?;
+            if !source.missing(&next.version)?.is_empty()
+                || files(&source.stage(&next.version, Path::new(""))?) != next.files
+            {
+                return Err(Error::Stale);
+            }
         }
         Ok(())
     }
@@ -117,6 +200,8 @@ pub struct Review {
     pub inspection: Inspection,
     pub plan: Plan,
     pub adoption_blocks: Vec<Reason>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub standalone: Option<Standalone>,
     context: String,
     package: Option<String>,
     generation: u64,
@@ -294,14 +379,14 @@ impl Transfer<'_> {
                 if status.writable
                     && matches!(status.phase, Phase::Untouched | Phase::Returned) =>
             {
-                proxy.check(self.store)?;
+                proxy.check(self.store, &self.selection.id)?;
                 let restore = || self.plan(Request::Restore { leave }, id);
                 if r.status.external_owner.is_some() {
                     restore()?
                 } else {
                     let adoption = self.plan(
                         Request::Adopt {
-                            release: proxy.0.version().to_owned(),
+                            release: proxy.release.version().to_owned(),
                             files: proxy.files(),
                         },
                         id,
@@ -325,6 +410,7 @@ impl Transfer<'_> {
             inspection,
             plan,
             adoption_blocks,
+            standalone: proxy.and_then(|p| p.standalone.clone()),
             context: self.context(&r)?,
             package: proxy.map(revision).transpose()?,
             generation: r.status.generation,
@@ -472,7 +558,7 @@ impl Transfer<'_> {
         {
             return Err(Error::Stale);
         }
-        let release = proxy.0.version().to_owned();
+        let release = proxy.release.version().to_owned();
         let intent = match &review.plan.request {
             Request::Restore { .. } if delegated => Intent::Reclaim {
                 owner: PROVIDER.into(),
@@ -490,7 +576,7 @@ impl Transfer<'_> {
             },
             _ => return Err(Error::Stale),
         };
-        proxy.check(self.store)?;
+        proxy.check(self.store, &self.selection.id)?;
         let install = self.store.target(&self.selection.id)?;
         let plan = install.plan(intent)?;
         if !plan.ready()

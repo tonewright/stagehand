@@ -28,8 +28,11 @@ must be available to Cargo before building offline.
   Supply a fresh `Owner::PendingTransfer` selection for the transfer, with
   Overtone the sole user. Stagehand compares the registration, physical
   directory, library, binding list and Overtone's identity and key. The
-  fixture creates a registration under exclusive control. A registration
-  alone cannot prove deployment ownership.
+  fixture compares Backline's `review_registration` physical identity to
+  guarded discovery, requires no prior bindings, rejects an incorrect
+  revision and uses `register_reviewed` under exclusive control. Present
+  this as a separate approval for an unbound folder. A registration alone
+  cannot prove deployment ownership.
 - Hold the coordinating inventory lock and exclude other writers
   throughout, including recovery. Include every installed writer and
   nonstandard product directory. Stagehand checks the helper and writer
@@ -87,8 +90,11 @@ Overtone owns its saved files and Backline owns its rollback data.
 
 1. Use `Transfer::inspect` and show the inventory, compiler origin, config,
    tools and status. Stop on activity, unreadable ownership, uncertain
-   identity or an unknown response. Use `Proxy::stage` on a private import
-   after product release selection. Backline checks the signed catalog,
+   identity or an unknown response. For Standalone first, use
+   `Proxy::stage_for_standalone(store, release, import, effective_arguments)`
+   after product release selection. This caches both signed variants,
+   checks common support hashes and validates the graphics and texture
+   choices. For Proxy alone use `Proxy::stage`. Backline checks the signed catalog,
    version, compatibility, compiler and artifacts. Stagehand derives the
    adoption map from the verified Proxy destinations.
 2. Show `Transfer::release` in full. An exact match proposes `adopt`.
@@ -98,6 +104,12 @@ Overtone owns its saved files and Backline owns its rollback data.
    and `recoverable`. When the compiler's origin is unproven, explain that
    it may belong to another application. Replan with `dxcompiler.dll` in
    `leave` to preserve it. A borrowed schema can also be left in place.
+   The Standalone review includes the desired file hashes, version and
+   normalized graphics and tier options. Other launcher arguments are
+   omitted. Release and claim recheck both cached variants and Backline's
+   profile and tier preflight. Reconstruct the same package on restart.
+   Missing bytes or mismatched paths stop the change. Approve any profile
+   correction separately. Recovery and saved return do not need a package.
 3. Persist the approved `Review`. Call `Transfer::apply` with that review
    and revision. Stagehand repeats the policy checks before a new change.
    Overtone owns the saved files, locks and its journal. Only Overtone can
@@ -143,6 +155,10 @@ observed executor with the Backline selection. This is a library operation.
 It checks the completed native change, current evidence and a plannable
 Proxy rollback. It uses Backline's preflight, reservation and external
 dispatch. No client or launcher is spawned. A static inventory is insufficient.
+For a Standalone-first transfer it also matches the original reviewed
+options, release and file hashes against the current start and installation.
+The host must supply effective options again. Stagehand cannot prove Kuro
+will honor them.
 
 Keep the returned dispatch session private and poll the same installation's
 `observe_with_snapshot` while the user presses Play in Kuro. Await the
@@ -207,6 +223,7 @@ or signing material is committed. The signed input was catalog sequence 68.
 cargo test --locked --test native_wuwa transfer::ownership_roundtrip -- --ignored
 cargo test --locked --test native_wuwa transfer::detached_copy -- --ignored
 cargo test --locked --test native_wuwa transfer::adopt_signed_proxy_without_displaced_compiler -- --ignored
+cargo test --locked --test native_wuwa transfer::adapter::proxy_alone_cannot_start_a_standalone_handoff -- --ignored
 ```
 
 The first test covers exact adoption, a synthetic private build with
@@ -264,6 +281,13 @@ separately approved Backline migration and unchanged Proxy bytes. It
 then switches to Standalone, rolls back, removes the runtime and checks
 that the compiler and schema remain. Returning the saved deployment
 restores the full inventory and preserves the config and profile.
+
+The fourth command stages a complete signed Proxy with the Standalone
+runtime deliberately omitted. The pilot refuses to proceed. It also checks
+that a Proxy-only package retains its original serialized form. In the
+detached adapter case, substituting Proxy alone or changing the profile
+after consent leaves the approval unstarted. A different graphics option
+at dispatch cannot consume the reviewed start.
 
 Close both WuWa images before running these tests. The activity guard
 applies across installations. Once Overtone reports `returned` and
