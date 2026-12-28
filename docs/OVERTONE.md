@@ -103,20 +103,24 @@ The registry coordinates cooperating callers in one user account.
 
 ### Status during Play
 
-Use `Bindings::open_user()?.status(&target)?` for one exact native target.
-This verifies the private provider record, sole binding, physical directory
-and guest mapping, then reports the committed receipt and current activity.
-It works during a hold, including when another game is held or has a pending
-deployment. A pending journal on the requested target requires recovery.
-Treat an error as unverified. Never infer vacancy or register a replacement.
-
-When reopening saved host evidence, get both values from one sample.
+For passive inspection, Overtone reads the registration and status for
+one exact native target together. Stagehand verifies the private provider
+record, sole binding, physical directory and guest mapping.
 
 ```rust
 let snapshot = Snapshot::capture();
 let (registered, status) =
     Bindings::open_user()?.registration_status(&target, &snapshot)?;
 ```
+
+Match the registration ID to `status.id`, the target and physical
+directory to the selected installation, and the committed layout and
+origin to the selected runtime. A caller that only needs the receipt
+and activity can use `Bindings::open_user()?.status(&target)?`.
+
+Both reads work during a hold or another game's pending deployment.
+A pending journal on the requested target requires recovery. Treat an
+error as unverified. Never infer vacancy or register a replacement.
 
 Keep the registration, generation and runtime origin from the idle review.
 After reserving Play and before consuming the token, compare the complete
@@ -320,7 +324,7 @@ Both callers use the same Stagehand and Backline versions.
 
 | Repository | Tested commit |
 | --- | --- |
-| Overtone | `23baac3df24c2e24a7efde36a0eb6b756e29efc1` |
+| Overtone | `7f7e7450b56cfac3674c1cead6c6053c4ac3e714` |
 | Stagehand | `40ecb5acb6837c5d023345bc75617ea1fffa50d9` |
 | Backline | `3bbb14402ca561dc62e5385c967e127164662345` |
 | Prelude | `418ceeac7d545e23ff9c85df0093d6e5827342af` |
@@ -330,6 +334,12 @@ lifecycle cases used both the portable generations and retained `fast`
 worktree outputs. They exercised selection, repair, revocation during a
 Play reservation and session recovery. Only the two positive controls
 reached legacy paths.
+
+With a signed ZZZ Play reservation, the application fixture could
+inspect both games. Both refused Play preparation, Sync, Repair and
+Remove. The hold revision stayed unchanged. The native caller fixtures
+also checked these refusals on each game after returning to signed
+without the producer.
 
 Both callers rejected a stale view, binding list or generation during a
 manual Play hold. Hiding the fixture client after dispatch prevented
