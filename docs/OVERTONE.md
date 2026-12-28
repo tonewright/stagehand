@@ -145,8 +145,17 @@ The result includes the selected binding and every current native peer in
 ID order. Only the exact checkpoint can account for an interrupted write.
 All peers must pass ordinary idle verification. Stop on an unresolved
 registration, another pending deployment, a held peer or invalid evidence.
-Recheck the host's consumer inventory and approval against this fresh set.
-No separate peer ID list is needed. The call performs no recovery writes.
+The call performs no recovery writes.
+
+Before applying a deployment, Overtone saves the binding ID, checkpoint
+and a digest of the approved bindings and users, consumer inventory,
+product state, catalog stamp and contract context. Recompute the digest
+from the fresh set before clearing a lost reply or offering recovery.
+Repeat the check after recovery consent. A changed library can invalidate
+approval even when every binding ID matches. Preserve the pending record
+on any mismatch. Older deployment records containing only peer IDs lack
+this proof and stay blocked. Registration recovery uses its own approval
+below.
 
 For an interrupted **registration**, the selected binding may not exist
 yet. Review with `review_registration_recovery(&target)`. After consent,
@@ -311,7 +320,7 @@ Both callers use the same Stagehand and Backline versions.
 
 | Repository | Tested commit |
 | --- | --- |
-| Overtone | `175fbd7ab13fb2199206d63ee30bd980236bea0f` |
+| Overtone | `23baac3df24c2e24a7efde36a0eb6b756e29efc1` |
 | Stagehand | `40ecb5acb6837c5d023345bc75617ea1fffa50d9` |
 | Backline | `3bbb14402ca561dc62e5385c967e127164662345` |
 | Prelude | `418ceeac7d545e23ff9c85df0093d6e5827342af` |
@@ -326,6 +335,11 @@ Both callers rejected a stale view, binding list or generation during a
 manual Play hold. Hiding the fixture client after dispatch prevented
 registration verification. Observation with the saved binding and
 session returned `Unknown` and preserved the exact hold revision.
+
+After a lost ZZZ apply reply, changing the library stamp blocked
+reconciliation and preserved the pending record. WuWa status remained
+readable while new Play requests were blocked. Restoring the original
+stamp state allowed reconciliation without repeating the deployment.
 
 Each lifecycle restarted the host twice with the producer home and
 enrollment unavailable. All 16 child processes passed.
