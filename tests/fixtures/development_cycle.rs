@@ -314,7 +314,11 @@ fn cycle(game: Game, signed: &Path) {
             status.last_revision.as_deref(),
             evidence["deployment"].as_str()
         );
-        assert_eq!(status.development.as_ref(), Some(second.id()));
+        assert!(status.release.is_none());
+        assert_eq!(
+            status.origin(),
+            Some(RuntimeOrigin::Development(second.id().clone()))
+        );
         assert!(install.pending_deployment().unwrap().is_none());
         assert_eq!(fs::read(&dll).unwrap(), runtime);
         assert!(

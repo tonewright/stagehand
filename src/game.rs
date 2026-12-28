@@ -205,6 +205,15 @@ pub(crate) fn verify_registration(
     Ok(())
 }
 
+pub(crate) fn installed(target: &Target, status: &Status) -> bool {
+    if target.game.supports_standalone(target.placement) {
+        status.origin().is_some()
+    } else {
+        // Managed bundles and the inert Example have no game-local origin.
+        status.release.is_some()
+    }
+}
+
 pub fn plan(store: &Deployment, selection: &Selection, operation: Operation) -> Result<Review> {
     let install = store.target(&selection.id)?;
     let (guard, status, registered) = checked_registration(&install, selection)?;
@@ -212,8 +221,7 @@ pub fn plan(store: &Deployment, selection: &Selection, operation: Operation) -> 
     if selection.owner != Owner::Backline {
         blockers.push(Blocker::OwnerUnconfirmed)
     }
-    if status.release.is_none()
-        && status.development.is_none()
+    if !installed(&registered.target, &status)
         && !matches!(
             operation,
             Operation::Install { .. } | Operation::SelectDevelopment { .. }

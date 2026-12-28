@@ -10,10 +10,9 @@ signing key, local configuration, test prefix or Cargo cache.
 1. Agree on the repository license and include its text and required
    notices in the source and binary archives. The example headers alone
    do not establish licensing for the workspace.
-2. Confirm a durable Backline revision with registration reservations,
-   development origins and held registration status. Backline v0.1.0 lacks
-   these APIs. Keep both dependency entries and Cargo.lock aligned.
-   Verify the final pin with a fresh Cargo home and both native consumers.
+2. Verify both native consumers against the [coordinated dependency pins](OVERTONE.md#coordinated-dependency-update).
+   Check that the normal and test dependencies resolve to the same Backline
+   revision and only tests enable `development-fixtures`.
 3. Check both package versions, update [release notes](../CHANGELOG.md)
    and remove development-only claims only where qualification supports it.
    Require clean Windows and Linux builds of the same commit.

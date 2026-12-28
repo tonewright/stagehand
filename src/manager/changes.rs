@@ -95,7 +95,7 @@ impl Registry {
                 let registration = install.read_guard()?.registration()?;
                 if let Some(response) = review(
                     json!({"registration":registration,"status":status}),
-                    status.release.is_none(),
+                    !game::installed(&registration.target, &status),
                 )? {
                     return Ok(response);
                 }

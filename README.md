@@ -12,13 +12,15 @@ See the [0.1.0 release notes](CHANGELOG.md) for the scope of the first release.
 
 ## Build and test
 
-Use Rust 1.95 and Cargo. The lockfile pins Backline `3bbb144` and
+Use Rust 1.95 and Cargo. The lockfile pins
+[Backline v0.2.0](https://github.com/tonewright/backline/releases/tag/v0.2.0) and
 [Prelude v0.1.0](https://github.com/tonewright/prelude/releases/tag/v0.1.0).
 Trusted native hosts can [select a verified development build and return to signed](docs/OVERTONE.md#development-evidence).
 The CLI and manager API remain signed-only. The inert vectors are a test-only dependency.
 For an offline build, run `cargo fetch --locked` while connected first.
-Use the same Backline pin for all writers sharing the store. Older builds
-do not honor reservations or understand development receipts.
+Upgrade all writers sharing the per-user store together before enabling
+format 3 development receipts. Backline v0.1.0 lacks registration reservations
+and cannot read development receipts.
 Import `stagehand::backline::prelude` to share the same launch types.
 Tests use disposable layouts and need no product checkout
 or signing credentials.

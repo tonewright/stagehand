@@ -286,7 +286,10 @@ impl Registry {
                 } else {
                     // Preflight checks the route, not the deployed files. Inspect
                     // the installed receipt without requiring a new catalog.
-                    if status.release.is_none() {
+                    if status.development.is_some() {
+                        return Err(Error::Blocked);
+                    }
+                    if !crate::game::installed(&registration.target, &status) {
                         return Ok(json!({"ready":false,"reason":"not_installed"}));
                     }
                     install.preflight(&profile.arguments)?;

@@ -246,7 +246,7 @@ impl Registry {
                 let mut value = Self::inspection(&install, &record, &status)?;
                 let state = if record.pending.is_some() || status.recovery_required {
                     "recovery_required"
-                } else if status.release.is_some() {
+                } else if status.origin().is_some() {
                     "installed"
                 } else {
                     "registered"
@@ -409,15 +409,20 @@ impl Registry {
         if status.recovery_required {
             return Err(Error::RecoveryRequired);
         }
+        let installed = match status.origin() {
+            Some(RuntimeOrigin::Signed(version)) => Some(version),
+            Some(RuntimeOrigin::Development(_)) => return Err(Error::Blocked),
+            None => None,
+        };
         let operation = match task {
             Task::Configure {} => None,
-            Task::Repair { .. } if status.release.is_some() => Some(Operation::Repair),
-            Task::Remove {} if status.release.is_some() => Some(Operation::Retire {
+            Task::Repair { .. } if installed.is_some() => Some(Operation::Repair),
+            Task::Remove {} if installed.is_some() => Some(Operation::Retire {
                 product: native::PROVIDER.into(),
             }),
             Task::Install { .. } | Task::Update { .. } => {
                 let version = release.as_ref().ok_or(Error::Stale)?.version();
-                if let Some(old) = &status.release {
+                if let Some(old) = &installed {
                     if matches!(task, Task::Install { .. }) && old != version {
                         return Err(Error::Setup("use update for a different version"));
                     }
@@ -463,7 +468,7 @@ impl Registry {
             } else {
                 let cp = native::checkpoint(r)?;
                 if r.deployment.as_ref().is_some_and(|p| p.changed) {
-                    if status.release.is_some() && matches!(task, Task::Install { .. }) {
+                    if installed.is_some() && matches!(task, Task::Install { .. }) {
                         return Err(Error::Blocked);
                     }
                     changed = true;

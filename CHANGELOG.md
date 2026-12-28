@@ -24,6 +24,10 @@ x64 and Linux x64. On Linux, supply an existing Proton prefix and guest user.
 
 ## Scope
 
+This build uses Backline 0.2.0 and Prelude 0.1.0. Update all writers sharing
+the user store before enabling format 3 development receipts. Existing
+signed receipts and registration IDs retain their meaning.
+
 Use one manager per directory. Fresh game-local installations use Standalone
 (ONE-WAY-IN). Stagehand refuses occupied runtime slots and preserves borrowed
 files, originals and libraries. It cannot adopt an existing product binding.

@@ -335,6 +335,23 @@ This exercises both games using inert outputs and simulated enrollment.
 It binds Play without starting a client, interrupts a signed return and
 recovers through the ordinary store after revocation.
 
+### Coordinated dependency update
+
+The Stagehand 0.1.0 candidate pins Backline v0.2.0
+(`810096cbb9878c1979416a9f7e4bfd178ac04c03`) and keeps Prelude v0.1.0
+(`418ceeac7d545e23ff9c85df0093d6e5827342af`). Rebuild the launcher,
+Timbre and every other writer using the shared store together. Rerun both
+native consumer fixtures before enabling format 3 development receipts.
+The host results below cover the earlier revision.
+
+Use the existing per-user store. Preserve signed floors, saved registration
+IDs and pending checkpoints. A game-local development receipt has an origin
+and no signed version. Check `status.origin()` before deciding a slot is
+vacant. Only trusted native hosts can select development or explicitly
+return to signed. Refresh live authority for development work. Recovery
+of a matching journal and reviewed signed return can proceed without the
+producer.
+
 ### Joint Windows fixture baseline
 
 Overtone reported passing host and linked application tests on these

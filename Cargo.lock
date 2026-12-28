@@ -10,8 +10,8 @@ checksum = "e9d4ee0d472d1cd2e28c97dfa124b3d8d992e10eb0a035f33f5d12e3a177ba3b"
 
 [[package]]
 name = "backline-deploy"
-version = "0.1.0"
-source = "git+https://github.com/tonewright/backline?rev=3bbb14402ca561dc62e5385c967e127164662345#3bbb14402ca561dc62e5385c967e127164662345"
+version = "0.2.0"
+source = "git+https://github.com/tonewright/backline?rev=810096cbb9878c1979416a9f7e4bfd178ac04c03#810096cbb9878c1979416a9f7e4bfd178ac04c03"
 dependencies = [
  "cap-fs-ext",
  "cap-std",
