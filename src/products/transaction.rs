@@ -184,7 +184,7 @@ impl ProductSet {
                 .all(|b| {
                     valid_digest(&b.sha256)
                         && b.size > 0
-                        && b.size <= LIMIT
+                        && b.size <= MAX_ARTIFACT_BYTES
                         && !b.version.is_empty()
                 })
             && self
@@ -488,9 +488,9 @@ impl Bin {
                 let path = self.package(&b.sha256);
                 if product == Product::Mcp && state.active.as_ref() == Some(b) && !regular(&path)? {
                     // A format 1 bin may have installed the verified file directly.
-                    b.check(&read(&self.root.join(ACTIVE), LIMIT)?)?;
+                    b.check(&read(&self.root.join(ACTIVE), MAX_ARTIFACT_BYTES)?)?;
                 } else {
-                    b.check(&read(&path, LIMIT)?)?;
+                    b.check(&read(&path, MAX_ARTIFACT_BYTES)?)?;
                 }
             }
         }
@@ -556,13 +556,13 @@ impl Bin {
         {
             let cache = self.package(&old.sha256);
             if !regular(&cache)? {
-                let bytes = read(&self.root.join(ACTIVE), LIMIT)?;
+                let bytes = read(&self.root.join(ACTIVE), MAX_ARTIFACT_BYTES)?;
                 old.check(&bytes)?;
                 staged(&self.root, &bytes)?
                     .persist_noclobber(cache)
                     .map_err(|e| e.error)?;
             } else {
-                old.check(&read(&cache, LIMIT)?)?;
+                old.check(&read(&cache, MAX_ARTIFACT_BYTES)?)?;
             }
         }
         let mut server = None;
@@ -578,7 +578,7 @@ impl Bin {
                 if !host.trusted(product, &path) {
                     return Err(Error::Untrusted);
                 }
-                let bytes = read(&path, LIMIT)?;
+                let bytes = read(&path, MAX_ARTIFACT_BYTES)?;
                 b.check(&bytes)?;
                 if product == Product::Mcp {
                     server = Some(staged(&self.root, &bytes)?);
@@ -606,7 +606,7 @@ impl Bin {
         if regular(&old)? {
             return Err(Error::Conflict);
         }
-        state.format = 2;
+        state.format = SUITE_STATE_FORMAT;
         let record = state.suite.get_or_insert_with(|| Record {
             format: 1,
             target: plan.inventory.target.clone(),
@@ -658,7 +658,7 @@ impl Bin {
                 let file = dir
                     .path()
                     .join(review.filename.as_ref().ok_or(Error::Conflict)?);
-                package.check(&read(&file, LIMIT)?)?;
+                package.check(&read(&file, MAX_ARTIFACT_BYTES)?)?;
                 // A surviving helper may still need the setup after a lost reply.
                 let cwd = dir.keep();
                 host.timbre(AppTask::Setup {
@@ -709,7 +709,7 @@ impl Bin {
         let old = self.root.join(backup(state.generation));
         let moved = regular(&old)?;
         let current = if regular(&active)? {
-            Some(read(&active, LIMIT)?)
+            Some(read(&active, MAX_ARTIFACT_BYTES)?)
         } else {
             None
         };
@@ -727,7 +727,7 @@ impl Bin {
                 .mcp
                 .as_ref()
                 .ok_or(Error::Conflict)?
-                .check(&read(&old, LIMIT)?)?;
+                .check(&read(&old, MAX_ARTIFACT_BYTES)?)?;
         }
         let landed = matches(&after.mcp) && moved == (swap && before.mcp.is_some());
         let installed = inventory.timbre.as_ref();

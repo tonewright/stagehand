@@ -217,7 +217,7 @@ impl Bin {
                 plan.runtime = Some(resolved);
             } else {
                 let file = row.installer(MACHINE).ok_or(release::Error::Incompatible)?;
-                if file.size > LIMIT {
+                if file.size > MAX_ARTIFACT_BYTES {
                     return Err(Error::Conflict);
                 }
                 let cached = self.package(&file.sha256);

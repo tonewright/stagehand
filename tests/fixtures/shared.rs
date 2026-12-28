@@ -26,6 +26,7 @@ impl Platform for Fixture {
     }
 }
 
+const INTERRUPTED: i32 = 42;
 const STOP: &str = "STAGEHAND_STOP_INSTALL";
 
 #[test]
@@ -164,7 +165,7 @@ fn signed_native_install_repair_and_retirement() {
         );
         native::apply(&home::store(), &selection, &saved, |progress| {
             if progress.completed == 1 {
-                std::process::exit(42);
+                std::process::exit(INTERRUPTED);
             }
             true
         })
@@ -575,7 +576,7 @@ fn signed_local_cycle(game: Game, products: &Bin) {
         .env(STOP, "1")
         .status()
         .unwrap();
-    assert_eq!(exit.code(), Some(42));
+    assert_eq!(exit.code(), Some(INTERRUPTED));
     let reopened = home::store();
     // The ordinary store can diagnose partial writes. Only the committed
     // receipt and matching checkpoint can authorize recovery.
@@ -785,6 +786,7 @@ fn signed_local_cycle(game: Game, products: &Bin) {
     if game == Game::Zzz {
         // Simulate an existing v1 ZZZ receipt in this disposable store only.
         // Its layout was implicit. A reviewed repair must preserve the format.
+        // The first 64 characters are the directory key. The rest is the binding epoch.
         let record = home::root()
             .join("backline")
             .join(format!("{}.json", &selection.id[..64]));

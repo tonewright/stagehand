@@ -1,11 +1,13 @@
 //! Consent bounds before Backline has a registration. No settings or slot writes here.
 use super::Location;
-use crate::{backline::*, digest, game, identity, revision};
+use crate::{backline::*, digest, game, identity, products::MAX_ARTIFACT_BYTES, revision};
 use serde::Serialize;
 use std::{
     io::{self, Read},
     path::{Path, PathBuf},
 };
+
+const MAX_SETTINGS_BYTES: u64 = 1024 * 1024;
 
 fn optional(path: &Path, limit: u64) -> Result<Option<Vec<u8>>> {
     match path.symlink_metadata() {
@@ -71,7 +73,7 @@ impl Paths {
             Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e.into()),
             _ => (),
         }
-        let bytes = optional(&dir.join("settings.ini"), 1024 * 1024)?;
+        let bytes = optional(&dir.join("settings.ini"), MAX_SETTINGS_BYTES)?;
         let mut paths = Self {
             evidence: revision(&(identity(&base)?, bytes.as_deref().map(digest)))?,
             install: mapped(&location.environment, &location.root)?,
@@ -159,7 +161,7 @@ pub(super) fn bounds(bin: &Path, release: &Release) -> Result<Vec<File>> {
         .iter()
         .map(|file| {
             let name = file.destination.clone();
-            let before = optional(&bin.join(&name), 512 * 1024 * 1024)?
+            let before = optional(&bin.join(&name), MAX_ARTIFACT_BYTES)?
                 .as_deref()
                 .map(digest);
             let action = match before.as_deref() {

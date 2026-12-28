@@ -93,7 +93,8 @@ pub(super) fn check_image(actual: Option<&AppImage>, destination: Option<&AppIma
         if !app.executable.is_absolute() {
             return Err(Error::Conflict);
         }
-        app.build.check(&read(&app.executable, LIMIT)?)?;
+        app.build
+            .check(&read(&app.executable, MAX_ARTIFACT_BYTES)?)?;
     } else if let Some(expected) = destination
         && regular(&expected.executable)?
     {
@@ -232,7 +233,7 @@ impl Bin {
         if !host.trusted(Product::Timbre, &path) {
             return Err(Error::Untrusted);
         }
-        package.check(&read(&path, LIMIT)?)?;
+        package.check(&read(&path, MAX_ARTIFACT_BYTES)?)?;
         Ok(dir)
     }
 }

@@ -14,6 +14,8 @@ use std::{
     process::ExitCode,
 };
 
+const MAX_REQUEST_BYTES: usize = 64 * 1024;
+
 #[derive(Deserialize)]
 #[serde(tag = "command", rename_all = "snake_case", deny_unknown_fields)]
 enum Request {
@@ -65,8 +67,10 @@ fn existing_store(path: PathBuf) -> backline::Result<Deployment> {
 fn run() -> backline::Result<Value> {
     use backline::Error;
     let mut bytes = Vec::new();
-    io::stdin().take(65537).read_to_end(&mut bytes)?;
-    if bytes.len() > 65536 {
+    io::stdin()
+        .take(MAX_REQUEST_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() > MAX_REQUEST_BYTES {
         return Err(Error::Record);
     }
     let mut args = std::env::args_os().skip(1);

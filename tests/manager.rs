@@ -79,6 +79,9 @@ fn fresh_locations_have_no_implicit_authority() {
         environment: Environment::Windows,
     };
     assert!(Manager::new("", location.clone()).is_err());
+    let longest = "a".repeat(128);
+    assert!(Manager::new(&longest, location.clone()).is_ok());
+    assert!(Manager::new(format!("{longest}a"), location.clone()).is_err());
     let manager = Manager::new("manager.one", location).unwrap();
     assert!(manager.status().is_err());
     assert!(manager.plan(Task::Remove {}).is_err());
@@ -229,7 +232,8 @@ fn signed_download_and_cached_apply() {
                 mirror(url)
             })
             .unwrap();
-        // Both games share the verified blobs.
+        // Both fetch the index and signature. Only the first fetches the
+        // runtime, settings schema and compiler archive shared by both games.
         assert_eq!(calls.len(), if i == 0 { 5 } else { 2 }, "{calls:?}");
         assert!(plan.ready && plan.changed);
         assert_eq!(plan.apply().unwrap()["changed"], true);

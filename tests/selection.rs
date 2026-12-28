@@ -45,7 +45,7 @@ fn helper_accepts_no_caller_key_and_leaves_untrusted_input_untouched() {
     assert_eq!(call(invalid)["error"], "record_invalid");
     assert_eq!(fs::read_to_string(index).unwrap(), text);
     assert_eq!(dir.path().read_dir().unwrap().count(), 2);
-    fs::write(sig, "a".repeat(513)).unwrap();
+    fs::write(sig, "a".repeat(stagehand::release::MAX_SIGNATURE_BYTES + 1)).unwrap();
     assert_eq!(call(request.clone())["error"], "record_invalid");
     request["key"] = json!("untrusted");
     assert_eq!(call(request)["error"], "record_invalid");

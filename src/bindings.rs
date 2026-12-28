@@ -17,6 +17,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+const MAX_BINDING_RECORD_BYTES: usize = 128 * 1024;
+
 /// Exact game root and runtime environment, including the selected Proton user.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -312,8 +314,9 @@ impl Registry {
             Err(Error::Io(e)) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
             result => result?,
         };
-        file.take(131073).read_to_end(&mut bytes)?;
-        if bytes.len() > 131072 {
+        file.take(MAX_BINDING_RECORD_BYTES as u64 + 1)
+            .read_to_end(&mut bytes)?;
+        if bytes.len() > MAX_BINDING_RECORD_BYTES {
             return Err(Error::Record);
         }
         let (record, hash): (T, String) =
@@ -331,7 +334,7 @@ impl Registry {
         fresh: bool,
     ) -> Result<()> {
         let bytes = serde_json::to_vec(&(record, revision(record)?)).map_err(|_| Error::Record)?;
-        if bytes.len() > 131072 {
+        if bytes.len() > MAX_BINDING_RECORD_BYTES {
             return Err(Error::Record);
         }
         let mut file = tempfile::NamedTempFile::new_in(&self.path)?;

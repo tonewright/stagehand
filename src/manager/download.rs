@@ -1,6 +1,9 @@
 //! Transport only. Backline selects destinations, pins the extracted compiler
 //! and checks every object before publishing it in its content cache.
-use crate::backline::*;
+use crate::{
+    backline::*,
+    release::{MAX_INDEX_BYTES, MAX_SIGNATURE_BYTES},
+};
 use std::{
     fs::File,
     io::{self, Read},
@@ -11,14 +14,16 @@ use tempfile::TempDir;
 
 const INDEX: &str =
     "https://github.com/tonewright/overtone-releases/releases/latest/download/index.toml";
+const MAX_REDIRECTS: u32 = 5;
+const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(300);
 const ZIP_LIMIT: u64 = 256 << 20;
 const MEMBER_LIMIT: u64 = 128 << 20;
 
 pub(super) fn https(url: &str) -> Result<Box<dyn Read>> {
     let config = ureq::Agent::config_builder()
         .https_only(true)
-        .max_redirects(5)
-        .timeout_global(Some(Duration::from_secs(300)))
+        .max_redirects(MAX_REDIRECTS)
+        .timeout_global(Some(DOWNLOAD_TIMEOUT))
         .build();
     let response = ureq::Agent::new_with_config(config)
         .get(url)
@@ -96,9 +101,9 @@ fn member_index<R: Read + io::Seek>(archive: &zip::ZipArchive<R>, member: &str) 
 
 pub(super) fn index(fetch: &mut impl FnMut(&str) -> Result<Box<dyn Read>>) -> Result<TempDir> {
     let dir = tempfile::tempdir()?;
-    for (suffix, limit) in [("", 16 << 20), (".sig", 512)] {
+    for (suffix, limit) in [("", MAX_INDEX_BYTES), (".sig", MAX_SIGNATURE_BYTES)] {
         let file = File::create_new(dir.path().join(format!("index.toml{suffix}")))?;
-        copy(fetch(&format!("{INDEX}{suffix}"))?, &file, limit)?;
+        copy(fetch(&format!("{INDEX}{suffix}"))?, &file, limit as u64)?;
     }
     Ok(dir)
 }

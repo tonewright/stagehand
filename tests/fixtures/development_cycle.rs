@@ -59,7 +59,7 @@ fn authorized_build_play_and_signed_return() {
             &saved,
             |step| {
                 if step.completed == 1 {
-                    std::process::exit(42);
+                    std::process::exit(INTERRUPTED);
                 }
                 true
             },
@@ -350,7 +350,7 @@ fn cycle(game: Game, signed: &Path) {
         .env(INTERRUPT, id)
         .status()
         .unwrap();
-    assert_eq!(exit.code(), Some(42));
+    assert_eq!(exit.code(), Some(INTERRUPTED));
     {
         let desktop = native::Bindings::open_user().unwrap();
         assert!(matches!(desktop.bindings(), Err(Error::RecoveryRequired)));

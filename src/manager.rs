@@ -127,9 +127,11 @@ enum Request {
     },
 }
 
+const MAX_MANAGER_ID_BYTES: usize = 128;
+
 fn validate(manager: &str) -> Result<()> {
     if manager.is_empty()
-        || manager.len() > 128
+        || manager.len() > MAX_MANAGER_ID_BYTES
         || !manager
             .bytes()
             .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))

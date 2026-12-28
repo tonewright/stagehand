@@ -4,7 +4,7 @@ use super::download;
 use crate::{
     backline::*,
     products::{MACHINE, match_runtime},
-    release::{Catalog, Error as IndexError, Stamp},
+    release::{Catalog, Error as IndexError, MAX_INDEX_BYTES, MAX_SIGNATURE_BYTES, Stamp},
 };
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -45,8 +45,8 @@ fn read(path: &Path, limit: u64) -> Result<Vec<u8>> {
 
 /// Verify the detached index without accepting it into a deployment store.
 pub fn catalog(dir: &Path, floors: &[Stamp]) -> Result<Catalog> {
-    let bytes = read(&dir.join("index.toml"), 16 * 1024 * 1024)?;
-    let signature = read(&dir.join("index.toml.sig"), 512)?;
+    let bytes = read(&dir.join("index.toml"), MAX_INDEX_BYTES as u64)?;
+    let signature = read(&dir.join("index.toml.sig"), MAX_SIGNATURE_BYTES as u64)?;
     Catalog::verify(
         &bytes,
         std::str::from_utf8(&signature).map_err(|_| Error::Record)?,

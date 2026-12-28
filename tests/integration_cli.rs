@@ -89,7 +89,12 @@ fn handshake_and_malformed_requests_never_touch_the_store() {
     ] {
         assert_eq!(exchange(input.as_bytes())["error"], "record_invalid");
     }
-    assert_eq!(exchange(&vec![b' '; 65537])["error"], "record_invalid");
+    // A valid request at the documented 64 KiB limit must not be silently truncated above it.
+    let mut bytes = br#"{"version":1,"manager":"f","request":{"command":"capabilities"}}"#.to_vec();
+    bytes.resize(64 * 1024, b' ');
+    assert_eq!(exchange(&bytes)["result"], caps);
+    bytes.push(b' ');
+    assert_eq!(exchange(&bytes)["error"], "record_invalid");
     assert!(!home::root().join("backline").exists());
 }
 

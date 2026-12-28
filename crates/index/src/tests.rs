@@ -44,6 +44,18 @@ fn read(text: &str, floors: &[Stamp]) -> Result<Catalog, Error> {
 }
 
 #[test]
+fn kept_signature_must_end_within_the_limit() {
+    let line = "a".repeat(MAX_SIGNATURE_BYTES);
+    let at_limit = format!("{line}\nindex");
+    assert_eq!(
+        split_kept(at_limit.as_bytes()).unwrap(),
+        (b"index".as_slice(), line.as_str())
+    );
+    let over = format!("{line}a\nindex");
+    assert_eq!(split_kept(over.as_bytes()).unwrap_err(), Error::Format);
+}
+
+#[test]
 fn signed_input_expiry_and_artifacts() {
     let text = document(&row("mcp", 1, ""));
     let (sig, keys) = sign(&text);
