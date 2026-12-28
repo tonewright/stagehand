@@ -7,7 +7,7 @@ test -f "$1" && test -x "$1" || { echo "Expected the pilot test executable" >&2;
 manager=()
 if [[ ${2-} == --manager ]]; then
   manager=(--ro-bind "$PWD/target/debug/stagehand" /stagehand
-    --ro-bind "$PWD/python" /libpy
+    --ro-bind "$PWD/examples/stagehand.py" /stagehand.py
     --ro-bind "$PWD/target/copy-review/signed" /signed
     --ro-bind "$PWD/tests/fixtures/proton_manager.py" /check.py)
 fi
@@ -32,7 +32,7 @@ tar -xzf /runner.tar.gz --strip-components=1 -C "$HOME/runner"
 timeout 240 xvfb-run -a bash -ec '
     "$HOME/runner/proton" run cmd.exe /c echo ready
     if test -f /check.py; then
-        PYTHONPATH=/libpy XDG_STATE_HOME="$HOME" python3 -B /check.py
+        XDG_STATE_HOME="$HOME" python3 -B /check.py
     fi
     /pilot --ignored --exact proton::wuwa_handoff proton::cooperating_client --test-threads=1 --nocapture
 '

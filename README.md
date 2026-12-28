@@ -7,7 +7,7 @@ See [How Overtone uses the three libraries](docs/OVERTONE.md) for the intended p
 The launcher and Timbre can share [native provider bindings](docs/OVERTONE.md#shared-native-bindings) across settings homes. Third-party managers use the separate [integration API](docs/INTEGRATION.md).
 
 Building a mod manager? Start with the [manager API](docs/MANAGER-API.md).
-The Rust library, JSON helper and dependency-free Python client share one workflow.
+Use the Rust API directly or call the versioned JSON CLI from any language.
 
 ## Build and test
 
@@ -34,34 +34,25 @@ cargo clippy --workspace --locked --all-targets -- -D warnings
 
 ## Integrate a mod manager or runner
 
-With [stagehand.py](python/stagehand.py) on your import path, supply the
-trusted CLI's absolute path and an existing disposable layout.
+Use [`manager::Manager`](src/manager.rs) in Rust or run `stagehand integration`
+as the player. Both use the same signed installation and recovery workflow.
+The CLI reads one JSON request from stdin and writes one reply to stdout.
+Start with a capability check that leaves the store untouched.
 
-```python
-from stagehand import Stagehand
-
-stage = Stagehand(binary=exe, manager="org.example.manager")
-game = stage.game("wuwa", root=game_root)
-result = game.install(library=mods, confirm=False)
+```json
+{"version":1,"manager":"org.example.manager","request":{"command":"capabilities"}}
 ```
 
-Install and update fetch the official signed release by default. For offline
-use, pass `source=signed_files` with a local directory. Repair uses the
-cache unless you request a source. Use `confirm=show_review` for one
-decision in your own UI. See the
-[quickstart](docs/MANAGER-API.md) for ZZZ, Proton, release selection,
-separate plan/apply and interruption handling.
+For WuWa and ZZZ, follow the [installation quickstart](docs/MANAGER-API.md).
+Preview a change, then apply its exact revision. The manager decides whether
+to prompt. Stagehand can fetch the official signed runtime or use a detached
+offline directory. It never starts the game. Existing runners can use the
+[runner protocol](docs/INTEGRATION.md#proton-anime-and-other-runners).
 
-Use [`stagehand integration`](docs/INTEGRATION.md) for a third-party manager
-or an existing runner such as Proton-Anime. The manager can install, update,
-repair or remove a signed Overtone runtime and point it at an existing mod
-library without starting a game. The runner can request one continuation
-and observe the client. Backline is the Rust deployment library.
-
-Try `python examples/integration.py target/debug/stagehand deploy` after
-building. Append `.exe` to the binary path on Windows. The example uses
-only disposable files. See the [fixture commands](docs/INTEGRATION.md#fixtures)
-for both runner modes and the signed release check.
+The [Python reference example](examples/stagehand.py) shows how a manager
+can wrap the protocol. Python is optional and the example has no separate
+package or compatibility guarantee. Try the [disposable examples](docs/INTEGRATION.md#fixtures)
+from the source checkout.
 
 ## Inspect and plan
 

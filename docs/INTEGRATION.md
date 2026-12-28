@@ -168,6 +168,8 @@ from a missing reply. Preserve stale and unsupported state for investigation.
 
 ## Fixtures
 
+The Python scripts are reference implementations of the CLI protocol.
+Use Python 3.10+ for these examples. The CLI itself has no Python dependency.
 Run from the checkout after `cargo build --locked`. Use `python` and append
 `.exe` on Windows. Run the examples sequentially.
 

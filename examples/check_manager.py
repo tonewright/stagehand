@@ -10,8 +10,6 @@ import time
 from unittest.mock import patch
 
 from integration import Manager, environment
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "python"))
 from stagehand import Stagehand, StagehandError
 
 
@@ -45,7 +43,7 @@ def interrupt(exe, base, dest, revision, location, task):
 def test(base, name, exe, source):
     env = environment(base)
     proton = {k: v for k, v in env.items() if k != "kind"}
-    sdk = Stagehand(exe, manager="example-manager")
+    client = Stagehand(exe, manager="example-manager")
     root = base / name
     root.mkdir()
     dest = root
@@ -72,7 +70,7 @@ def test(base, name, exe, source):
     original = f"[Game.{name}]\nOrganize=1\nLibrary=old\nOther=private-value\n".encode()
     prefs.write_bytes(original)
 
-    game = sdk.game(name, root=root, **proton)
+    game = client.game(name, root=root, **proton)
     # Verify the Python defaults without sending a network request. The Rust
     # suite exercises the same official requests with an offline mirror.
     with patch.object(Stagehand, "_call", return_value=dict(
@@ -90,7 +88,7 @@ def test(base, name, exe, source):
         else:
             raise AssertionError("invalid policy triggered a download")
     assert game.status()["state"] == "unregistered"
-    assert len(sdk.discover(name, manual=[str(root)])["candidates"]) == 1
+    assert len(client.discover(name, manual=[str(root)])["candidates"]) == 1
     options = dict(source=source, library=lib)
     for bad in ({}, {"confirm": True}, {"confirm": None}):
         try:

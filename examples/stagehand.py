@@ -1,4 +1,7 @@
-"""Stagehand manager client for Python 3.10+. See docs/MANAGER-API.md.
+"""Reference implementation of the Stagehand v1 workflow for Python 3.10+.
+
+Adapt this example to your manager. The JSON protocol is documented in
+docs/MANAGER-API.md and docs/INTEGRATION.md.
 
 Use an absolute, trusted Stagehand executable. Install and update default to
 the official signed feed. Supply a directory for completely offline use.
