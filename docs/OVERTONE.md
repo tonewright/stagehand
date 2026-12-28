@@ -118,14 +118,18 @@ let (registered, status) =
     Bindings::open_user()?.registration_status(&target, &snapshot)?;
 ```
 
-Compare the complete target, ID, `directory_identity`, view and binding
-set with the host's saved evidence. Stop on any mismatch. The same fresh
-process snapshot can serve multiple status reads.
+Keep the registration, generation and runtime origin from the idle review.
+After reserving Play and before consuming the token, compare the complete
+target, ID, `directory_identity`, view and ordered binding IDs with
+`registered`. Compare the reviewed generation and exact runtime origin
+with `status.generation` and `status.origin()`. Stop on any mismatch.
+Cancel only a reservation known to be unused.
 
 Activity can reflect another binding for the same game. Status does not
 inspect the installed bytes, observe a session, release a hold or grant
 a lease. Even if the client is missing and status fails, use the saved
-binding ID and session for `observe_with_snapshot`.
+binding ID and session for `observe_with_snapshot`. An `Unknown` result
+leaves the hold in place. Never repeat dispatch to resolve uncertainty.
 Use `open_binding` and an idle review before any deployment or new Play.
 
 ### Recover with the current inventory
@@ -307,7 +311,7 @@ Both callers use the same Stagehand and Backline versions.
 
 | Repository | Tested commit |
 | --- | --- |
-| Overtone | `5f78e390f2a619309f1d9cffe56b4a7689858056` |
+| Overtone | `175fbd7ab13fb2199206d63ee30bd980236bea0f` |
 | Stagehand | `40ecb5acb6837c5d023345bc75617ea1fffa50d9` |
 | Backline | `3bbb14402ca561dc62e5385c967e127164662345` |
 | Prelude | `418ceeac7d545e23ff9c85df0093d6e5827342af` |
@@ -317,6 +321,11 @@ lifecycle cases used both the portable generations and retained `fast`
 worktree outputs. They exercised selection, repair, revocation during a
 Play reservation and session recovery. Only the two positive controls
 reached legacy paths.
+
+Both callers rejected a stale view, binding list or generation during a
+manual Play hold. Hiding the fixture client after dispatch prevented
+registration verification. Observation with the saved binding and
+session returned `Unknown` and preserved the exact hold revision.
 
 Each lifecycle restarted the host twice with the producer home and
 enrollment unavailable. All 16 child processes passed.
