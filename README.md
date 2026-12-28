@@ -1,20 +1,58 @@
 # Stagehand
 
-A shared Rust library and small JSON helper for Overtone and Timbre setup, updates, rollback, recovery and removal. Development only. Use inert disposable layouts. No live installation has been migrated.
+A shared Rust library and local JSON CLI for Overtone and Timbre setup, updates, rollback, recovery and removal. Development only. Use inert disposable layouts. No live installation has been migrated.
 
 See [How Overtone uses the three libraries](docs/OVERTONE.md) for the intended product integration, current gaps and installation defaults.
 
-The [proposed mod manager API](docs/MANAGER-API.md) describes interactive and unattended installation with the same checks.
+The launcher and Timbre can share [native provider bindings](docs/OVERTONE.md#shared-native-bindings) across settings homes. Third-party managers use the separate [integration API](docs/INTEGRATION.md).
+
+Building a mod manager? Start with the [manager API](docs/MANAGER-API.md).
+Use the Rust API directly or call the versioned JSON CLI from any language.
 
 ## Build and test
 
-Use Rust 1.95 and Cargo. The lockfile pins Backline and its Prelude dependency. No product checkout, installed app or signing credentials are required. The current Git revisions are local to the upstream development branches. Until they are published, a cold Cargo cache needs access to those exact commits. In this workspace the populated Windows cache is under `target/cargo-home` and the Linux cache under `target/lscratch/cargo`. Set `CARGO_HOME` to the corresponding absolute path for offline builds.
+Use Rust 1.95 and Cargo. This local branch pins Backline `3bbb144` and
+[Prelude v0.1.0](https://github.com/tonewright/prelude/releases/tag/v0.1.0).
+Trusted native hosts can [select a verified development build and return to signed](docs/OVERTONE.md#development-evidence).
+The CLI and manager API remain signed-only. The inert vectors are a test-only dependency.
+The Backline commit must already be in the local Cargo Git cache for offline builds.
+Use the same Backline pin for all writers sharing the store. Older builds
+do not honor reservations or understand development receipts.
+Import `stagehand::backline::prelude` to share the same launch types.
+Tests use disposable layouts and need no product checkout
+or signing credentials.
+
+On WSL, run the suite from the Linux filesystem. Some fixtures use the
+checkout's `target` directory even when Cargo builds elsewhere. Windows
+process checks can block deployment tests while a matching game runs.
 
 ```sh
 cargo build --locked
 cargo test --workspace --locked
 cargo clippy --workspace --locked --all-targets -- -D warnings
 ```
+
+## Integrate a mod manager or runner
+
+Use [`manager::Manager`](src/manager.rs) in Rust or run `stagehand integration`
+as the player. Both use the same signed installation and recovery workflow.
+The CLI reads one JSON request from stdin and writes one reply to stdout.
+Start with a capability check that leaves the store untouched.
+
+```json
+{"version":1,"manager":"org.example.manager","request":{"command":"capabilities"}}
+```
+
+For WuWa and ZZZ, follow the [installation quickstart](docs/MANAGER-API.md).
+Preview a change, then apply its exact revision. The manager decides whether
+to prompt. Stagehand can fetch the official signed runtime or use a detached
+offline directory. It never starts the game. Existing runners can use the
+[runner protocol](docs/INTEGRATION.md#proton-anime-and-other-runners).
+
+The [Python reference example](examples/stagehand.py) shows how a manager
+can wrap the protocol. Python is optional and the example has no separate
+package or compatibility guarantee. Try the [disposable examples](docs/INTEGRATION.md#fixtures)
+from the source checkout.
 
 ## Inspect and plan
 
@@ -32,17 +70,28 @@ The [Windows copy test](docs/COPY-TEST.md) checks refusal of existing occupants,
 
 The [Proton fixtures](docs/PROTON.md) exercise a WuWa-shaped starter and delayed client, plus approval, cancellation, lost replies and companion visibility across release changes in Backline Example. The normal build uses guarded registration reads and bound launches.
 
-The CLI reads one JSON request from stdin (up to 64 KiB), emits one versioned result or error on stdout and exits nonzero on failure. For example, from a scratch folder containing an inert layout, pipe this request to the built helper.
+With no arguments the read-only CLI reads one JSON request from stdin (up to 64 KiB), emits one versioned result or error on stdout and exits nonzero on failure. For example, from a scratch folder containing an inert layout, pipe this request to the built helper.
 
 ```json
 {"version":1,"command":"discover","game":"wuwa","sources":{"manual":["./fixture"]}}
 ```
 
-Use `wuwa` or `zzz`. The library's `discovery::Sources` accepts a recorded root, manual folders, individual Kuro and Epic records on Windows, resolved HoYoPlay paths, Steam roots and named-folder containers. It never searches the machine implicitly or persists a choice. For registered or mixed sources pass the absolute existing Backline fixture `store` to `discover`. This holds discovery and binding leases and returns the binding IDs per physical directory. Without a store, discovery is for unregistered candidates only and `bindings` is null. A refused guard never triggers an unguarded retry.
+Use `wuwa` or `zzz`. The library's `discovery::Sources` accepts a recorded root,
+manual folders, individual Kuro and Epic records on Windows, resolved HoYoPlay
+paths, Steam roots and named-folder containers. Stagehand checks only supplied
+sources and never persists a choice. Recorded roots must match exactly. Manual
+folders can contain one matching child.
+
+For registered or mixed sources pass the absolute path of the existing Backline
+store to `discover`. WuWa and ZZZ require the shared user store. In tests use
+[an isolated home](tests/fixtures/home.rs) with `Deployment::open_user()`.
+Discovery holds leases through grouping and returns binding IDs per physical
+directory. A refused lease stops that lookup. Without a store, discovery is for
+unregistered candidates only and `bindings` is null.
 
 Each physical result keeps its verified Steam routes in `steam`. Save the chosen route's `identity` and resolve it with `Survey::steam_route` on a fresh survey from trusted sources. A changed or missing app, library, destination or default prefix identity invalidates that choice. `steam_folder_hint` alone supplies no launch route. Actual Steam options and prefix mappings still require independent checks.
 
-For registered native or Proton fixtures, `game::inspect`, `plan` and `recheck` take a caller-opened Backline store and a selection. The matching CLI command is `review` with version 1, an absolute existing fixture `store`, `selection` (Backline id, target, owner and users by binding ID), `operation` and optional previous `revision`. Backline may create lock files in its store. These calls never register, stage, write settings, start a process or change a game or library. Successful review can report blockers. There is no game apply command.
+For registered native or Proton fixtures, `game::inspect`, `plan` and `recheck` take a caller-opened Backline store and a selection. The matching CLI command is `review` with version 1, an absolute existing fixture `store`, `selection` (Backline id, target, owner and users by binding ID), `operation` and optional previous `revision`. Backline may create lock files in its store. These calls never register, stage, write settings, start a process or change a game or library. Successful review can report blockers. Use the separate integration mode for approved changes to its own registrations.
 
 Game actions are `inspect`, `install` or `ensure` with a release, `repair` and `retire` with a product. Use `Operation::install(release)` or `{"action":"install","release":"26.1224.0"}` for fresh Standalone and `ensure` for an existing receipt. Check the returned bindings, blockers and ordered steps. Ready explicit WuWa and ZZZ plans include both file inventories under `deployment.local`. The shared [native checkpoint](src/native.rs) requires these inventories. Use `cargo test --locked --test parity signed_native -- --ignored` with the [signed fixture](docs/ONE-WAY-IN.md#reproduction) to exercise interruption, repair and removal for both games in one updater bin.
 

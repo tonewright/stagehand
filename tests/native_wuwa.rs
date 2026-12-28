@@ -472,6 +472,7 @@ fn unsupported_prior_state_is_preserved_and_refused() {
         return;
     }
     let lab = Lab::new();
+    // The first 64 characters are the directory key. The rest is the binding epoch.
     let path = home::root()
         .join("backline")
         .join(format!("{}.json", &lab.current.id[..64]));

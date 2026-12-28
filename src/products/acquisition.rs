@@ -57,7 +57,7 @@ pub struct Staged {
     pub runtime: Option<backline::Release>,
 }
 
-pub(super) fn match_runtime(row: &release::Release, result: &backline::Release) -> Result<()> {
+pub(crate) fn match_runtime(row: &release::Release, result: &backline::Release) -> Result<()> {
     if result.layout() != Some(RuntimeLayout::Standalone) || result.version() != row.version {
         return Err(Error::Stale);
     }
@@ -83,6 +83,48 @@ pub(super) fn stamp(catalog: &backline::AcceptedCatalog) -> Stamp {
     Stamp {
         sequence: catalog.sequence(),
         digest: catalog.digest().to_owned(),
+    }
+}
+
+impl State {
+    pub(super) fn constrain_products(
+        &self,
+        request: &Request,
+        index: &Catalog,
+        installed: &mut BTreeMap<Product, Installed>,
+        pinned: &mut Contracts,
+    ) -> Result<()> {
+        self.constrain(request, index, installed, pinned)?;
+        if let Some(active) = &self.active {
+            if request.priority.contains(&Product::Mcp) {
+                if let Some(existing) = installed.get(&Product::Mcp)
+                    && !matches!(existing, Installed::Release { version } if version == &active.version)
+                {
+                    return Err(Error::Stale);
+                }
+                installed.insert(
+                    Product::Mcp,
+                    Installed::Release {
+                        version: active.version.clone(),
+                    },
+                );
+            } else {
+                let active_row = index
+                    .releases()
+                    .find(|row| {
+                        row.product == Product::Mcp
+                            && row.version == active.version
+                            && row.agrees(pinned)
+                            && row.installer(MACHINE).is_some_and(|f| {
+                                f.size == active.size
+                                    && f.sha256.eq_ignore_ascii_case(&active.sha256)
+                            })
+                    })
+                    .ok_or(release::Error::Incompatible)?;
+                pinned.extend(active_row.contracts.clone());
+            }
+        }
+        Ok(())
     }
 }
 
@@ -133,36 +175,7 @@ impl Bin {
         let index = self.catalog(&state, &request.floors)?;
         let mut installed = request.installed.clone();
         let mut pinned = request.pinned.clone();
-        state.constrain(request, &index, &mut installed, &mut pinned)?;
-        if let Some(active) = &state.active {
-            if request.priority.contains(&Product::Mcp) {
-                if let Some(existing) = installed.get(&Product::Mcp)
-                    && !matches!(existing, Installed::Release { version } if version == &active.version)
-                {
-                    return Err(Error::Stale);
-                }
-                installed.insert(
-                    Product::Mcp,
-                    Installed::Release {
-                        version: active.version.clone(),
-                    },
-                );
-            } else {
-                let active_row = index
-                    .releases()
-                    .find(|row| {
-                        row.product == Product::Mcp
-                            && row.version == active.version
-                            && row.agrees(&pinned)
-                            && row.installer(MACHINE).is_some_and(|f| {
-                                f.size == active.size
-                                    && f.sha256.eq_ignore_ascii_case(&active.sha256)
-                            })
-                    })
-                    .ok_or(release::Error::Incompatible)?;
-                pinned.extend(active_row.contracts.clone());
-            }
-        }
+        state.constrain_products(request, &index, &mut installed, &mut pinned)?;
         let rows = index.select_update(&request.priority, MACHINE, &pinned, &installed)?;
         let mut plan = Acquisition {
             stamp: index.stamp().clone(),
@@ -204,7 +217,7 @@ impl Bin {
                 plan.runtime = Some(resolved);
             } else {
                 let file = row.installer(MACHINE).ok_or(release::Error::Incompatible)?;
-                if file.size > LIMIT {
+                if file.size > MAX_ARTIFACT_BYTES {
                     return Err(Error::Conflict);
                 }
                 let cached = self.package(&file.sha256);
@@ -246,6 +259,17 @@ impl Bin {
         current: &game::Selection,
     ) -> Result<game::Review> {
         let _writer = self.writer.try_lock().map_err(|_| Error::Busy)?;
+        self.signed_review(request, store, approved, current, false)
+    }
+
+    pub(super) fn signed_review(
+        &self,
+        request: &Request,
+        store: &Deployment,
+        approved: &str,
+        current: &game::Selection,
+        returning: bool,
+    ) -> Result<game::Review> {
         let plan = self.resolve_locked(request, Some(store))?;
         let target = request.runtime.ok_or(Error::Conflict)?;
         let runtime = plan.runtime.ok_or(Error::Conflict)?;
@@ -269,6 +293,7 @@ impl Bin {
             return Err(Error::Stale);
         }
         let (operation, previous) = match request.installed.get(&Product::Runtime) {
+            None if returning => (Operation::ReturnToSigned { release }, None),
             None => (Operation::install(release), None),
             Some(Installed::Release { version }) => {
                 (Operation::Ensure { release }, Some(version.as_str()))
@@ -277,7 +302,9 @@ impl Bin {
         };
         let review = game::plan(store, current, operation)?;
         if review.status.release.as_deref() != previous
-            || review.status.layout != previous.map(|_| RuntimeLayout::Standalone)
+            || review.status.development.is_some() != returning
+            || review.status.layout
+                != (returning || previous.is_some()).then_some(RuntimeLayout::Standalone)
             || self
                 .observe_locked(store, &request.floors)?
                 .as_ref()

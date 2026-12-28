@@ -1,12 +1,17 @@
 # ONE-WAY-IN
 
-Both WuWa and ZZZ use signed Standalone. Backline installs
+Both WuWa and ZZZ use Standalone. Signed releases are the default.
+Trusted native hosts can explicitly select an [enrolled development
+build](OVERTONE.md#development-evidence) through the same deployment owner.
+Backline installs
 `overtone-d3d12-runtime.dll` as `d3d12.dll`, handles the pinned compiler
 and checks the settings schema according to the game description. It
 installs no DXGI or startup DLL. The [host](OVERTONE.md#direct-switch-for-both-games)
 must route all game writes through Stagehand and one Backline user store.
 
 ## Review and apply
+
+These steps use the signed release path.
 
 1. Open `Deployment::open_user()`. Check product transactions and outstanding
    starts. Use guarded discovery and verify the target, actual directory
@@ -61,6 +66,27 @@ Recreate approvals from a new review. The checkpoint now records expected
 owned files explicitly. Do not convert an old approval or discard pending
 work. Product package rollback
 and recovery of an interrupted write remain separate from game layout changes.
+
+## Removing several managed games
+
+The host owns the complete reference inventory. Keep registered folders
+separate from active product references. Recheck the aggregate removal
+revision after consent and use `report.reviewed(binding_id)` to take the
+exact review for that binding. Persist its native checkpoint before apply.
+
+After each commit or lost reply, refresh the inventory under the host
+lock. If it still lists the completed binding, derive the remaining request
+with `request.after_retirement(&store, binding_id, &checkpoint)`. This
+requires the matching product, exclusive binding, committed revision,
+generation and restored files. An empty registration alone proves nothing.
+Keep the checkpoint until the host durably records the completed step.
+
+Review the remaining request with a fresh revision. Repeat the inventory
+and checkpoint checks before the next write. Stop on uncertainty or drift.
+Neither method unregisters a folder, changes the host's records, authorizes
+another removal or cleans up libraries. Shared bindings still follow the
+detach flow. The signed `signed_retire_` fixtures cover both orders with
+two active deployments, a process restart and drift in the second game.
 
 ## Reproduction
 

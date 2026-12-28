@@ -213,7 +213,7 @@ impl Pilot {
         if prefix.host(&reply_dir)? != self.base {
             return Err(Error::Stale);
         }
-        let selection = prelude::Target::proton(layout, prefix.clone());
+        let selection = prelude::LaunchTarget::proton(layout, prefix.clone());
         let mut launch = Launch::via(selection, &route.runner.path)
             .current_dir(&self.base)
             .env("UMU_ID", "umu-0")

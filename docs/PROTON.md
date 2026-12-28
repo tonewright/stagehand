@@ -1,5 +1,8 @@
 # Single-client and delayed-client Proton proofs
 
+For the public runner interface see [Proton-Anime and other runners](INTEGRATION.md#proton-anime-and-other-runners).
+The tests below exercise process and prefix behavior separately.
+
 This test exercises a ZZZ-shaped launch with one Windows executable in the
 installation root and the required `-force-d3d12` argument. Two fixtures keep the
 trust boundary explicit.
@@ -109,6 +112,15 @@ the test executable printed by the first command as the argument to the second.
 cargo test --locked --test pilot --no-run
 bash tests/fixtures/proton.sh "$PILOT_BINARY"
 ```
+
+For both game-local manager workflows in the same freshly initialized
+UMU prefix, also supply the detached [signed fixture](ONE-WAY-IN.md#reproduction).
+Build the Linux CLI with `cargo build --locked --offline`, then run
+`bash tests/fixtures/proton.sh "$PILOT_BINARY" --manager`. The wrapper
+mounts the signed inputs read-only and runs install, unchanged update,
+repair and removal on two inert layouts. No game or signed DLL runs.
+The two ignored pilot tests require this wrapper and should be excluded
+from ordinary `--include-ignored` runs.
 
 This fixture skips the Steam client, the UMU frontend and any container runtime
 they might select. Proton reported a missing `amdxcffx64.dll` during prefix

@@ -3,14 +3,16 @@
 //! Route every deployment through the same user store. Stop on competing
 //! work or drift. A Backline lease only protects cooperating writers.
 //! Never accept a checkpoint or an ownership claim from an untrusted request.
+mod provider;
 use crate::{
     backline::{
-        Action, Activity, Deployment, Error, FileInventory, Installation, Placement, Progress,
-        Result, RuntimeLayout, Snapshot, Status,
+        Action, Activity, Deployment, Error, FileInventory, Installation, PendingOrigins,
+        Placement, Progress, Result, RuntimeLayout, RuntimeOrigin, Snapshot, Status,
     },
     game::{self, Operation, Owner, Review, Selection},
     revision,
 };
+pub use provider::{Binding, Bindings, RegistrationRecovery, RegistrationReview};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -23,21 +25,43 @@ pub type Files = BTreeMap<String, String>;
 pub const PROVIDER: &str = "overtone";
 
 /// Older journals carry no approval. Leave those for separate review.
-fn require_pending(install: &Installation, directory: [u64; 2], revision: &str) -> Result<()> {
+fn require_pending(install: &Installation, saved: &Checkpoint, prior: &Status) -> Result<()> {
     let pending = install.pending_deployment()?.ok_or(Error::Stale)?;
     if pending.target.as_deref() != Some(install.id())
-        || pending.directory_identity != directory
-        || pending.revision.as_deref() != Some(revision)
+        || pending.directory_identity != saved.directory
+        || pending.revision.as_deref() != Some(&saved.deployment)
     {
         return Err(Error::Stale);
     }
-    Ok(())
+    let expected = saved.origins.clone().unwrap_or_else(|| PendingOrigins {
+        before: prior.origin(),
+        after: saved.release.clone().map(RuntimeOrigin::Signed),
+    });
+    check_pending_origins(&expected, pending.origins.as_ref())
+}
+
+fn check_pending_origins(expected: &PendingOrigins, actual: Option<&PendingOrigins>) -> Result<()> {
+    // Only signed deployments predate journal origins. A missing pair
+    // cannot identify a development build, even with identical file bytes.
+    use RuntimeOrigin::Signed;
+    match actual {
+        Some(pair) if pair == expected => Ok(()),
+        None => match (&expected.before, &expected.after) {
+            (Some(Signed(_)), None | Some(Signed(_))) | (None, Some(Signed(_))) => Ok(()),
+            _ => Err(Error::Stale),
+        },
+        _ => Err(Error::Stale),
+    }
 }
 
 fn exclusive(selection: &Selection, status: &Status) -> Result<()> {
     if status.activity != Activity::Idle {
         return Err(Error::Held(status.activity));
     }
+    sole_provider(selection, status)
+}
+
+fn sole_provider(selection: &Selection, status: &Status) -> Result<()> {
     if selection.target.placement != Placement::GameLocal
         || !selection
             .target
@@ -58,20 +82,17 @@ fn exclusive(selection: &Selection, status: &Status) -> Result<()> {
     Ok(())
 }
 
-type Choice<'a> = (RuntimeLayout, &'a str);
-
-/// The requested result, independent of the deployment preview. An absent
-/// result means removal.
-fn desired<'a>(status: &'a Status, operation: &'a Operation) -> Result<Option<Choice<'a>>> {
-    let current = status.layout.zip(status.release.as_deref());
+/// Derive the requested result independently of Backline's preview.
+fn desired(current: Option<RuntimeOrigin>, operation: &Operation) -> Result<Option<RuntimeOrigin>> {
+    use RuntimeOrigin::{Development, Signed};
     Ok(match (operation, current) {
         (Operation::Install { release }, None)
-            if status.release.is_none() && status.layout.is_none() =>
-        {
-            Some((RuntimeLayout::Standalone, release))
+        | (Operation::Ensure { release }, Some(Signed(_)))
+        | (Operation::ReturnToSigned { release }, Some(Development(_))) => {
+            Some(Signed(release.clone()))
         }
-        (Operation::Ensure { release }, Some((layout, _))) => Some((layout, release)),
-        (Operation::Repair, Some(_)) => current,
+        (Operation::SelectDevelopment { build }, _) => Some(Development(build.clone())),
+        (Operation::Repair, Some(active)) => Some(active),
         (Operation::Retire { product }, Some(_)) if product == PROVIDER => None,
         _ => return Err(Error::Blocked),
     })
@@ -89,18 +110,18 @@ pub fn stage(
     let review = game::inspect(store, current)?;
     let status = &review.status;
     exclusive(current, status)?;
-    let Some((layout, version)) = desired(status, operation)? else {
-        return Err(Error::Setup("removal requires no package"));
+    let Some(RuntimeOrigin::Signed(version)) = desired(status.origin(), operation)? else {
+        return Err(Error::Setup("expected a signed runtime operation"));
     };
     let source = store.source(current.target.game);
-    let resolved = source.resolve(version, import)?;
+    let resolved = source.resolve(&version, import)?;
     let catalog = store.accepted_catalog()?.ok_or(Error::Stale)?;
     let source = source.at_catalog(&catalog);
     if resolved.sequence() != catalog.sequence()
-        || resolved.layout() != Some(layout)
+        || resolved.layout() != Some(RuntimeLayout::Standalone)
         || resolved.version() != version
-        || source.stage(version, import)? != resolved
-        || !source.missing(version)?.is_empty()
+        || source.stage(&version, import)? != resolved
+        || !source.missing(&version)?.is_empty()
     {
         return Err(Error::Stale);
     }
@@ -112,7 +133,7 @@ pub fn stage(
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Checkpoint {
-    operation: Operation,
+    pub(crate) operation: Operation,
     review: String,
     deployment: String,
     binding: String,
@@ -123,6 +144,9 @@ pub struct Checkpoint {
     changed: bool,
     layout: Option<RuntimeLayout>,
     release: Option<String>,
+    // Existing signed checkpoints lack this field. Do not invent a prior origin.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    origins: Option<PendingOrigins>,
     files: Files,
     owned: BTreeSet<String>,
 }
@@ -134,6 +158,15 @@ fn observed(review: &Review) -> Files {
         .iter()
         .filter_map(|s| Some((s.name.to_owned(), s.sha256.clone()?)))
         .collect()
+}
+
+fn valid_origin(image: &FileInventory) -> bool {
+    matches!(
+        (image.layout, &image.release, &image.development),
+        (None, None, None)
+            | (Some(RuntimeLayout::Standalone), Some(_), None)
+            | (Some(RuntimeLayout::Standalone), None, Some(_))
+    )
 }
 
 fn inventory(image: &FileInventory) -> Files {
@@ -155,14 +188,20 @@ pub fn checkpoint(review: &Review) -> Result<Checkpoint> {
     if !review.blockers.is_empty() || status.recovery_required {
         return Err(Error::Blocked);
     }
+    let before = status.origin();
+    let expected = desired(before.clone(), &review.operation)?;
     if preview.bindings != status.bindings
         || status.layout != local.before.layout
         || review.inspection.layout != status.layout
         || status.release != local.before.release
+        || status.development != local.before.development
+        || !valid_origin(&local.before)
+        || before != local.before.origin()
         || observed(review) != inventory(&local.before)
         || preview.layout != after.layout
-        || after.layout.zip(after.release.as_deref()) != desired(status, &review.operation)?
-        || after.layout.is_some() != after.release.is_some()
+        || after.origin() != expected
+        || !valid_origin(after)
+        || (before != expected && !preview.changed)
     {
         return Err(Error::Stale);
     }
@@ -201,6 +240,10 @@ pub fn checkpoint(review: &Review) -> Result<Checkpoint> {
         changed: preview.changed,
         layout: after.layout,
         release: after.release.clone(),
+        origins: Some(PendingOrigins {
+            before,
+            after: expected,
+        }),
         files: inventory(after),
         owned,
     })
@@ -219,6 +262,24 @@ pub fn reconcile(store: &Deployment, current: &Selection, saved: &Checkpoint) ->
     let install = store.target(&current.id)?;
     let mut status = install.status(&Snapshot::capture())?;
     exclusive(current, &status)?;
+    let expected = saved.origins.as_ref().map_or_else(
+        || saved.release.clone().map(RuntimeOrigin::Signed),
+        |origins| origins.after.clone(),
+    );
+    if let Some(origins) = &saved.origins {
+        if desired(origins.before.clone(), &saved.operation)? != expected
+            || (status.generation == saved.generation && status.origin() != origins.before)
+        {
+            return Err(Error::Stale);
+        }
+    } else if status.development.is_some()
+        || matches!(
+            saved.operation,
+            Operation::SelectDevelopment { .. } | Operation::ReturnToSigned { .. }
+        )
+    {
+        return Err(Error::Stale);
+    }
     if revision(&(current, &status.view))? != saved.binding {
         return Err(Error::Stale);
     }
@@ -229,7 +290,7 @@ pub fn reconcile(store: &Deployment, current: &Selection, saved: &Checkpoint) ->
         if revision(&status)? != saved.prior_status {
             return Err(Error::Stale);
         }
-        require_pending(&install, saved.directory, &saved.deployment)?;
+        require_pending(&install, saved, &status)?;
         return Ok(Outcome::RecoveryRequired);
     }
     let review = game::inspect(store, current)?;
@@ -249,6 +310,7 @@ pub fn reconcile(store: &Deployment, current: &Selection, saved: &Checkpoint) ->
         || s.last_revision.as_ref() != Some(&saved.deployment)
         || s.layout != saved.layout
         || s.release != saved.release
+        || s.origin() != expected
         || review.inspection.layout != s.layout
         || !review.inspection.conflicts.is_empty()
         || observed(&review) != saved.files
@@ -263,16 +325,6 @@ pub fn reconcile(store: &Deployment, current: &Selection, saved: &Checkpoint) ->
     Ok(Outcome::Committed)
 }
 
-impl Checkpoint {
-    fn recheck(&self, store: &Deployment, current: &Selection) -> Result<()> {
-        let review = game::recheck(store, current, self.operation.clone(), &self.review)?;
-        if revision(&checkpoint(&review)?)? != revision(self)? {
-            return Err(Error::Stale);
-        }
-        Ok(())
-    }
-}
-
 /// Invoke the sole writer once. On any ambiguous failure retain the checkpoint
 /// and call reconcile, including when a process exits without receiving a reply.
 pub fn apply(
@@ -281,7 +333,34 @@ pub fn apply(
     saved: &Checkpoint,
     proceed: impl FnMut(Progress<'_>) -> bool,
 ) -> Result<Outcome> {
-    saved.recheck(store, current)?;
+    // Runtime selection involving local code requires a fresh bin review.
+    // Removal remains available with only the proven receipt and checkpoint.
+    if matches!(
+        saved.operation,
+        Operation::SelectDevelopment { .. } | Operation::ReturnToSigned { .. }
+    ) || matches!(saved.operation, Operation::Repair)
+        && saved
+            .origins
+            .as_ref()
+            .is_some_and(|pair| matches!(pair.before, Some(RuntimeOrigin::Development(_))))
+    {
+        return Err(Error::Blocked);
+    }
+    let review = game::recheck(store, current, saved.operation.clone(), &saved.review)?;
+    apply_reviewed(store, &review, saved, proceed)
+}
+
+/// The product bin also uses this after reconstructing the product-bound review.
+pub(crate) fn apply_reviewed(
+    store: &Deployment,
+    review: &Review,
+    saved: &Checkpoint,
+    proceed: impl FnMut(Progress<'_>) -> bool,
+) -> Result<Outcome> {
+    if revision(&checkpoint(review)?)? != revision(saved)? {
+        return Err(Error::Stale);
+    }
+    let current = &review.selection;
     let intent = saved.operation.intent().ok_or(Error::Blocked)?;
     store
         .target(&current.id)?
@@ -306,4 +385,47 @@ pub fn recover(store: &Deployment, current: &Selection, saved: &Checkpoint) -> R
         return Err(Error::Stale);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_signed_work_can_recover_without_journal_origins() {
+        let signed = Some(RuntimeOrigin::Signed("26.1224.0".into()));
+        let dev = |byte: &str| {
+            Some(RuntimeOrigin::Development(
+                serde_json::from_value(byte.repeat(64).into()).unwrap(),
+            ))
+        };
+        let pair = |before, after| PendingOrigins { before, after };
+        for legacy in [
+            pair(None, signed.clone()),
+            pair(signed.clone(), signed.clone()),
+            pair(signed.clone(), None),
+        ] {
+            check_pending_origins(&legacy, None).unwrap();
+        }
+        let switch = pair(dev("a"), dev("b"));
+        for expected in [
+            pair(None, dev("a")),
+            pair(dev("a"), None),
+            pair(signed.clone(), dev("a")),
+            pair(dev("a"), signed),
+            switch.clone(),
+        ] {
+            check_pending_origins(&expected, Some(&expected)).unwrap();
+            assert!(matches!(
+                check_pending_origins(&expected, None),
+                Err(Error::Stale)
+            ));
+        }
+        for wrong in [pair(dev("b"), dev("b")), pair(dev("a"), dev("a"))] {
+            assert!(matches!(
+                check_pending_origins(&switch, Some(&wrong)),
+                Err(Error::Stale)
+            ));
+        }
+    }
 }

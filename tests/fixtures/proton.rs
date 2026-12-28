@@ -275,24 +275,38 @@ fn cooperating_client() {
 
 #[test]
 fn guarded_discovery_and_command_binding_share_the_same_owner() {
-    use stagehand::discovery::{Sources, discover_guarded};
+    use stagehand::discovery::{Source, Sources, discover_guarded};
     let (d, _serial) = fixture();
     let base = d.path();
     let (_owner, id) = simulated(base);
     let store = Deployment::open(base.join("state/backline")).unwrap();
     let install = store.target(&id).unwrap();
     let game = Game::Example;
-    let sources = Sources {
+    let mut sources = Sources {
         recorded: Some(base.join("game")),
-        manual: vec![base.into()],
         ..Default::default()
     };
+    let exact = discover_guarded(&store, game, &sources).unwrap();
+    let [candidate] = exact.candidates.as_slice() else {
+        panic!("expected one registered root")
+    };
+    assert_eq!(
+        candidate.bindings.as_ref().unwrap(),
+        std::slice::from_ref(&id)
+    );
+    assert_eq!(candidate.sources, [Source::Recorded]);
+    sources.manual.push(base.into());
     let scan = || discover_guarded(&store, game, &sources);
-    assert_eq!(scan().unwrap().candidates.len(), 1);
+    let survey = scan().unwrap();
+    assert_eq!(survey.candidates.len(), 1);
+    assert_eq!(
+        survey.candidates[0].sources,
+        [Source::Recorded, Source::Manual]
+    );
     let guard = install.read_guard().unwrap();
     let registered = guard.registration().unwrap();
     assert_eq!(registered.bindings, [id]);
-    let target = prelude::Target::proton(
+    let target = prelude::LaunchTarget::proton(
         game.description()
             .unwrap()
             .at(&registered.target.root)

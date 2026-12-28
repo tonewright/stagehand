@@ -1,6 +1,9 @@
 //! Shared verified acquisition and coordinated product changes in a private bin.
 //! No CLI mutation surface. This pilot requires a trusted, cooperating caller and store.
 mod acquisition;
+mod development;
+pub(crate) use acquisition::match_runtime;
+pub use development::RuntimeChange;
 mod setup;
 mod transaction;
 use crate::{
@@ -31,8 +34,11 @@ use tests::verify;
 
 const ACTIVE: &str = "overtone-mcp.exe";
 const RECORD: &str = ".stagehand-mcp.json";
-const MACHINE: &str = "windows-x86_64";
-const LIMIT: u64 = 512 * 1024 * 1024;
+pub(crate) const MACHINE: &str = "windows-x86_64";
+const MCP_STATE_FORMAT: u32 = 1;
+const SUITE_STATE_FORMAT: u32 = 2;
+const MAX_PRODUCT_STATE_BYTES: usize = 64 * 1024;
+pub(crate) const MAX_ARTIFACT_BYTES: u64 = 512 * 1024 * 1024;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -207,7 +213,7 @@ impl Bin {
         let lock = File::create_new(path.join(".lock"))?;
         let bin = Self::locked(path, lock)?;
         bin.save(&State {
-            format: 1,
+            format: MCP_STATE_FORMAT,
             directory: bin.directory,
             generation: 0,
             floor: None,
@@ -249,12 +255,16 @@ impl Bin {
     }
 
     fn state(&self) -> Result<State> {
-        let state: State = serde_json::from_slice(&read(&self.root.join(RECORD), 65536)?)
-            .map_err(|_| Error::Conflict)?;
+        let bytes = read(&self.root.join(RECORD), MAX_PRODUCT_STATE_BYTES as u64)?;
+        let state: State = serde_json::from_slice(&bytes).map_err(|_| Error::Conflict)?;
         if let Some(floor) = &state.floor {
             Stamp::reconcile([floor])?;
         }
-        let format = if state.suite.is_some() { 2 } else { 1 };
+        let format = if state.suite.is_some() {
+            SUITE_STATE_FORMAT
+        } else {
+            MCP_STATE_FORMAT
+        };
         if state.format != format
             || state.directory != self.directory
             || identity(&self.root)? != self.directory
@@ -272,7 +282,7 @@ impl Bin {
 
     fn save(&self, state: &State) -> Result<()> {
         let bytes = serde_json::to_vec(state).map_err(|_| Error::Conflict)?;
-        if bytes.len() > 65536 || identity(&self.root)? != self.directory {
+        if bytes.len() > MAX_PRODUCT_STATE_BYTES || identity(&self.root)? != self.directory {
             return Err(Error::Conflict);
         }
         staged(&self.root, &bytes)?
@@ -293,7 +303,7 @@ impl Bin {
     fn check_active(&self, state: &State) -> Result<()> {
         let path = self.root.join(ACTIVE);
         match &state.active {
-            Some(build) => build.check(&read(&path, LIMIT)?)?,
+            Some(build) => build.check(&read(&path, MAX_ARTIFACT_BYTES)?)?,
             None if regular(&path)? => return Err(Error::Conflict),
             None => (),
         }
@@ -318,7 +328,7 @@ impl Bin {
         let cache = self.root.join(format!("index-{}.toml", stamp.digest));
         let content = index.kept();
         if regular(&cache)? {
-            if read(&cache, 17 * 1024 * 1024)? != content {
+            if read(&cache, release::MAX_KEPT_BYTES as u64)? != content {
                 return Err(Error::Conflict);
             }
         } else {
@@ -338,7 +348,7 @@ impl Bin {
         }
         let cached = read(
             &self.root.join(format!("index-{}.toml", floor.digest)),
-            17 * 1024 * 1024,
+            release::MAX_KEPT_BYTES as u64,
         )?;
         #[cfg(not(test))]
         let index = Catalog::reopen(&cached, std::slice::from_ref(floor))?;
@@ -393,8 +403,10 @@ impl Bin {
                     if state.active.is_none() {
                         return Err(Error::Conflict);
                     }
-                    old.build
-                        .check(&read(&self.root.join(backup(old.generation)), LIMIT)?)?;
+                    old.build.check(&read(
+                        &self.root.join(backup(old.generation)),
+                        MAX_ARTIFACT_BYTES,
+                    )?)?;
                     index
                         .releases()
                         .find(|r| {
@@ -419,7 +431,7 @@ impl Bin {
                     index.select_update(&[Product::Mcp], MACHINE, &context.pinned, &installed)?[0]
                 };
                 let file = row.installer(MACHINE).ok_or(release::Error::Incompatible)?;
-                if file.size > LIMIT {
+                if file.size > MAX_ARTIFACT_BYTES {
                     return Err(Error::Conflict);
                 }
                 let build = Build {
@@ -468,7 +480,10 @@ impl Bin {
         let saved;
         let bytes = if action == Action::Rollback {
             let previous = state.previous.as_ref().ok_or(Error::Conflict)?;
-            saved = read(&self.root.join(backup(previous.generation)), LIMIT)?;
+            saved = read(
+                &self.root.join(backup(previous.generation)),
+                MAX_ARTIFACT_BYTES,
+            )?;
             &saved[..]
         } else {
             download
@@ -493,7 +508,7 @@ impl Bin {
             if !trusted(temp.path()) {
                 return Err(Error::Untrusted);
             }
-            build.check(&read(temp.path(), LIMIT)?)?;
+            build.check(&read(temp.path(), MAX_ARTIFACT_BYTES)?)?;
             Some(temp)
         } else {
             None
@@ -536,7 +551,7 @@ impl Bin {
         let active = self.root.join(ACTIVE);
         let old = self.root.join(backup(state.generation));
         let current = if regular(&active)? {
-            Some(read(&active, LIMIT)?)
+            Some(read(&active, MAX_ARTIFACT_BYTES)?)
         } else {
             None
         };
@@ -546,7 +561,7 @@ impl Bin {
                 .active
                 .as_ref()
                 .ok_or(Error::Conflict)?
-                .check(&read(&old, LIMIT)?)?;
+                .check(&read(&old, MAX_ARTIFACT_BYTES)?)?;
         }
         let outcome = match (current, &pending.next) {
             (Some(bytes), _) if !moved && state.active.is_some() => {

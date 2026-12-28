@@ -4,6 +4,11 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use time::{Date, OffsetDateTime, macros::format_description};
 
+pub const MAX_INDEX_BYTES: usize = 16 * 1024 * 1024;
+pub const MAX_SIGNATURE_BYTES: usize = 512;
+/// The kept catalog starts with the detached signature and a newline.
+pub const MAX_KEPT_BYTES: usize = MAX_SIGNATURE_BYTES + 1 + MAX_INDEX_BYTES;
+
 // Public trust roots from overtone-release/release.toml at 9aa5c0061.
 const KEYS: [&str; 2] = [
     "a86b5d6075466797f555a237d88d82d699301519b27f589ec3636e32728a7774",
@@ -86,6 +91,18 @@ pub struct Release {
 }
 
 impl Release {
+    fn eligible(&self, machine: &str, minimum: [u32; 3]) -> bool {
+        !machine.is_empty()
+            && version(&self.version).is_ok_and(|v| v >= minimum)
+            && match self.product {
+                Product::Runtime => self
+                    .files
+                    .iter()
+                    .any(|f| f.machine.as_deref().is_none_or(|m| m == machine)),
+                _ => self.installer(machine).is_some(),
+            }
+    }
+
     pub fn agrees(&self, other: &Contracts) -> bool {
         self.contracts
             .iter()
@@ -212,7 +229,7 @@ impl Catalog {
         keys: &[Vec<u8>],
         today: Date,
     ) -> Result<Self, Error> {
-        if bytes.len() > 16 * 1024 * 1024 || sig.len() > 512 {
+        if bytes.len() > MAX_INDEX_BYTES || sig.len() > MAX_SIGNATURE_BYTES {
             return Err(Error::Format);
         }
         let sig = hex::decode(sig.trim()).map_err(|_| Error::Signature)?;
@@ -285,6 +302,25 @@ impl Catalog {
 
     pub fn releases(&self) -> impl Iterator<Item = &Release> {
         self.rows.iter().filter(|row| !row.withdrawn)
+    }
+
+    /// Select a runtime alone. An exact pin never permits a downgrade or
+    /// a substitution. Backline still verifies the game-specific artifacts.
+    pub fn runtime(
+        &self,
+        machine: &str,
+        pin: Option<&str>,
+        installed: Option<&str>,
+    ) -> Result<&Release, Error> {
+        self.current()?;
+        let floor = installed.map(version).transpose()?.unwrap_or_default();
+        self.releases()
+            .find(|row| {
+                row.product == Product::Runtime
+                    && pin.is_none_or(|v| row.version == v)
+                    && row.eligible(machine, floor)
+            })
+            .ok_or(Error::Incompatible)
     }
 
     /// Lookup includes withdrawn and ambiguous matches so neither can silently
@@ -398,15 +434,7 @@ impl Catalog {
             return true;
         };
         for r in self.releases().filter(|r| r.product == *product) {
-            let available = match product {
-                Product::Runtime => r
-                    .files
-                    .iter()
-                    .any(|f| f.machine.as_deref().is_none_or(|m| m == machine)),
-                _ => r.installer(machine).is_some(),
-            };
-            if available
-                && version(&r.version).is_ok_and(|v| v >= *minimum)
+            if r.eligible(machine, *minimum)
                 && r.agrees(pinned)
                 && chosen.iter().all(|other| r.agrees(&other.contracts))
             {
@@ -441,7 +469,7 @@ fn writer_platform(row: &Release, image: &Artifact) -> bool {
 fn split_kept(kept: &[u8]) -> Result<(&[u8], &str), Error> {
     let end = kept
         .iter()
-        .take(513)
+        .take(MAX_SIGNATURE_BYTES + 1)
         .position(|b| *b == b'\n')
         .ok_or(Error::Format)?;
     let signature = std::str::from_utf8(&kept[..end]).map_err(|_| Error::Signature)?;

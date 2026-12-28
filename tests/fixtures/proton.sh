@@ -4,7 +4,15 @@ set -euo pipefail
 scratch="$PWD/target/linux"
 test -f target/handoff-pe/game/Backline-Example.exe
 test -f "$1" && test -x "$1" || { echo "Expected the pilot test executable" >&2; exit 2; }
+manager=()
+if [[ ${2-} == --manager ]]; then
+  manager=(--ro-bind "$PWD/target/debug/stagehand" /stagehand
+    --ro-bind "$PWD/examples/stagehand.py" /stagehand.py
+    --ro-bind "$PWD/target/copy-review/signed" /signed
+    --ro-bind "$PWD/tests/fixtures/proton_manager.py" /check.py)
+fi
 bwrap --ro-bind /usr /usr --ro-bind /etc /etc \
+  "${manager[@]}" \
   --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib64 /lib64 \
   --dev /dev --proc /proc --tmpfs /tmp --tmpfs "$scratch" \
   --ro-bind "$1" /pilot --ro-bind "$PWD/target/umu-proton.tar.gz" /runner.tar.gz \
@@ -23,6 +31,9 @@ mkdir -m 700 "$HOME"/{run,compat,steam,runner,library}
 tar -xzf /runner.tar.gz --strip-components=1 -C "$HOME/runner"
 timeout 240 xvfb-run -a bash -ec '
     "$HOME/runner/proton" run cmd.exe /c echo ready
+    if test -f /check.py; then
+        XDG_STATE_HOME="$HOME" python3 -B /check.py
+    fi
     /pilot --ignored --exact proton::wuwa_handoff proton::cooperating_client --test-threads=1 --nocapture
 '
 EOS

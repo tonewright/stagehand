@@ -44,6 +44,18 @@ fn read(text: &str, floors: &[Stamp]) -> Result<Catalog, Error> {
 }
 
 #[test]
+fn kept_signature_must_end_within_the_limit() {
+    let line = "a".repeat(MAX_SIGNATURE_BYTES);
+    let at_limit = format!("{line}\nindex");
+    assert_eq!(
+        split_kept(at_limit.as_bytes()).unwrap(),
+        (b"index".as_slice(), line.as_str())
+    );
+    let over = format!("{line}a\nindex");
+    assert_eq!(split_kept(over.as_bytes()).unwrap_err(), Error::Format);
+}
+
+#[test]
 fn signed_input_expiry_and_artifacts() {
     let text = document(&row("mcp", 1, ""));
     let (sig, keys) = sign(&text);
@@ -70,6 +82,31 @@ fn signed_input_expiry_and_artifacts() {
     file.check(b"test").unwrap();
     assert!(file.check(b"edit").is_err());
     assert!(file.check(b"x").is_err());
+}
+
+#[test]
+fn runtime_pin_is_exact_and_never_relaxes_the_installed_floor() {
+    let rows = [
+        row("runtime", 2, ""),
+        row("runtime", 10, ""),
+        row("runtime", 11, "").replace("commit=", "withdrawn=true\ncommit="),
+    ]
+    .concat();
+    let catalog = read(&document(&rows), &[]).unwrap();
+    let select = |pin, old| catalog.runtime("windows-x86_64", pin, old);
+    assert_eq!(select(None, None).unwrap().version, "26.1226.10");
+    assert_eq!(
+        select(Some("26.1226.2"), None).unwrap().version,
+        "26.1226.2"
+    );
+    for (pin, old) in [
+        (Some("26.1226.11"), None),
+        (Some("26.1226.9"), None),
+        (Some("26.1226.2"), Some("26.1226.10")),
+        (None, Some("26.1226.12")),
+    ] {
+        assert_eq!(select(pin, old).unwrap_err(), Error::Incompatible);
+    }
 }
 
 #[test]

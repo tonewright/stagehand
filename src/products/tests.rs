@@ -225,7 +225,7 @@ fn preserve_unknown_occupants_and_future_records() {
     assert!(bin.plan(Remove, &c).is_err());
     assert_eq!(fs::read(&active).unwrap(), b"foreign");
     let mut state = bin.state().unwrap();
-    state.format = 2;
+    state.format = SUITE_STATE_FORMAT;
     bin.save(&state).unwrap();
     drop(bin);
     let record = root.join(RECORD);

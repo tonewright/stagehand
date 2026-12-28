@@ -4,7 +4,8 @@ use stagehand::{
     backline::{self, Deployment, Game, Snapshot},
     discovery::{self, Sources},
     game::{self, Operation, Selection},
-    release::{Catalog, Contracts, Error as IndexError, Installed, Product, Stamp},
+    manager::source::{catalog, rejected},
+    release::{Contracts, Error as IndexError, Installed, Product, Stamp},
 };
 use std::{
     collections::BTreeMap,
@@ -12,6 +13,8 @@ use std::{
     path::PathBuf,
     process::ExitCode,
 };
+
+const MAX_REQUEST_BYTES: usize = 64 * 1024;
 
 #[derive(Deserialize)]
 #[serde(tag = "command", rename_all = "snake_case", deny_unknown_fields)]
@@ -52,31 +55,6 @@ enum Request {
     },
 }
 
-fn bounded(path: PathBuf, limit: u64) -> backline::Result<Vec<u8>> {
-    if !path.symlink_metadata()?.is_file() {
-        return Err(backline::Error::Record);
-    }
-    let mut bytes = Vec::new();
-    std::fs::File::open(path)?
-        .take(limit + 1)
-        .read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > limit {
-        return Err(backline::Error::Record);
-    }
-    Ok(bytes)
-}
-
-fn rejected(error: IndexError) -> backline::Error {
-    backline::Error::Release(match error {
-        IndexError::Expired => "expired index",
-        IndexError::Replay => "older or conflicting index",
-        IndexError::Format => "invalid release format",
-        IndexError::Signature => "invalid index signature",
-        IndexError::Artifact => "invalid artifact",
-        IndexError::Incompatible => "no compatible set",
-    })
-}
-
 fn existing_store(path: PathBuf) -> backline::Result<Deployment> {
     if !path.is_absolute() || !path.join("objects").is_dir() {
         return Err(backline::Error::Setup(
@@ -89,9 +67,18 @@ fn existing_store(path: PathBuf) -> backline::Result<Deployment> {
 fn run() -> backline::Result<Value> {
     use backline::Error;
     let mut bytes = Vec::new();
-    io::stdin().take(65537).read_to_end(&mut bytes)?;
-    if bytes.len() > 65536 {
+    io::stdin()
+        .take(MAX_REQUEST_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() > MAX_REQUEST_BYTES {
         return Err(Error::Record);
+    }
+    let mut args = std::env::args_os().skip(1);
+    if let Some(mode) = args.next() {
+        if mode != "integration" || args.next().is_some() {
+            return Err(Error::Record);
+        }
+        return stagehand::manager::run(&bytes);
     }
     match serde_json::from_slice(&bytes).map_err(|_| Error::Record)? {
         Request::Select {
@@ -103,14 +90,7 @@ fn run() -> backline::Result<Value> {
             installed,
             floors,
         } => {
-            let bytes = bounded(directory.join("index.toml"), 16 * 1024 * 1024)?;
-            let signature = bounded(directory.join("index.toml.sig"), 512)?;
-            let catalog = Catalog::verify(
-                &bytes,
-                std::str::from_utf8(&signature).map_err(|_| Error::Record)?,
-                &floors,
-            )
-            .map_err(rejected)?;
+            let catalog = catalog(&directory, &floors)?;
             // Return the authenticated floor even when no product set is eligible.
             let set = match catalog.select_update(&priority, &machine, &pinned, &installed) {
                 Ok(set) => Some(set),
@@ -138,6 +118,12 @@ fn run() -> backline::Result<Value> {
             operation,
             revision,
         } => {
+            if matches!(
+                operation,
+                Operation::SelectDevelopment { .. } | Operation::ReturnToSigned { .. }
+            ) {
+                return Err(backline::Error::Blocked);
+            }
             let store = existing_store(store)?;
             let review = match revision {
                 Some(r) => game::recheck(&store, &selection, operation, &r)?,

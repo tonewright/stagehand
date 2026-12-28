@@ -29,10 +29,24 @@ pub struct Selection {
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Operation {
     Inspect,
-    Install { release: String },
-    Ensure { release: String },
+    Install {
+        release: String,
+    },
+    Ensure {
+        release: String,
+    },
+    /// Native only. The ID is a selector, never authority.
+    SelectDevelopment {
+        build: DevelopmentId,
+    },
+    /// Leave a development receipt only by explicit signed selection.
+    ReturnToSigned {
+        release: String,
+    },
     Repair,
-    Retire { product: String },
+    Retire {
+        product: String,
+    },
 }
 
 impl Operation {
@@ -51,6 +65,12 @@ impl Operation {
                 release: release.clone(),
             },
             Self::Ensure { release } => Intent::Ensure {
+                release: release.clone(),
+            },
+            Self::SelectDevelopment { build } => Intent::SelectDevelopment {
+                build: build.clone(),
+            },
+            Self::ReturnToSigned { release } => Intent::ReturnToSigned {
                 release: release.clone(),
             },
             Self::Repair => Intent::Repair,
@@ -137,8 +157,10 @@ pub fn retirement(store: &Deployment, id: &str) -> Result<Retirement> {
     store.target(id)?.retirement()
 }
 
-pub fn plan(store: &Deployment, selection: &Selection, operation: Operation) -> Result<Review> {
-    let install = store.target(&selection.id)?;
+pub(crate) fn checked_registration(
+    install: &Installation,
+    selection: &Selection,
+) -> Result<(ReadGuard, Status, Registration)> {
     let guard = install.read_guard()?;
     let status = install.status(&Snapshot::capture())?;
     let registered = match guard.registration() {
@@ -155,11 +177,8 @@ pub fn plan(store: &Deployment, selection: &Selection, operation: Operation) -> 
         }
         result => result?,
     };
-    if registered.id != selection.id
-        || registered.target != selection.target
-        || registered.view != status.view
-        || registered.bindings != status.bindings
-    {
+    verify_registration(&registered, selection, &status)?;
+    if guard.origin() != status.origin() {
         return Err(Error::Stale);
     }
     if status.activity != Activity::Idle {
@@ -167,11 +186,39 @@ pub fn plan(store: &Deployment, selection: &Selection, operation: Operation) -> 
     }
 
     guard.check()?;
+    Ok((guard, status, registered))
+}
+
+pub(crate) fn verify_registration(
+    registered: &Registration,
+    selection: &Selection,
+    status: &Status,
+) -> Result<()> {
+    if registered.id != selection.id
+        || status.id != selection.id
+        || registered.target != selection.target
+        || registered.view != status.view
+        || registered.bindings != status.bindings
+    {
+        return Err(Error::Stale);
+    }
+    Ok(())
+}
+
+pub fn plan(store: &Deployment, selection: &Selection, operation: Operation) -> Result<Review> {
+    let install = store.target(&selection.id)?;
+    let (guard, status, registered) = checked_registration(&install, selection)?;
     let mut blockers = Vec::new();
     if selection.owner != Owner::Backline {
         blockers.push(Blocker::OwnerUnconfirmed)
     }
-    if status.release.is_none() && !matches!(operation, Operation::Install { .. }) {
+    if status.release.is_none()
+        && status.development.is_none()
+        && !matches!(
+            operation,
+            Operation::Install { .. } | Operation::SelectDevelopment { .. }
+        )
+    {
         blockers.push(Blocker::RegistrationOnly)
     }
     if selection.users.len() != status.bindings.len()
