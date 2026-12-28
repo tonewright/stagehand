@@ -302,23 +302,32 @@ recovers through the ordinary store after revocation.
 
 ### Joint Windows fixture baseline
 
-The Overtone team reported the following local revisions for the launcher
-and Timbre trials. Use the same dependency graph in both callers.
+The launcher and Timbre host trials passed on these local revisions.
+Both callers use the same Stagehand and Backline versions.
 
 | Repository | Tested commit |
 | --- | --- |
-| Overtone | `5bb3fcd65244c077bd66234dd64f3294c19bfb63` |
+| Overtone | `5f78e390f2a619309f1d9cffe56b4a7689858056` |
 | Stagehand | `40ecb5acb6837c5d023345bc75617ea1fffa50d9` |
 | Backline | `3bbb14402ca561dc62e5385c967e127164662345` |
 | Prelude | `418ceeac7d545e23ff9c85df0093d6e5827342af` |
 
-All four read-only exchanges passed, one per caller and game.
-The eight lifecycle cases covered each caller and game with both the
-portable generations and retained `fast` worktree outputs. They exercised
-selection, repair, revocation during a Play reservation, session recovery,
-lost replies, reviewed return to signed `26.1224.0` and removal without
-the producer. Libraries survived. Only the two positive controls reached
-legacy paths.
+All four read-only exchanges passed, one per caller and game. The eight
+lifecycle cases used both the portable generations and retained `fast`
+worktree outputs. They exercised selection, repair, revocation during a
+Play reservation and session recovery. Only the two positive controls
+reached legacy paths.
+
+Each lifecycle restarted the host twice with the producer home and
+enrollment unavailable. All 16 child processes passed.
+
+- **Signed return.** Selecting a signed release left the development
+  ID, generation and DLL unchanged. The host refused Inspect, Play
+  preparation, Sync and Repair until it reviewed and applied the return
+  to `26.1224.0`.
+- **Last removal.** With no selection file, the launcher CLI or Timbre
+  adapter removed the runtime through the ordinary store. The host
+  reconciled a lost reply and the library survived.
 
 To reproduce the host trial, follow “Development evidence and lifecycle”
 in Overtone's `runtime/overtone/src/app/overtone-launch/shared/README.md`.
