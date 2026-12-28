@@ -34,7 +34,7 @@ launch. Backline owns the deployment target, registration and receipts.
 1. **Find.** Use Stagehand discovery with Prelude. Keep the chosen physical
    installation, its library and its route distinct. Multiple launch routes
    can share a deployment.
-2. **Install.** Select compatible products. For a fresh game-local install
+2. **Install.** Select compatible products. For a fresh signed game-local install
    use `Operation::install(release)`. Stagehand chooses ONE-WAY-IN. Backline
    validates support and the signed payload. Show the plan and recheck the
    approved revision before applying it through the owner. Never guess a
@@ -194,10 +194,22 @@ the host's outstanding approval. Never replay registration.
 
 ## Development evidence
 
-**Trusted native hosts only.** A development launcher can use a signed
-runtime or explicitly select an enrolled local build. Third-party managers
-and CLI requests stay signed-only. `Installed::Development` constrains
-product compatibility and grants no runtime authority.
+**Trusted native hosts only.** The local Windows launcher and Timbre
+default to signed releases. They share one selection per game in the
+same user account, even across worktrees and settings homes. Stagehand's
+public CLI and third-party manager API stay signed-only.
+`Installed::Development` constrains product compatibility and grants no
+runtime authority.
+
+Overtone owns the selection and enrollment. Its local tool records the
+checkout instance, private directory identity, builder and public key
+outside the producer's output. Retire the enrollment explicitly before
+pool reuse. A reused path needs a new enrollment.
+
+Choosing a build or selecting signed updates the preference only. Use
+Deploy in either app to review and commit the change. Play refuses a
+selection that differs from the receipt. Repair requires the exact
+installed build. Both use the same provider binding and Backline store.
 
 ### Check a build
 
@@ -276,8 +288,8 @@ reusing a pooled checkout, even at the same path.
 
 ### Recovery and signed return
 
-Reopen the saved binding ID through `Bindings::open_for_recovery` on the
-ordinary user store under host exclusion. No checkout or producer is needed.
+Under the host reference lock, use [the full recovery inventory](#recover-with-the-current-inventory)
+on the ordinary user store. No checkout or producer is needed.
 While a journal is pending, Backline's `Installation::inspect` can show
 partial files. Status still describes the prior committed runtime. New
 guarded reviews must wait. For `Outcome::RecoveryRequired`, review the
@@ -325,15 +337,22 @@ recovers through the ordinary store after revocation.
 
 ### Joint Windows fixture baseline
 
-The launcher and Timbre host trials passed on these local revisions.
-Both callers use the same Stagehand and Backline versions.
+Overtone reported passing host and linked application tests on these
+local revisions. Both callers use the same Stagehand and Backline versions.
 
 | Repository | Tested commit |
 | --- | --- |
-| Overtone | `7f7e7450b56cfac3674c1cead6c6053c4ac3e714` |
+| Overtone | `997b91d72492e333b90de4db58f7e09bd6a21222` |
 | Stagehand | `40ecb5acb6837c5d023345bc75617ea1fffa50d9` |
 | Backline | `3bbb14402ca561dc62e5385c967e127164662345` |
 | Prelude | `418ceeac7d545e23ff9c85df0093d6e5827342af` |
+
+Stagehand independently replayed the linked signed and development
+adapter tests for both games. A separate disposable test skipped the
+initial signed deployment and checked a vacant registration and empty
+runtime slot before selecting development. Both games installed directly
+from the selected build. The desktop adapter reopened the bindings in
+another settings home, returned to signed and removed the runtimes.
 
 All four read-only exchanges passed, one per caller and game. The eight
 lifecycle cases used both the portable generations and retained `fast`
@@ -376,13 +395,16 @@ Never use an active producer home or private key.
 
 ```powershell
 pwsh -NoProfile -File $trial -Stagehand $checkout -Import $signed -TrapLegacy -ProducerFixtures $fixture
+pwsh -NoProfile -File $trial -Stagehand $checkout -Import $signed -BuildApps -ProducerFixtures $fixture
 ```
 
-No launcher or game was started. WuWa used explicit manual confirmation
-with unknown Kuro update status. ZZZ discarded the prepared launch after
-saving the session. The applications remain signed-only. Production
-enrollment, development UI, independent Kuro update detection and actual
-gameplay remain unverified.
+The second command requires Overtone's cached frontend and build inputs.
+It exercises the linked launcher and desktop adapters in separate test
+processes. The development cases use disposable owner-only enrollment.
+WuWa uses simulated Kuro evidence. ZZZ saves the dispatch and stops before
+starting the client. Neither command starts an application or game.
+Production trust, automatic retirement on pool reuse, independent Kuro
+update detection and gameplay remain unverified.
 
 ## Direct switch for both games
 
@@ -395,9 +417,10 @@ from these callers. No old binary scan is required. Concurrent old versions
 writing the same directory are unsupported. Pause on competing work, drift
 or unresolved [prior state](ONE-WAY-IN.md#unsupported-state).
 
-1. For a fresh binding use `Runtime::fresh` and `Operation::install`.
-   Require signed Standalone and an empty runtime slot. Report the blocked
-   step for an unowned `d3d12.dll`, including `external_activation` for a
+1. For fresh signed installs use `Runtime::fresh` and `Operation::install`.
+   An [enrolled build](#development-evidence) requires a separate explicit
+   selection. Both require Standalone and an empty runtime slot.
+   Report the blocked step for an unowned `d3d12.dll`, including `external_activation` for a
    hash match and `foreign_occupant` for other bytes. Report incompatible DXGI and startup files too. Leave the files alone.
    Never adopt, delete or run legacy cleanup. A later clean slot needs a
    fresh review.
@@ -425,9 +448,10 @@ these paths in the supported build before declaring the switch complete.
 
 ## Manual Kuro Play for an existing binding
 
-Use the `stagehand::backline` re-export for a single Backline-owned
-Windows WuWa GameLocal binding with one product owner and current signed
-Standalone. Never fall back to another route.
+The steps below cover signed Standalone on a single Backline-owned
+Windows WuWa GameLocal binding with one product owner. For an enrolled
+build use the [development Play calls](#select-repair-and-play) with
+the same route and consent checks. Never fall back to another route.
 
 1. Check `target.supports_external_play()` for availability. Hold the
    authoritative reference lease and verify registration, absence of competing work,

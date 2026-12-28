@@ -1,12 +1,17 @@
 # ONE-WAY-IN
 
-Both WuWa and ZZZ use signed Standalone. Backline installs
+Both WuWa and ZZZ use Standalone. Signed releases are the default.
+Trusted native hosts can explicitly select an [enrolled development
+build](OVERTONE.md#development-evidence) through the same deployment owner.
+Backline installs
 `overtone-d3d12-runtime.dll` as `d3d12.dll`, handles the pinned compiler
 and checks the settings schema according to the game description. It
 installs no DXGI or startup DLL. The [host](OVERTONE.md#direct-switch-for-both-games)
 must route all game writes through Stagehand and one Backline user store.
 
 ## Review and apply
+
+These steps use the signed release path.
 
 1. Open `Deployment::open_user()`. Check product transactions and outstanding
    starts. Use guarded discovery and verify the target, actual directory
