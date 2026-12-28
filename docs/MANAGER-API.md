@@ -4,8 +4,8 @@ One manager call can select a signed runtime, register a fresh directory, set
 the runtime paths and install ONE-WAY-IN. Your manager chooses when to ask
 the player. Stagehand never opens a dialog or starts the game.
 
-Development build. Use disposable fixtures. See the [executable example](../examples/check_manager.py)
-for WuWa and ZZZ, including a real interruption of the disposable helper.
+Try the [reference example](../examples/check_manager.py) on disposable WuWa
+and ZZZ layouts. It interrupts the helper and checks recovery on both games.
 
 ## Quickstart
 

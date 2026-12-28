@@ -1,4 +1,8 @@
 //! Shared product lifecycle with Backline as the sole game deployment writer.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+mod readme {}
+
 use cap_fs_ext::MetadataExt;
 use std::{io, path::Path};
 

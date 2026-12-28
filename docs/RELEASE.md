@@ -7,9 +7,8 @@ signing key, local configuration, test prefix or Cargo cache.
 
 ## Before tagging
 
-1. Agree on the repository license and include its text and required
-   notices in the source and binary archives. The example headers alone
-   do not establish licensing for the workspace.
+1. Check that both manifests declare GPL-3.0-or-later. Review [the notices](../NOTICES.md)
+   and confirm the license files for new or changed dependencies.
 2. Verify both native consumers against the [coordinated dependency pins](OVERTONE.md#coordinated-dependency-update).
    Check that the normal and test dependencies resolve to the same Backline
    revision and only tests enable `development-fixtures`.
@@ -19,10 +18,10 @@ signing key, local configuration, test prefix or Cargo cache.
 
 ## Test the candidate
 
-Use Rust 1.95.0. Run the [workspace checks](../.github/workflows/check.yml)
-including the release build and all three disposable CLI examples. A fresh
-`cargo fetch --locked` followed by `cargo build --frozen --release` should
-work without local path overrides or sibling checkouts.
+Use Rust 1.95.0 with a native linker and Python 3.10 or later. Run the
+[workspace checks](../CONTRIBUTING.md#run-the-checks). A fresh `cargo fetch --locked`
+followed by `cargo build --frozen --release` should work without local path
+overrides or sibling checkouts.
 
 Run the following separately on disposable machines or isolated fixtures.
 They need private or externally supplied inputs and are excluded from CI.
@@ -35,17 +34,29 @@ They need private or externally supplied inputs and are excluded from CI.
 - Recheck [native integration](OVERTONE.md) against the final revision. Keep
   gameplay, platform setup and development enrollment claims separate.
 
-## Check the archives
+## Build and check the archives
 
-Use a fresh staging directory containing only the optimized executable,
-release notes, license and notices. Make a ZIP for Windows x64 and a tar.gz
-for Linux x64 with the executable bit preserved. Name each archive with the
-version and target. Mark incomplete local rehearsals as previews.
+Run `python -B tools/package.py` from the same clean revision on Windows x64
+and Linux x64. The [packaging script](../tools/package.py) builds the native
+CLI and creates a ZIP or tar.gz under the Cargo target directory in `dist`.
+It adds the license, release notes, project and dependency notices and the
+Rust standard library notices. It extracts the result, checks the version,
+runs the three disposable examples and prints the archive SHA-256.
 
-Extract each archive outside the checkout. Verify `stagehand --version` and
-the capability request in the release notes. Run the [manager example](MANAGER-API.md#reproduce)
-and [signed CLI example](INTEGRATION.md#fixtures) against the extracted
-executable. Record SHA-256 checksums of the final archives and verify them
-before distribution. Keep the matching source revision available.
+Verify the capability request in the release notes. Run the
+[manager example](MANAGER-API.md#reproduce) and [signed CLI example](INTEGRATION.md#fixtures)
+against each extracted executable. Run examples sequentially.
+
+Create the source archive from the same commit, including Cargo.lock and
+the packaging script. From the repository root with the default Cargo target
+directory, run this after packaging.
+
+```sh
+git archive --format=tar.gz --prefix=stagehand-0.1.0/ -o target/dist/stagehand-0.1.0-source.tar.gz HEAD
+```
+
+Check that the extracted source builds with `cargo build --locked --release`.
+Verify the checksums in `SHA256SUMS` for all three archives. Keep the
+matching source available alongside the binaries.
 
 The check workflow performs no tagging or publishing.

@@ -29,13 +29,5 @@ jobs:
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo test --locked --workspace
       - run: cargo doc --locked --workspace --no-deps
-      - run: cargo build --locked --release
-      - name: Exercise the release CLI with inert examples
-        shell: bash
-        run: |
-          cli=target/release/stagehand
-          if [[ "$RUNNER_OS" == Windows ]]; then cli+=.exe; fi
-          "$cli" --version
-          for mode in deploy runner managed; do
-            python -B examples/integration.py "$cli" "$mode"
-          done
+      - name: Build, extract and test the CLI archive
+        run: python -B tools/package.py

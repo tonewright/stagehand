@@ -41,7 +41,7 @@ mods, accept a helper path from a mod, elevate or expose a network listener.
 Require `integration: 1` in the result. Inspect the game's `standalone` and
 `requirements`, supported placements and activation and presentation versions.
 `example` is a test target. Do not offer it in a game picker. The no-argument
-helper keeps its [read-only commands](../README.md#inspect-and-plan).
+helper keeps its [read-only commands](INSPECTION.md).
 Old Backline RPC messages are unsupported.
 
 `official_download: 1` supports `"source":"official"` during high-level
@@ -55,7 +55,7 @@ host paths. The caller downloads the signed release and displays the actual
 selection and affected files to the player before each approval.
 
 1. Find the game with `{"command":"discover","game":"wuwa","sources":{"manual":["/games/wuwa"]}}`.
-   Use [explicit sources](../README.md#inspect-and-plan). Discovery checks
+   Use [explicit sources](INSPECTION.md#discovery-sources). Discovery checks
    registrations under a guard. A reply is a snapshot. Check the physical
    directory, all bindings and any route separately.
 2. Plan registration. On Windows use `{"kind":"windows"}`. Under Proton

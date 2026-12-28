@@ -1,4 +1,4 @@
-# Stagehand 0.1.0 (unreleased)
+# Stagehand 0.1.0
 
 Stagehand lets a manager install the signed Overtone runtime for Wuthering
 Waves or Zenless Zone Zero without starting the game. It runs on Windows
@@ -24,7 +24,8 @@ x64 and Linux x64. On Linux, supply an existing Proton prefix and guest user.
 
 ## Scope
 
-This build uses Backline 0.2.0 and Prelude 0.1.0. Update all writers sharing
+Stagehand is licensed under GPL-3.0-or-later. This build uses Backline
+0.2.0 and Prelude 0.1.0. Update all writers sharing
 the user store before enabling format 3 development receipts. Existing
 signed receipts and registration IDs retain their meaning.
 
