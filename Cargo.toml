@@ -4,6 +4,7 @@ members = [".", "crates/index"]
 
 [package]
 name = "stagehand"
+description = "Shared Overtone installation and recovery workflows for Rust hosts and mod managers"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.95"

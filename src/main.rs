@@ -154,6 +154,10 @@ fn run() -> backline::Result<Value> {
 }
 
 fn main() -> ExitCode {
+    if std::env::args_os().skip(1).eq(["--version"]) {
+        println!("stagehand {}", env!("CARGO_PKG_VERSION"));
+        return ExitCode::SUCCESS;
+    }
     match run() {
         Ok(result) => {
             println!("{}", json!({"version":1,"result":result}));

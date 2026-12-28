@@ -61,6 +61,15 @@ fn handshake_and_malformed_requests_never_touch_the_store() {
     if home::spawned() {
         return;
     }
+    let version = Command::new(env!("CARGO_BIN_EXE_stagehand"))
+        .arg("--version")
+        .output()
+        .unwrap();
+    assert!(version.status.success());
+    assert_eq!(
+        version.stdout,
+        concat!("stagehand ", env!("CARGO_PKG_VERSION"), "\n").as_bytes()
+    );
     let caps = call(json!({"command":"capabilities"}));
     assert_eq!(caps["integration"], 1);
     assert_eq!(caps["workflow"], 1);

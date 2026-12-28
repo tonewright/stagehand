@@ -18,6 +18,10 @@ Do not start a legacy writer or try a different store after a refusal.
 
 ## Protocol
 
+Use `stagehand --version` for diagnostics. It prints the Cargo package
+version and exits without reading stdin. Negotiate features through
+`capabilities` even when two builds report the same package version.
+
 Send one UTF-8 JSON object (up to 64 KiB) on stdin, close it and read one
 reply on stdout. Run a fresh helper for each request. Require exit zero,
 `version: 1` and `result`. Errors exit nonzero and carry `error`, `message`

@@ -8,14 +8,15 @@ The launcher and Timbre can share [native provider bindings](docs/OVERTONE.md#sh
 
 Building a mod manager? Start with the [manager API](docs/MANAGER-API.md).
 Use the Rust API directly or call the versioned JSON CLI from any language.
+See the [0.1.0 release notes](CHANGELOG.md) for the scope of the first release.
 
 ## Build and test
 
-Use Rust 1.95 and Cargo. This local branch pins Backline `3bbb144` and
+Use Rust 1.95 and Cargo. The lockfile pins Backline `3bbb144` and
 [Prelude v0.1.0](https://github.com/tonewright/prelude/releases/tag/v0.1.0).
 Trusted native hosts can [select a verified development build and return to signed](docs/OVERTONE.md#development-evidence).
 The CLI and manager API remain signed-only. The inert vectors are a test-only dependency.
-The Backline commit must already be in the local Cargo Git cache for offline builds.
+For an offline build, run `cargo fetch --locked` while connected first.
 Use the same Backline pin for all writers sharing the store. Older builds
 do not honor reservations or understand development receipts.
 Import `stagehand::backline::prelude` to share the same launch types.
@@ -31,6 +32,10 @@ cargo build --locked
 cargo test --workspace --locked
 cargo clippy --workspace --locked --all-targets -- -D warnings
 ```
+
+Run `stagehand --version` to identify a build. Use `capabilities` to check
+the protocol before integrating it. See [release preparation](docs/RELEASE.md)
+for local archive checks and outstanding work.
 
 ## Integrate a mod manager or runner
 

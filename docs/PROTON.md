@@ -92,7 +92,7 @@ visibility of the processes using the installation.
 ## Run the isolated proof
 
 The normal Rust tests need no Proton installation. The ignored process tests
-require a Linux host with bubblewrap user namespaces, Xvfb, xauth, Python 3 and
+require a Linux host with bubblewrap user namespaces, Xvfb, xauth, Python 3.10+ and
 a compatible UMU-Proton distribution. Tested on Ubuntu 24.04 under WSL with an
 x64 Windows MSVC Rust client. From the project root on Windows build the inert
 executables in a fresh `target/handoff-pe` directory.
@@ -100,6 +100,12 @@ executables in a fresh `target/handoff-pe` directory.
 ```powershell
 ./tests/fixtures/build.ps1
 ```
+
+Run the pilot from the same absolute checkout path used at compile time.
+The test checks that path before interacting with the scratch prefix.
+The pinned runner's x86_64 `ntdll.so` requires glibc 2.38. The Ubuntu
+22.04 WSL fixture passed the Linux CLI checks but failed during Proton
+prefix initialization with glibc 2.35. Use Ubuntu 24.04 for this proof.
 
 Supply the trusted `UMU-Proton-11.0-2e-x86_64.tar.gz` archive locally as
 `target/umu-proton.tar.gz`. The [wrapper](../tests/fixtures/proton.sh) verifies

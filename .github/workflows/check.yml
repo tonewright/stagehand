@@ -1,0 +1,41 @@
+name: Check Stagehand
+
+on:
+  push:
+    branches: [main, 'release/**']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      RUSTUP_TOOLCHAIN: 1.95.0
+      RUSTDOCFLAGS: -D warnings
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.95.0 --profile minimal --component rustfmt --component clippy
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - run: cargo test --locked --workspace
+      - run: cargo doc --locked --workspace --no-deps
+      - run: cargo build --locked --release
+      - name: Exercise the release CLI with inert examples
+        shell: bash
+        run: |
+          cli=target/release/stagehand
+          if [[ "$RUNNER_OS" == Windows ]]; then cli+=.exe; fi
+          "$cli" --version
+          for mode in deploy runner managed; do
+            python -B examples/integration.py "$cli" "$mode"
+          done
