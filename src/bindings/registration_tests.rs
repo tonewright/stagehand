@@ -160,15 +160,20 @@ fn registration_peers_refresh_before_publication() {
     let record = registry.new_record(&registry.store.target(&id).unwrap(), &target);
     registry.save(&record, true).unwrap();
     drop(registry);
-    let peers = open().registration_peers(&finish).unwrap();
+    // Keep the approved peer set stable through recovery, then reopen for readback.
+    let registry = open();
+    let peers = registry.registration_peers(&finish).unwrap();
     assert_eq!(peers.len(), 1);
     assert_eq!(peers[0].id(), published.id);
-    assert!(matches!(open().bindings(), Err(Error::RecoveryRequired)));
-    let recovered = open()
+    assert!(matches!(registry.bindings(), Err(Error::RecoveryRequired)));
+    assert!(matches!(Bindings::open_user(), Err(Error::Busy)));
+    let recovered = registry
         .recover_registration(&target, &finish.revision)
         .unwrap()
         .unwrap();
     assert_eq!(recovered.id(), id);
+    assert!(matches!(Bindings::open_user(), Err(Error::Busy)));
+    drop(registry);
     assert_eq!(open().bindings().unwrap().len(), 2);
     assert!(open().registration_peers(&finish).is_err());
 }

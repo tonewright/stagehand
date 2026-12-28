@@ -171,7 +171,13 @@ let peers = registry.registration_peers(&review)?;
 // Compare the complete current peer set, target, physical identity and
 // consumer inventory with the saved approval. Stop on any difference.
 let binding = registry.recover_registration(&target, &review.revision)?;
+drop(registry); // Final readback opens the registry again.
 ```
+
+Keep the registry open across the comparison and recovery. The returned
+peer list alone cannot prevent another caller from changing the set.
+Release the registry before reopening it for final verification, while
+still holding the host reference lock.
 
 The peer list excludes only the exact interrupted registration. This also
 handles a crash after the provider record was written but before its pending
