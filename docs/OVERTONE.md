@@ -292,14 +292,49 @@ The outer JSON transports exact producer manifest strings, raw signatures
 encoded as hex, provenance and output bytes. It seeds a separate simulated
 enrollment for each game and checks two generations, changed pins,
 revocation and refusal before writes. No signing key, sibling checkout,
-signed import or game launch is needed. Real protected enrollment, product
-integration, Kuro update detection and gameplay remain unverified.
+signed import or game launch is needed.
 
 With the [detached signed fixture](ONE-WAY-IN.md#reproduction), run
 `cargo test --locked --offline --test parity authorized_build_play_and_signed_return -- --ignored`.
 This exercises both games using inert outputs and simulated enrollment.
 It binds Play without starting a client, interrupts a signed return and
 recovers through the ordinary store after revocation.
+
+### Joint Windows fixture baseline
+
+The Overtone team reported the following local revisions for the launcher
+and Timbre trials. Use the same dependency graph in both callers.
+
+| Repository | Tested commit |
+| --- | --- |
+| Overtone | `5bb3fcd65244c077bd66234dd64f3294c19bfb63` |
+| Stagehand | `40ecb5acb6837c5d023345bc75617ea1fffa50d9` |
+| Backline | `3bbb14402ca561dc62e5385c967e127164662345` |
+| Prelude | `418ceeac7d545e23ff9c85df0093d6e5827342af` |
+
+All four read-only exchanges passed, one per caller and game.
+The eight lifecycle cases covered each caller and game with both the
+portable generations and retained `fast` worktree outputs. They exercised
+selection, repair, revocation during a Play reservation, session recovery,
+lost replies, reviewed return to signed `26.1224.0` and removal without
+the producer. Libraries survived. Only the two positive controls reached
+legacy paths.
+
+To reproduce the host trial, follow “Development evidence and lifecycle”
+in Overtone's `runtime/overtone/src/app/overtone-launch/shared/README.md`.
+Use the detached import, the original checkout instances and disposable
+copies of reviewed public evidence. Create independent fixture enrollments.
+Never use an active producer home or private key.
+
+```powershell
+pwsh -NoProfile -File $trial -Stagehand $checkout -Import $signed -TrapLegacy -ProducerFixtures $fixture
+```
+
+No launcher or game was started. WuWa used explicit manual confirmation
+with unknown Kuro update status. ZZZ discarded the prepared launch after
+saving the session. The applications remain signed-only. Production
+enrollment, development UI, independent Kuro update detection and actual
+gameplay remain unverified.
 
 ## Direct switch for both games
 
