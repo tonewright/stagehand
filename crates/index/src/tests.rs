@@ -371,6 +371,9 @@ sha256="{}"
     let installer = release.installer("windows-x86_64").unwrap();
     assert_eq!(installer.name, "setup.exe");
     installer.check(b"test").unwrap();
+    let (owner, found) = catalog.windows_setup(4, &hash(b"test")).unwrap();
+    assert_eq!((&owner.version, found), (&release.version, installer));
+    assert!(catalog.windows_setup(3, &hash(b"app")).is_err());
     assert!(claim.check(b"test").is_err());
     assert!(
         catalog
@@ -403,5 +406,39 @@ sha256="{}"
             c.windows_writer("timbre.exe", 3, &hash(b"app"), &Contracts::new())
                 .is_err()
         );
+        assert!(c.windows_setup(4, &hash(b"test")).is_err());
     }
+}
+
+#[test]
+fn history_keeps_publication_order_and_an_expired_catalog_selects_nothing() {
+    let rows = [
+        row("mcp", 2, ""),
+        row("mcp", 10, "").replace("commit=", "withdrawn=true\ncommit="),
+        row("mcp", 3, ""),
+        row("mcp", 1, ""),
+    ]
+    .concat();
+    let text = document(&rows).replace("9999-12-31", "2026-12-12");
+    let (sig, keys) = sign(&text);
+    let versions = |rows: Vec<&Release>| {
+        rows.into_iter()
+            .map(|r| r.version.trim_start_matches("26.1226.").to_owned())
+            .collect::<Vec<_>>()
+    };
+    let past = Catalog::read(text.as_bytes(), &sig, &[], &keys, Date::MIN).unwrap();
+    assert_eq!(
+        versions(past.published().iter().collect()),
+        ["2", "10", "3", "1"]
+    );
+    assert_eq!(versions(past.releases().collect()), ["3", "2", "1"]);
+    assert_eq!(past.expires(), "2026-12-12");
+    let select = past.select(&[Product::Mcp], "windows-x86_64", &Contracts::new());
+    assert_eq!(select.unwrap_err(), Error::Expired);
+    let mut newer = past.stamp().clone();
+    newer.sequence += 1;
+    assert_eq!(
+        Catalog::read(text.as_bytes(), &sig, &[newer], &keys, Date::MIN).unwrap_err(),
+        Error::Replay
+    );
 }

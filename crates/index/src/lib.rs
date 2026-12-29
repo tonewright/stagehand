@@ -9,8 +9,10 @@ pub const MAX_SIGNATURE_BYTES: usize = 512;
 /// The kept catalog starts with the detached signature and a newline.
 pub const MAX_KEPT_BYTES: usize = MAX_SIGNATURE_BYTES + 1 + MAX_INDEX_BYTES;
 
-// Public trust roots from overtone-release/release.toml at 9aa5c0061.
-const KEYS: [&str; 2] = [
+/// The Ed25519 public keys an index is believed by, in hex: the one in use, then
+/// the offline spare. This is their only home. A new key ships here, in a released
+/// client, before anything is signed with it.
+pub const KEYS: [&str; 2] = [
     "a86b5d6075466797f555a237d88d82d699301519b27f589ec3636e32728a7774",
     "2f59419be6d6b483bd9c3bd2cb458d6a73048dad4fee39894b5772825a2e24f1",
 ];
@@ -40,6 +42,24 @@ pub enum Product {
     Timbre,
 }
 
+impl Product {
+    /// Every product, in the order a publication lists them.
+    pub const ALL: [Self; 3] = [Self::Runtime, Self::Mcp, Self::Timbre];
+
+    /// The name the catalog spells.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Runtime => "runtime",
+            Self::Mcp => "mcp",
+            Self::Timbre => "timbre",
+        }
+    }
+
+    pub fn named(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|product| product.name() == name)
+    }
+}
+
 /// Trusted observations for the products requested in an update. A missing
 /// entry means fresh setup. A development build stays in place.
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -64,8 +84,13 @@ pub struct Artifact {
 }
 
 impl Artifact {
+    /// Whether a file of `size` bytes with this SHA-256 is the signed one.
+    pub fn is(&self, size: u64, sha256: &str) -> bool {
+        self.size == size && self.sha256.eq_ignore_ascii_case(sha256)
+    }
+
     pub fn check(&self, bytes: &[u8]) -> Result<(), Error> {
-        if self.size != bytes.len() as u64 || !self.sha256.eq_ignore_ascii_case(&hash(bytes)) {
+        if !self.is(bytes.len() as u64, &hash(bytes)) {
             return Err(Error::Artifact);
         }
         Ok(())
@@ -76,7 +101,7 @@ fn hash(bytes: &[u8]) -> String {
     hex::encode(digest::digest(&digest::SHA256, bytes))
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Release {
     pub product: Product,
     pub version: String,
@@ -107,6 +132,11 @@ impl Release {
         self.contracts
             .iter()
             .all(|(name, n)| other.get(name).is_none_or(|m| m == n))
+    }
+
+    /// The file of this release with this name.
+    pub fn file(&self, name: &str) -> Option<&Artifact> {
+        self.files.iter().find(|file| file.name == name)
     }
 
     /// The current installer rule applies to Timbre and MCP only.
@@ -163,7 +193,9 @@ struct Document {
 pub struct Catalog {
     stamp: Stamp,
     expires: Date,
+    // As published. `newest` lists places in it, highest version first.
     rows: Vec<Release>,
+    newest: Vec<usize>,
     kept: Vec<u8>,
 }
 
@@ -198,9 +230,15 @@ impl Catalog {
     /// Recover the authenticated floor even when the last index has expired.
     /// This does not authorize selecting from an expired catalog.
     pub fn kept_stamp(kept: &[u8]) -> Result<Stamp, Error> {
-        let keys = KEYS.map(|key| hex::decode(key).expect("public key"));
         let (bytes, sig) = split_kept(kept)?;
-        Self::read(bytes, sig, &[], &keys, Date::MIN).map(|catalog| catalog.stamp)
+        Self::history(bytes, sig, &[]).map(|catalog| catalog.stamp)
+    }
+
+    /// Authenticate a catalog to read what it published, even past its expiry.
+    /// Selection and writer checks still refuse it once it has expired.
+    pub fn history(bytes: &[u8], signature_hex: &str, floors: &[Stamp]) -> Result<Self, Error> {
+        let keys = KEYS.map(|key| hex::decode(key).expect("public key"));
+        Self::read(bytes, signature_hex, floors, &keys, Date::MIN)
     }
 
     /// Offline restart. Recheck the signature, freshness and all external floor observations.
@@ -257,7 +295,7 @@ impl Catalog {
             return Err(Error::Replay);
         }
         let mut unique = BTreeSet::new();
-        let mut rows = doc.release;
+        let rows = doc.release;
         for row in &rows {
             if !unique.insert((row.product, version(&row.version)?)) {
                 return Err(Error::Format);
@@ -275,8 +313,9 @@ impl Catalog {
                 }
             }
         }
-        rows.sort_by_cached_key(|r| {
-            std::cmp::Reverse(version(&r.version).expect("validated version"))
+        let mut newest: Vec<usize> = (0..rows.len()).collect();
+        newest.sort_by_cached_key(|&at| {
+            std::cmp::Reverse(version(&rows[at].version).expect("validated version"))
         });
         let mut kept = hex::encode(sig).into_bytes();
         kept.push(b'\n');
@@ -285,6 +324,7 @@ impl Catalog {
             stamp,
             expires,
             rows,
+            newest,
             kept,
         })
     }
@@ -300,8 +340,23 @@ impl Catalog {
         Ok(())
     }
 
+    /// The last day the catalog is current, as `YYYY-MM-DD`.
+    pub fn expires(&self) -> String {
+        self.expires.to_string()
+    }
+
+    /// Releases not withdrawn, highest version first.
     pub fn releases(&self) -> impl Iterator<Item = &Release> {
-        self.rows.iter().filter(|row| !row.withdrawn)
+        self.newest
+            .iter()
+            .map(|&at| &self.rows[at])
+            .filter(|row| !row.withdrawn)
+    }
+
+    /// Every row in the order it was published, withdrawn ones included. For
+    /// history alone. Use a selection to choose what to install.
+    pub fn published(&self) -> &[Release] {
+        &self.rows
     }
 
     /// Select a runtime alone. An exact pin never permits a downgrade or
@@ -344,11 +399,7 @@ impl Catalog {
             .rows
             .iter()
             .flat_map(|r| r.files.iter().map(move |f| (r, f)))
-            .filter(|(_, f)| {
-                f.name.eq_ignore_ascii_case(name)
-                    && f.size == size
-                    && f.sha256.eq_ignore_ascii_case(sha256)
-            });
+            .filter(|(_, f)| f.name.eq_ignore_ascii_case(name) && f.is(size, sha256));
         let (r, f) = matches.next().ok_or(Error::Artifact)?;
         if self.stamp.sequence == 0
             || matches.next().is_some()
@@ -364,6 +415,29 @@ impl Catalog {
             return Err(Error::Incompatible);
         }
         Ok((r, f))
+    }
+
+    /// The Timbre release whose Windows setup this is. Only one release may ship
+    /// it, and that release must qualify the program its setup installs.
+    pub fn windows_setup(&self, size: u64, sha256: &str) -> Result<(&Release, &Artifact), Error> {
+        let mut matches = self
+            .rows
+            .iter()
+            .filter(|r| r.product == Product::Timbre)
+            .filter_map(|r| Some((r, r.installer("windows-x86_64")?)))
+            .filter(|(_, f)| f.is(size, sha256));
+        let (release, setup) = matches.next().ok_or(Error::Artifact)?;
+        if matches.next().is_some() {
+            return Err(Error::Incompatible);
+        }
+        let program = release.file("timbre.exe").ok_or(Error::Incompatible)?;
+        self.windows_writer(
+            "timbre.exe",
+            program.size,
+            &program.sha256,
+            &Contracts::new(),
+        )?;
+        Ok((release, setup))
     }
 
     /// Ordered by caller priority, newest numeric version first. The pinned contracts
@@ -466,7 +540,8 @@ fn writer_platform(row: &Release, image: &Artifact) -> bool {
         })
 }
 
-fn split_kept(kept: &[u8]) -> Result<(&[u8], &str), Error> {
+/// The signed bytes and signature of a kept catalog, before either is verified.
+pub fn split_kept(kept: &[u8]) -> Result<(&[u8], &str), Error> {
     let end = kept
         .iter()
         .take(MAX_SIGNATURE_BYTES + 1)
@@ -489,4 +564,15 @@ pub fn fixture(bytes: &[u8], sig: &str, floors: &[Stamp], key: &[u8]) -> Result<
         &[key.to_vec()],
         OffsetDateTime::now_utc().date(),
     )
+}
+
+/// [`Catalog::history`] under a test key.
+#[cfg(feature = "test-support")]
+pub fn history_fixture(
+    bytes: &[u8],
+    sig: &str,
+    floors: &[Stamp],
+    key: &[u8],
+) -> Result<Catalog, Error> {
+    Catalog::read(bytes, sig, floors, &[key.to_vec()], Date::MIN)
 }
