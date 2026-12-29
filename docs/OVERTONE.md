@@ -58,7 +58,7 @@ bytes to `stage_set`, then review and apply the product set. Reconcile any
 pending product change before touching a game. Resolve again for the runtime
 alone against each receipt and pass that fresh revision to `review_runtime`.
 The original acquisition revision expires when the product set changes.
-Use `Runtime { game }` and `Operation::install(release)`. Omit layout
+Use `Runtime::fresh(game)` and `Operation::install(release)`. Omit layout
 from both requests. Verify `Review::supports_standalone`, the observed
 release and the returned layout against the same fresh inventory.
 Regenerate approvals after the API change. Request a separate `game::plan` for repair.
@@ -232,7 +232,7 @@ installed build. Both use the same provider binding and Backline store.
    the v1 manifest unchanged. A source digest cannot establish trust in
    an external compiler or cache.
 4. Supply a runtime-only `products::Request` with priority `[Product::Runtime]`,
-   `runtime: Some(Runtime { game })`, current consumer pins and trusted
+   `runtime: Some(Runtime::fresh(game))`, current consumer pins and trusted
    floors. Leave `installed` empty. The product bin checks compatibility
    without importing a catalog or changing either store.
 
@@ -337,8 +337,8 @@ recovers through the ordinary store after revocation.
 
 ### Coordinated dependency update
 
-The Stagehand 0.1.0 candidate pins Backline v0.2.0
-(`810096cbb9878c1979416a9f7e4bfd178ac04c03`) and keeps Prelude v0.1.0
+Stagehand pins Backline
+(`e9355c5e4a70c2d8b6e1987750140ef42cdfaa07`) and keeps Prelude v0.1.0
 (`418ceeac7d545e23ff9c85df0093d6e5827342af`). Rebuild the launcher,
 Timbre and every other writer using the shared store together. Rerun both
 native consumer fixtures before enabling format 3 development receipts.

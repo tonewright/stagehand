@@ -198,6 +198,55 @@ impl ProductSet {
     fn timbre_version(&self) -> Option<&str> {
         self.timbre.as_ref().map(|b| b.version.as_str())
     }
+
+    pub(super) fn constrain(
+        &self,
+        request: &Request,
+        index: &Catalog,
+        installed: &mut BTreeMap<Product, Installed>,
+        pinned: &mut Contracts,
+    ) -> Result<()> {
+        for (product, version) in [
+            (
+                Product::Runtime,
+                self.runtime.as_ref().map(|r| r.version.as_str()),
+            ),
+            (Product::Mcp, self.mcp.as_ref().map(|b| b.version.as_str())),
+            (Product::Timbre, self.timbre_version()),
+        ] {
+            let Some(version) = version else { continue };
+            if request.priority.contains(&product) {
+                // A game receipt can lag the product selection. Keep the
+                // game's minimum version for a standalone deployment review.
+                // Product activation checks its own installed version separately.
+                if product == Product::Runtime
+                    && request.priority == [Product::Runtime]
+                    && matches!(installed.get(&product), Some(Installed::Release { .. }))
+                {
+                    continue;
+                }
+                if installed
+                    .get(&product)
+                    .is_some_and(|v| !matches!(v,Installed::Release{version:v} if v==version))
+                {
+                    return Err(Error::Stale);
+                }
+                installed.insert(
+                    product,
+                    Installed::Release {
+                        version: version.into(),
+                    },
+                );
+            } else {
+                let row = live(index, product, version)?;
+                if !row.agrees(pinned) {
+                    return Err(release::Error::Incompatible.into());
+                }
+                pinned.extend(row.contracts.clone());
+            }
+        }
+        Ok(())
+    }
 }
 
 impl State {
@@ -250,57 +299,6 @@ impl State {
 
     pub(super) fn recovery_required(&self) -> bool {
         self.pending.is_some() || self.suite.as_ref().is_some_and(|s| s.pending.is_some())
-    }
-
-    pub(super) fn constrain(
-        &self,
-        request: &Request,
-        index: &Catalog,
-        installed: &mut BTreeMap<Product, Installed>,
-        pinned: &mut Contracts,
-    ) -> Result<()> {
-        let Some(set) = self.suite.as_ref().map(|s| &s.current) else {
-            return Ok(());
-        };
-        for (product, version) in [
-            (
-                Product::Runtime,
-                set.runtime.as_ref().map(|r| r.version.as_str()),
-            ),
-            (Product::Timbre, set.timbre_version()),
-        ] {
-            let Some(version) = version else { continue };
-            if request.priority.contains(&product) {
-                // A game receipt can lag the product selection. Keep the
-                // game's minimum version for a standalone deployment review.
-                // Product activation checks its own installed version separately.
-                if product == Product::Runtime
-                    && request.priority == [Product::Runtime]
-                    && matches!(installed.get(&product), Some(Installed::Release { .. }))
-                {
-                    continue;
-                }
-                if installed
-                    .get(&product)
-                    .is_some_and(|v| !matches!(v,Installed::Release{version:v} if v==version))
-                {
-                    return Err(Error::Stale);
-                }
-                installed.insert(
-                    product,
-                    Installed::Release {
-                        version: version.into(),
-                    },
-                );
-            } else {
-                let row = live(index, product, version)?;
-                if !row.agrees(pinned) {
-                    return Err(release::Error::Incompatible.into());
-                }
-                pinned.extend(row.contracts.clone());
-            }
-        }
-        Ok(())
     }
 }
 
@@ -506,28 +504,21 @@ impl Bin {
             if crate::revision(row)? != rt.manifest {
                 return Err(Error::Stale);
             }
-            let Some(target) = request.runtime else {
-                // An installer-only change can leave the selected runtime in
-                // place. A rollback to a different runtime must verify its cache.
-                if state
-                    .suite
-                    .as_ref()
-                    .and_then(|s| s.current.runtime.as_ref())
-                    != Some(rt)
-                {
-                    return Err(Error::Conflict);
-                }
+            // A selected runtime staying in place was verified when it was
+            // chosen, and its deployment verifies it again. A change to a
+            // different runtime, a rollback included, must verify its cache.
+            if state
+                .suite
+                .as_ref()
+                .and_then(|s| s.current.runtime.as_ref())
+                == Some(rt)
+            {
                 return Ok(());
-            };
-            let store = store.ok_or(Error::Conflict)?;
-            let observed = store.accepted_catalog()?.ok_or(Error::Stale)?;
-            if acquisition::stamp(&observed) != *index.stamp() {
-                return Err(Error::Stale);
             }
+            let (_, observed) = self.signed_runtime(request, store, index, row)?;
+            let (store, target) = store.zip(request.runtime.as_ref()).ok_or(Error::Conflict)?;
             let source = store.source(target.game).at_catalog(&observed);
-            if !source.missing(&rt.version)?.is_empty() {
-                return Err(Error::Conflict);
-            }
+            // With no folder to import from, a file missing from the cache is refused.
             let runtime = source.stage(&rt.version, Path::new(""))?;
             acquisition::match_runtime(row, &runtime)?;
         }

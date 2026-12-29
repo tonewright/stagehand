@@ -8,16 +8,31 @@ use crate::{
 };
 use std::collections::BTreeMap;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Runtime {
     pub game: Game,
+    /// Exactly this release, for a request of the runtime alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
 }
 
 impl Runtime {
     /// For updates, also supply the installed release from the receipt.
     pub fn fresh(game: Game) -> Self {
-        Self { game }
+        Self {
+            game,
+            version: None,
+        }
+    }
+
+    /// Deploy the runtime a set already holds, whatever has been published
+    /// since and whatever a game still has after the set was rolled back.
+    pub fn exact(game: Game, version: impl Into<String>) -> Self {
+        Self {
+            game,
+            version: Some(version.into()),
+        }
     }
 }
 
@@ -30,6 +45,61 @@ pub struct Request {
     pub installed: BTreeMap<Product, Installed>,
     pub floors: Vec<Stamp>,
     pub runtime: Option<Runtime>,
+}
+
+impl Request {
+    /// Every product in place, moved together. Nothing is pinned, or a release
+    /// that moves a shared contract could never be chosen. The runtime files
+    /// are those of `game`.
+    pub fn whole(current: &ProductSet, game: Game) -> Self {
+        let mut request = Self::default();
+        if current.timbre.is_some() {
+            request.priority.push(Product::Timbre);
+        }
+        if current.mcp.is_some() {
+            request.priority.push(Product::Mcp);
+        }
+        if current.runtime.is_some() {
+            request.priority.push(Product::Runtime);
+            request.runtime = Some(Runtime::fresh(game));
+        }
+        request
+    }
+
+    /// The releases this request would choose over `current`, by the rules of
+    /// [Bin::resolve_set], from the catalog alone. An answer to show, even while
+    /// a game runs. It opens no store and checks no cache or installed bytes,
+    /// so resolve the set before staging it.
+    pub fn preview<'a>(
+        &self,
+        catalog: &'a Catalog,
+        current: &ProductSet,
+    ) -> Result<Vec<&'a release::Release>> {
+        let mut installed = self.installed.clone();
+        let mut pinned = self.pinned.clone();
+        current.constrain(self, catalog, &mut installed, &mut pinned)?;
+        self.choose(catalog, &installed, &pinned)
+    }
+
+    fn choose<'a>(
+        &self,
+        index: &'a Catalog,
+        installed: &BTreeMap<Product, Installed>,
+        pinned: &Contracts,
+    ) -> Result<Vec<&'a release::Release>> {
+        let Some(exact) = self.runtime.as_ref().and_then(|r| r.version.as_ref()) else {
+            return Ok(index.select_update(&self.priority, MACHINE, pinned, installed)?);
+        };
+        let development = |v: &Installed| matches!(v, Installed::Development { .. });
+        if self.priority != [Product::Runtime] || installed.values().any(development) {
+            return Err(Error::Conflict);
+        }
+        let row = index.runtime(MACHINE, Some(exact), None)?;
+        if !row.agrees(pinned) {
+            return Err(release::Error::Incompatible.into());
+        }
+        Ok(vec![row])
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -94,7 +164,9 @@ impl State {
         installed: &mut BTreeMap<Product, Installed>,
         pinned: &mut Contracts,
     ) -> Result<()> {
-        self.constrain(request, index, installed, pinned)?;
+        if let Some(suite) = &self.suite {
+            suite.current.constrain(request, index, installed, pinned)?;
+        }
         if let Some(active) = &self.active {
             if request.priority.contains(&Product::Mcp) {
                 if let Some(existing) = installed.get(&Product::Mcp)
@@ -163,6 +235,35 @@ impl Bin {
         self.resolve_locked(request, store)
     }
 
+    // Backline verifies the same signed catalog and can advance to it here.
+    pub(super) fn signed_runtime(
+        &self,
+        request: &Request,
+        store: Option<&Deployment>,
+        index: &Catalog,
+        row: &release::Release,
+    ) -> Result<(backline::Release, backline::AcceptedCatalog)> {
+        let target = request.runtime.as_ref().ok_or(Error::Conflict)?;
+        let store = store.ok_or(Error::Conflict)?;
+        let source = store.source(target.game);
+        let temp = tempfile::tempdir_in(&self.root)?;
+        let (bytes, signature) = index.signed();
+        fs::write(temp.path().join("index.toml"), bytes)?;
+        fs::write(temp.path().join("index.toml.sig"), signature)?;
+        let resolved = source.resolve(&row.version, temp.path());
+        let observed = self.observe_locked(store, &request.floors)?;
+        let resolved = resolved?;
+        let observed = observed.ok_or(Error::Stale)?;
+        if stamp(&observed) != *index.stamp()
+            || observed.signed().0 != bytes
+            || resolved.sequence() != observed.sequence()
+        {
+            return Err(Error::Stale);
+        }
+        match_runtime(row, &resolved)?;
+        Ok((resolved, observed))
+    }
+
     pub(super) fn resolve_locked(
         &self,
         request: &Request,
@@ -176,7 +277,7 @@ impl Bin {
         let mut installed = request.installed.clone();
         let mut pinned = request.pinned.clone();
         state.constrain_products(request, &index, &mut installed, &mut pinned)?;
-        let rows = index.select_update(&request.priority, MACHINE, &pinned, &installed)?;
+        let rows = request.choose(&index, &installed, &pinned)?;
         let mut plan = Acquisition {
             stamp: index.stamp().clone(),
             revision: String::new(),
@@ -187,31 +288,12 @@ impl Bin {
         };
         for row in rows {
             if row.product == Product::Runtime {
-                let target = request.runtime.ok_or(Error::Conflict)?;
-                let store = store.ok_or(Error::Conflict)?;
-                let source = store.source(target.game);
-                let temp = tempfile::tempdir_in(&self.root)?;
-                let (bytes, signature) = index.signed();
-                fs::write(temp.path().join("index.toml"), bytes)?;
-                fs::write(temp.path().join("index.toml.sig"), signature)?;
-                let resolved = source.resolve(&row.version, temp.path());
-                let observed = self.observe_locked(store, &request.floors)?;
-                let resolved = resolved?;
-                let observed = observed.ok_or(Error::Stale)?;
-                if stamp(&observed) != plan.stamp
-                    || observed.signed().0 != bytes
-                    || resolved.sequence() != observed.sequence()
-                {
-                    return Err(Error::Stale);
-                }
-                let source = source.at_catalog(&observed);
-                match_runtime(row, &resolved)?;
+                let (resolved, observed) = self.signed_runtime(request, store, &index, row)?;
+                let (store, target) = store.zip(request.runtime.as_ref()).ok_or(Error::Conflict)?;
+                let source = store.source(target.game).at_catalog(&observed);
                 plan.missing_runtime = source.missing(&row.version)?;
-                if !plan
-                    .missing_runtime
-                    .iter()
-                    .all(|f| resolved.artifacts().contains(f))
-                {
+                let known = |f| resolved.artifacts().contains(f);
+                if !plan.missing_runtime.iter().all(known) {
                     return Err(Error::Stale);
                 }
                 plan.runtime = Some(resolved);
@@ -271,7 +353,7 @@ impl Bin {
         returning: bool,
     ) -> Result<game::Review> {
         let plan = self.resolve_locked(request, Some(store))?;
-        let target = request.runtime.ok_or(Error::Conflict)?;
+        let target = request.runtime.as_ref().ok_or(Error::Conflict)?;
         let runtime = plan.runtime.ok_or(Error::Conflict)?;
         if plan.revision != approved
             || !plan.installers.is_empty()
@@ -401,7 +483,7 @@ impl Bin {
             )?;
             paths.insert(entry.product, path);
         }
-        if let (Some(target), Some(expected)) = (request.runtime, &plan.runtime) {
+        if let (Some(target), Some(expected)) = (&request.runtime, &plan.runtime) {
             let store = store.ok_or(Error::Conflict)?;
             let observed = self
                 .observe_locked(store, &request.floors)?

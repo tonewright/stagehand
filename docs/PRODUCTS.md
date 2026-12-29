@@ -20,10 +20,15 @@ A pending record requires recovery before any new set can be prepared.
    products in priority order, current contracts and installed versions.
    A managed MCP version comes from the bin. If it stays in place, its
    current signed row must match the installed bytes and constrains the set.
-   Use `Runtime { game }` or `Runtime::fresh(game)`. For updates supply the
+   Use `Runtime::fresh(game)`. For updates supply the
    recorded version under `installed`. Layout is verified from the signed
    selection and receipt. Omit the runtime target for a development runtime
-   staying in place.
+   staying in place. Build an update of everything installed with
+   `Request::whole`. It moves every product in place and pins nothing, as a
+   pinned contract hides the release that moves it. `Request::preview` answers
+   what an update would bring from the catalog alone, even during Play. To
+   deploy the runtime a set already holds, ask for `Runtime::exact`.
+   `Runtime::fresh` chooses the newest release that agrees.
 3. Resolution can advance Backline's catalog. Stagehand gives Backline the
    exact signed bytes and signature in private scratch, compares the version,
    layout, names, URLs, lengths and digests, and leaves the extracted compiler
@@ -107,7 +112,9 @@ server can then be restored offline if the signed catalog still permits it.
    atomic rename across an external setup and a server.
 5. `Rollback` requires the previous complete set, identical membership,
    cached packages, fresh signed eligibility, compatible library stamps and
-   platform proof of downgrade support.
+   platform proof of downgrade support. It reads the runtime cache only where
+   the previous set holds another runtime. A set older than the library's
+   stamps is refused, so an update that moves a library contract is final.
    `Remove` is the final product phase only, after the host has finished game
    and integration cleanup and verified that no consumers remain. It retains
    backups and Backline's cache. An upgrade never invokes removal.

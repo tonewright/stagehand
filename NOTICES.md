@@ -6,7 +6,7 @@ for the full text. The same terms cover the examples.
 
 Stagehand uses two GPL-3.0-or-later libraries for game installations.
 
-- [Backline 0.2.0](https://github.com/tonewright/backline/tree/810096cbb9878c1979416a9f7e4bfd178ac04c03) owns placement, receipts and restoration.
+- [Backline](https://github.com/tonewright/backline/tree/e9355c5e4a70c2d8b6e1987750140ef42cdfaa07) owns placement, receipts and restoration.
 - [Prelude 0.1.0](https://github.com/tonewright/prelude/tree/418ceeac7d545e23ff9c85df0093d6e5827342af) provides discovery and launch types through Backline.
 
 The matching source archive contains Cargo.lock, the exact dependency

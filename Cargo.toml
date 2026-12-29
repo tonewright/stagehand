@@ -12,7 +12,7 @@ license = "GPL-3.0-or-later"
 publish = false
 
 [dependencies]
-backline-deploy = { git = "https://github.com/tonewright/backline", rev = "810096cbb9878c1979416a9f7e4bfd178ac04c03" }
+backline-deploy = { git = "https://github.com/tonewright/backline", rev = "e9355c5e4a70c2d8b6e1987750140ef42cdfaa07" }
 cap-fs-ext = "4"
 cap-std = "4"
 hex = "0.4"
@@ -29,5 +29,5 @@ stagehand-index = { path = "crates/index" }
 unsafe_code = "forbid"
 
 [dev-dependencies]
-backline-deploy = { git = "https://github.com/tonewright/backline", rev = "810096cbb9878c1979416a9f7e4bfd178ac04c03", features = ["development-fixtures"] }
+backline-deploy = { git = "https://github.com/tonewright/backline", rev = "e9355c5e4a70c2d8b6e1987750140ef42cdfaa07", features = ["development-fixtures"] }
 stagehand-index = { path = "crates/index", features = ["test-support"] }

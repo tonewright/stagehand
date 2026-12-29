@@ -23,7 +23,7 @@ impl Request {
     fn runtime_only(&self, game: crate::backline::Game) -> Result<()> {
         if self.priority != [Product::Runtime]
             || !self.installed.is_empty()
-            || self.runtime != Some(Runtime::fresh(game))
+            || self.runtime.as_ref().is_none_or(|r| r.game != game)
         {
             return Err(Error::Conflict);
         }
@@ -60,6 +60,9 @@ impl Bin {
         build: &DevelopmentBuild,
     ) -> Result<State> {
         request.runtime_only(build.game())?;
+        if request.runtime != Some(Runtime::fresh(build.game())) {
+            return Err(Error::Conflict);
+        }
         let state = self.idle()?;
         let floor = store.accepted_catalog()?.as_ref().map(stamp);
         if floor != state.floor

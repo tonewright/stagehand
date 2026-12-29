@@ -290,6 +290,54 @@ fn paired_install_upgrade_offline_rollback_and_final_removal() {
 }
 
 #[test]
+fn rollback_reads_the_runtime_cache_only_for_a_different_runtime() {
+    let (d, bin, _) = fixture();
+    let mut h = Host::new(d.path());
+    for n in 1..=2 {
+        let (req, plan) = prepare(&bin, n, &mut h);
+        run(&bin, &req, &plan, &mut h).unwrap();
+    }
+    let mut text = catalog_text(3, false);
+    for n in 1..=2 {
+        text.push_str(&format!(
+            r#"
+[[release]]
+product="runtime"
+version="1.0.{n}"
+commit="inert"
+published="2026-12-26"
+contracts={{}}
+"#
+        ));
+    }
+    let signature = hex::encode(KEY.sign(text.as_bytes()));
+    bin.accept(text.as_bytes(), &signature, &[]).unwrap();
+    let index = super::tests::verify(text.as_bytes(), &signature, &[]).unwrap();
+    let record = bin.root.join(RECORD);
+    let hold = |versions: [&str; 2]| {
+        let mut state: serde_json::Value =
+            serde_json::from_slice(&fs::read(&record).unwrap()).unwrap();
+        for (set, version) in ["current", "previous"].into_iter().zip(versions) {
+            let runtime = RuntimeBuild::selected(&index, version).unwrap();
+            state["suite"][set]["runtime"] = serde_json::to_value(runtime).unwrap();
+        }
+        fs::write(&record, serde_json::to_vec(&state).unwrap()).unwrap();
+        bin.inspect().unwrap().products.unwrap().current
+    };
+    let current = hold(["1.0.2", "1.0.2"]);
+    let req = Request::whole(&current, crate::backline::Game::Zzz);
+    let back = bin
+        .plan_set(SetAction::Rollback, &req, None, &mut h)
+        .unwrap();
+    assert_eq!(back.after.runtime, back.before.runtime);
+    hold(["1.0.2", "1.0.1"]);
+    assert!(matches!(
+        bin.plan_set(SetAction::Rollback, &req, None, &mut h),
+        Err(Error::Conflict)
+    ));
+}
+
+#[test]
 fn setup_only_catalog_allows_acquisition_but_cannot_authorize_an_app() {
     let (d, bin, _) = fixture();
     let mut host = Host::new(d.path());

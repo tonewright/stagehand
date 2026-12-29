@@ -42,3 +42,14 @@ docs/INTEGRATION.md in the matching source tree.
 Test coverage uses disposable fixtures. Live gameplay, launcher compatibility,
 upgrades between distinct eligible signed releases and production platform
 installers remain unqualified.
+
+## Since 0.1.0
+
+- `products::Request::whole` moves every product in place together and pins no
+  contract, so a release that moves one can be chosen. `Request::preview`
+  answers what it would choose from the catalog alone.
+- `products::Runtime::exact` deploys the runtime a set holds after a newer one
+  is published. `Runtime` holds a version and is no longer `Copy`.
+- A rollback brings Backline to the current catalog before it verifies a
+  different runtime.
+- Backline compares only the settings contract, and only when deploying.

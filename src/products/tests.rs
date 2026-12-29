@@ -491,3 +491,79 @@ fn package_staging_rechecks_catalog_trust_and_all_cached_bytes() {
     ));
     assert!(!bin.root.join(ACTIVE).exists());
 }
+
+#[test]
+fn a_whole_set_moves_past_a_contract_and_an_exact_runtime_never_moves() {
+    let mut text = String::from("format=1\nsequence=2\nexpires=\"9999-12-31\"\n");
+    for (n, contract) in [(1, 1), (2, 1), (3, 2)] {
+        for product in ["runtime", "mcp", "timbre"] {
+            text.push_str(&format!(
+                r#"
+[[release]]
+product="{product}"
+version="1.0.{n}"
+commit="inert"
+published="2026-12-26"
+contracts={{description={contract}}}
+[[release.file]]
+name="{product}.bin"
+machine="{MACHINE}"
+url="https://example.invalid/{product}"
+size=1
+sha256="{}"
+"#,
+                digest(product.as_bytes())
+            ));
+        }
+    }
+    let catalog = verify(
+        text.as_bytes(),
+        &hex::encode(KEY.sign(text.as_bytes())),
+        &[],
+    )
+    .unwrap();
+    let versions = |request: &Request, current: &ProductSet| {
+        request.preview(&catalog, current).map(|rows| {
+            rows.iter()
+                .map(|r| r.version.clone())
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+    };
+    let build = || Build {
+        version: "1.0.1".into(),
+        size: 1,
+        sha256: digest(b"installed"),
+    };
+    let mut current = ProductSet {
+        timbre: Some(build()),
+        ..Default::default()
+    };
+    let game = crate::backline::Game::Zzz;
+    let whole = |current: &ProductSet| versions(&Request::whole(current, game), current).unwrap();
+    assert_eq!(whole(&current), "1.0.3");
+    current.mcp = Some(build());
+    assert_eq!(whole(&current), "1.0.3 1.0.3");
+    current.runtime = Some(RuntimeBuild::selected(&catalog, "1.0.1").unwrap());
+    assert_eq!(whole(&current), "1.0.3 1.0.3 1.0.3");
+
+    let mut alone = Request {
+        priority: vec![Product::Runtime],
+        pinned: [("description".into(), 1)].into(),
+        ..Default::default()
+    };
+    assert_eq!(versions(&alone, &current).unwrap(), "1.0.2");
+    alone.runtime = Some(Runtime::exact(game, "1.0.1"));
+    assert_eq!(versions(&alone, &current).unwrap(), "1.0.1");
+    current.runtime = Some(RuntimeBuild::selected(&catalog, "1.0.2").unwrap());
+    assert_eq!(versions(&alone, &current).unwrap(), "1.0.1");
+    alone.runtime = Some(Runtime::exact(game, "1.0.3"));
+    assert!(versions(&alone, &current).is_err());
+    current.runtime = None;
+    alone.pinned.clear();
+    alone.runtime = None;
+    assert_eq!(versions(&alone, &current).unwrap(), "1.0.2");
+    alone.runtime = Some(Runtime::exact(game, "1.0.1"));
+    alone.priority.push(Product::Mcp);
+    assert!(matches!(versions(&alone, &current), Err(Error::Conflict)));
+}

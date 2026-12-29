@@ -539,7 +539,7 @@ fn signed_fresh_standalone_borrows_support() {
     let store = Some(&lab.store);
     let suite = Request {
         priority: vec![Product::Runtime, Product::Timbre, Product::Mcp],
-        runtime: selection.runtime,
+        runtime: selection.runtime.clone(),
         ..Default::default()
     };
     let all = products.resolve_set(&suite, store).unwrap();
@@ -630,7 +630,7 @@ fn signed_fresh_standalone_borrows_support() {
         )]
         .into(),
         priority: vec![Product::Runtime],
-        runtime: selection.runtime,
+        runtime: selection.runtime.clone(),
         ..Default::default()
     };
     let refresh = products.resolve_set(&update, store).unwrap();
