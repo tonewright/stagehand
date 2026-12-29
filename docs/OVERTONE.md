@@ -513,35 +513,22 @@ or launcher.
 
 ## Joint Overtone and Timbre cutover
 
-The broader joint product switch remains deferred pending parity and
-approval. The direct game deployment decision above applies independently.
-The isolated runtime trial covers neither Timbre setup nor full uninstall.
+Overtone's Windows host uses [product transactions](PRODUCTS.md) for
+Timbre adoption, update, rollback, MCP placement and final retirement.
+Stagehand coordinates selection, caching, the updater lock and recovery.
+The host owns consent, downloads, the NSIS worker and independent readback
+of the registered installation. Game deployment through Backline still
+requires a separate review.
 
-First exercise the [product transaction](PRODUCTS.md) with a host that can
-prove the selected destination, idle state, executable trust and installed
-result after setup. Run the same inventory and signed index through both
-callers. Compare selections, declined updates, failed staging and recovery
-after a lost answer. Keep signed release builds and development builds
-distinct. An installer digest does not identify an installed writer.
+The [signed catalog](PRODUCTS.md#windows-package-verification) identifies
+setup and the installed desktop separately. Keep the
+[MCP writer checks](PRODUCTS.md#mcp-writer-exclusion) in force through
+restart. After an uncertain dispatch, reopen the saved review and reconcile
+the result without launching setup again or falling back to an old writer.
 
-The following candidates for a future joint switch use the Overtone
-`c0ac74aca` tree.
-
-| Existing code | Move to Stagehand when both callers pass | Keep with the host |
-| --- | --- | --- |
-| `overtone-release` index, kept catalog and placement | Shared runtime selection, floor reconciliation, updater lock, cache, swap and recovery | Release authoring, publishing, changes and writer evidence still used by other clients |
-| `timbre-release` brought, staging and server | Package verification, coordinated placement, rollback and lost-reply reconciliation | Download transport, progress display, consent, news and platform-specific setup |
-| Overtone deploy and repair entry points | Reviewed registration, game changes through Backline | Runtime settings and game configuration, library migration and writer protections |
-
-Windows `timbre-release/src/install/windows.rs` currently starts a setup
-process. A successful spawn cannot clear a pending product transaction.
-Keep the current update and uninstall hooks until the platform adapter can
-report settled state after restart. Never start the old writer after a
-shared operation fails. Remove an old path only after checking its last
-caller, including background updates, CLI, setup and recovery. Trace
-Overtone's Play redeploy, runtime tools, guarded placement, and sounding. Trace Timbre's Play and settings commands, startup and hourly
-checks, payload fetches, AI app server refresh and uninstall. Keep the
-separate [MCP writer checks](PRODUCTS.md#mcp-writer-exclusion).
+The [Windows rehearsal](PRODUCTS.md#windows-host-parity) covered the
+installer separately from the runtime trials above. Portable macOS and Linux
+updates remain host-specific.
 
 ## Remaining integration work
 

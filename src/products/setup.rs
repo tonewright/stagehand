@@ -104,7 +104,7 @@ pub(super) fn check_image(actual: Option<&AppImage>, destination: Option<&AppIma
 }
 
 impl Bin {
-    /// Cache an observed legacy app's exact signed installer, even when the
+    /// Cache the observed app's exact installer from the signed catalog, even when the
     /// newest eligible version differs. This does not enroll or run the app.
     pub fn stage_adoption(
         &self,

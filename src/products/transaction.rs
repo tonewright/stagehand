@@ -31,7 +31,7 @@ impl RuntimeBuild {
 pub struct ProductSet {
     pub runtime: Option<RuntimeBuild>,
     pub mcp: Option<Build>,
-    /// Identity of the signed setup package, never an extracted executable.
+    /// Setup package identity from the signed catalog. The installed image is separate.
     pub timbre: Option<Build>,
     /// Independently qualified installed image. Never infer this from setup.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -60,6 +60,9 @@ pub struct Inventory {
 /// A helper must survive the old app and exclude writers through restart.
 pub trait Platform {
     fn inspect(&mut self) -> Result<Inventory>;
+    /// Verify the actual package bytes for this product under the host's trust policy.
+    /// Overtone matches role, length and SHA-256 against the approved signed catalog.
+    /// The path may be temporary. This check does not qualify the installed app.
     fn trusted(&mut self, product: Product, package: &Path) -> bool;
     /// Verify that every other server writer is excluded or respects the
     /// pending journal, including checkout refresh and restart. Include the
@@ -592,7 +595,7 @@ impl Bin {
                 }
             }
         }
-        // Platform trust can prompt. Refresh selection, inventory and all
+        // Host verification can prompt. Refresh selection, inventory and all
         // hashes before the journal or any active file is touched.
         if self
             .set_locked(plan.action.clone(), request, store, host)?

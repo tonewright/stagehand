@@ -88,10 +88,14 @@ fn setup_offline_upgrade_rollback_and_retirement() {
         apply(&bin, &c, InstallOrUpdate, b"build X"),
         Err(Error::Release(release::Error::Artifact))
     ));
-    assert!(matches!(
-        bin.apply(InstallOrUpdate, &c, &first.revision, b"build 1", |_| false),
-        Err(Error::Untrusted)
-    ));
+    let error = bin
+        .apply(InstallOrUpdate, &c, &first.revision, b"build 1", |_| false)
+        .unwrap_err();
+    assert!(matches!(error, Error::Untrusted));
+    assert_eq!(
+        error.to_string(),
+        "package or installed app could not be verified"
+    );
     assert!(!active.exists());
     assert_eq!(
         apply(&bin, &c, InstallOrUpdate, b"build 1").unwrap(),

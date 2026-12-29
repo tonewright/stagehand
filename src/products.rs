@@ -58,7 +58,7 @@ pub enum Error {
     Recovery,
     #[error("product or game activity must be resolved first")]
     Active,
-    #[error("platform signature not trusted")]
+    #[error("package or installed app could not be verified")]
     Untrusted,
     #[error("other products still depend on this server")]
     Shared,
@@ -462,7 +462,7 @@ impl Bin {
         })
     }
 
-    /// Caller supplies the download and platform trust check. Rollback uses saved bytes only.
+    /// Caller supplies the download and package verifier. Rollback uses saved bytes only.
     pub fn apply(
         &self,
         action: Action,
