@@ -288,29 +288,9 @@ pub fn plan(store: &Deployment, selection: &Selection, operation: Operation) -> 
                 blockers.push(Blocker::SharedBinding);
             }
         }
-        // Repair may replace missing owned files. Final removal can leave
-        // a missing borrowed dependency absent, but must never recreate it.
-        let allowed_missing = |slot: &Occupant| {
-            let Some(local) = &preview.local else {
-                return false;
-            };
-            if slot.sha256.is_some() || local.before.files.contains_key(slot.name) {
-                return false;
-            }
-            let borrowed = local.before.borrowed.contains(&slot.name);
-            match operation {
-                Operation::Repair => !borrowed,
-                Operation::Retire { .. } => borrowed && !local.after.files.contains_key(slot.name),
-                _ => false,
-            }
-        };
-        if !preview.ready()
-            || !inspection.conflicts.is_empty()
-            || inspection
-                .slots
-                .iter()
-                .any(|slot| slot.drifted && !allowed_missing(slot))
-        {
+        // The plan blocks a changed file in a game it cannot answer for. A damaged external copy is its owner's.
+        let external = registered.target.placement == Placement::ManagedExternal;
+        if !preview.ready() || external && inspection.slots.iter().any(|slot| slot.drifted) {
             blockers.push(Blocker::Conflict)
         }
         disposition = if blockers.is_empty() {

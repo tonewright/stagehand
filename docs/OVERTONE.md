@@ -101,6 +101,18 @@ as empty. Discovery, raw Backline registrations, earlier host records and
 third-party managers (even one named `overtone`) cannot grant native access.
 The registry coordinates cooperating callers in one user account.
 
+### Settle before use
+
+Call `bindings.settle()?` when the host opens, with no reservation held. It
+finishes or undoes each registration and deployment an earlier run of this
+host left unfinished, then lists every registration in ID order. A game whose
+folder is gone or was replaced is let go of. A game that cannot be reached or
+recovered now stays listed and fails its own operations alone.
+
+When a game's folder was renamed or its library moved, call
+`bindings.rebind(&target)?`. It follows the same physical folder and writes no
+game file. It does nothing where the provider holds no binding there.
+
 ### Status during Play
 
 For passive inspection, Overtone reads the registration and status for

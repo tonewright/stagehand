@@ -202,6 +202,21 @@ impl Registry {
         Ok(None)
     }
 
+    /// Complete or cancel one interrupted registration. One whose folder cannot be asked about now is left as it is.
+    pub(crate) fn finish_start(&self, start: &Start) -> Result<()> {
+        if let Ok(bound) = self.review_start(start) {
+            self.settle_start(start, bound.is_some())?;
+            return Ok(());
+        }
+        let Some(id) = &start.reservation else {
+            return Ok(());
+        };
+        if self.store.forget_gone(id)? {
+            self.clear(start)?;
+        }
+        Ok(())
+    }
+
     fn publish(&self, start: &Start, apply: bool) -> Result<Record> {
         let target = &start.selection;
         let id = start.binding_id()?;

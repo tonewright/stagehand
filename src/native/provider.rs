@@ -154,6 +154,30 @@ impl Bindings {
             .collect()
     }
 
+    /// Every registered game in ID order, once what an earlier run left unfinished is finished or undone by the
+    /// layer that recorded it. A game whose folder is gone or replaced is let go of. One that cannot be reached or
+    /// recovered now stays registered and listed, so only its own operations fail. Call it with no reservation held.
+    pub fn settle(&self) -> Result<Vec<Selection>> {
+        for start in self.0.starts()? {
+            if start.manager == self.0.authority {
+                self.0.finish_start(&start)?;
+            }
+        }
+        let mut held = Vec::new();
+        for id in self.0.ids()? {
+            if !self.0.let_go(&id)? {
+                held.push(self.0.read_record(&id)?.current());
+            }
+        }
+        Ok(held)
+    }
+
+    /// Follow a registered game whose folder was renamed or whose library moved, by the folder's physical
+    /// identity. Nothing happens where this provider holds no binding there. No game file changes.
+    pub fn rebind(&self, target: &Target) -> Result<()> {
+        self.0.rebind(target)
+    }
+
     /// Reconcile one saved binding and return the complete current inventory
     /// in ID order. Only that binding may have a pending deployment. Every
     /// peer must pass ordinary idle verification. No writes or retries.

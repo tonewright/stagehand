@@ -326,3 +326,59 @@ fn legacy_checkpoint_needs_the_returned_id() {
         );
     }
 }
+
+#[test]
+fn an_earlier_run_is_settled_and_a_game_that_is_gone_stops_no_other() {
+    use crate::native::Bindings;
+    if home::spawned() {
+        return;
+    }
+    let settle = || Bindings::open_user().unwrap().settle().unwrap();
+    let ids =
+        |held: &[crate::game::Selection]| held.iter().map(|s| s.target.clone()).collect::<Vec<_>>();
+    let reserve = |target: &Target| {
+        let registry = Registry::provider().unwrap();
+        let plan = registry.registration(target).unwrap().0;
+        registry.reserve(target.clone(), plan.revision).unwrap()
+    };
+    let mut wuwa = target_fixture(Game::Wuwa);
+    let zzz = target_fixture(Game::Zzz);
+
+    reserve(&wuwa);
+    assert!(settle().is_empty());
+    let start = reserve(&wuwa);
+    Registry::provider().unwrap().bind(&start).unwrap();
+    assert_eq!(ids(&settle()), std::slice::from_ref(&wuwa));
+    let kept = settle()[0].id.clone();
+
+    let start = reserve(&zzz);
+    Registry::provider().unwrap().bind(&start).unwrap();
+    let away = zzz.root.with_file_name("away");
+    fs::rename(&zzz.root, &away).unwrap();
+    assert_eq!(ids(&settle()), std::slice::from_ref(&wuwa));
+    fs::rename(&away, &zzz.root).unwrap();
+    let start = reserve(&zzz);
+    Registry::provider().unwrap().bind(&start).unwrap();
+    assert_eq!(settle().len(), 2);
+
+    // A receipt let go of by a run that stopped before its binding was.
+    fs::rename(&zzz.root, &away).unwrap();
+    let id = start.reservation.unwrap();
+    assert!(home::store().forget_gone(&id).unwrap());
+    assert_eq!(ids(&settle()), std::slice::from_ref(&wuwa));
+
+    let (root, library) = (
+        wuwa.root.with_file_name("renamed"),
+        wuwa.library.with_file_name("moved"),
+    );
+    fs::rename(&wuwa.root, &root).unwrap();
+    fs::rename(&wuwa.library, &library).unwrap();
+    (wuwa.root, wuwa.library) = (root, library);
+    Bindings::open_user().unwrap().rebind(&wuwa).unwrap();
+    let held = settle();
+    assert_eq!(
+        (held[0].id.as_str(), &held[0].target),
+        (kept.as_str(), &wuwa)
+    );
+    Bindings::open_user().unwrap().open_binding(&kept).unwrap();
+}

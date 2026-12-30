@@ -525,9 +525,10 @@ fn legacy_occupants_are_not_adopted_and_patches_invalidate_review() {
             );
             assert_eq!(fs::read(bin.join(name)).unwrap(), bytes.as_bytes());
         }
-        if game == Game::Wuwa {
-            assert!(before.inspection.conflicts.contains(&"dxgi.reshade.dll"))
-        }
+        assert_eq!(
+            before.inspection.conflicts.contains(&"dxgi.dll"),
+            game == Game::Wuwa
+        );
         recheck(&store, &s, retire(), &before.revision).unwrap();
         let compiler = bin.join("dxcompiler.dll");
         fs::write(&compiler, "game patch").unwrap();
