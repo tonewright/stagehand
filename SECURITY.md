@@ -16,3 +16,5 @@ Contact the maintainers privately. Include the Stagehand version, operating
 system and a minimal example using disposable files. Exclude credentials,
 personal paths, game data and user profiles. If private reporting is
 unavailable, request a private contact without posting the details publicly.
+
+See [Tonewright’s reporting instructions](https://github.com/tonewright/.github/blob/main/SECURITY.md) for private contact options.
