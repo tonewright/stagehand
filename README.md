@@ -3,6 +3,7 @@
 <p align="center">Install, update and remove Overtone from a mod manager.</p>
 
 <p align="center">
+  <a href="https://github.com/tonewright/stagehand/actions/workflows/check.yml"><img src="https://github.com/tonewright/stagehand/actions/workflows/check.yml/badge.svg?branch=main&amp;event=push" alt="Check Stagehand"></a>
   <img src="https://img.shields.io/badge/Windows%20%7C%20Linux-x64-d9c08a?labelColor=161920" alt="Windows and Linux x64">
   <a href="Cargo.toml"><img src="https://img.shields.io/badge/Rust-1.95%2B-d9c08a?labelColor=161920" alt="Rust 1.95 or later"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-d9c08a?labelColor=161920" alt="GPL-3.0-or-later"></a>
