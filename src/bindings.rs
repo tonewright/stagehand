@@ -45,7 +45,7 @@ pub(crate) fn binaries(location: &Location) -> Result<PathBuf> {
 }
 
 pub(crate) fn occupied(bin: &Path) -> Result<bool> {
-    for file in ["d3d12.dll", "dxgi.dll", "version.dll"] {
+    for file in ["d3d12.dll", "dxgi.dll"] {
         match bin.join(file).symlink_metadata() {
             Ok(_) => return Ok(true),
             Err(e) if e.kind() == io::ErrorKind::NotFound => (),
@@ -234,7 +234,7 @@ impl Registry {
         }
         found.ok_or(Error::RecoveryRequired)
     }
-    fn read_record(&self, id: &str) -> Result<Record> {
+    pub(crate) fn read_record(&self, id: &str) -> Result<Record> {
         let record: Record = self
             .read_checked(&self.binding_path(id))?
             .ok_or(Error::Blocked)?;
@@ -357,7 +357,43 @@ impl Registry {
 
     pub fn forget(&self, install: &Installation) -> Result<()> {
         install.unregister()?;
-        fs::remove_file(self.binding_path(install.id()))?;
+        self.unlist(install.id())
+    }
+
+    fn unlist(&self, id: &str) -> Result<()> {
+        fs::remove_file(self.binding_path(id))?;
+        self.sync()
+    }
+
+    /// Whether nothing is left at this binding to deploy to or give back. An interrupted change of one that stands
+    /// is undone.
+    pub fn let_go(&self, id: &str) -> Result<bool> {
+        if self.store.forget_gone(id)? {
+            self.unlist(id)?;
+            return Ok(true);
+        }
+        let install = self.store.target(id)?;
+        if install.pending_deployment()?.is_some() {
+            // A refusal keeps the journal. Every later operation on this game then says so.
+            let _ = install.recover();
+        }
+        Ok(false)
+    }
+
+    pub fn rebind(&self, target: &Target) -> Result<()> {
+        self.separate(target)?;
+        // A change cut short is undone only once its folder is found again.
+        let Some(id) = self.store.bound(target)? else {
+            return Ok(());
+        };
+        let Ok(mut record) = self.read_record(&id) else {
+            return Ok(());
+        };
+        self.store.rebind(target)?;
+        if record.selection != *target {
+            record.selection = target.clone();
+            self.save(&record, false)?;
+        }
         Ok(())
     }
 }

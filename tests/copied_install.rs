@@ -210,7 +210,7 @@ fn copied_slots_refuse_unowned_files_and_restore_fresh_install() {
         }
         // The historical WuWa clean layout contains an incompatible DXGI module.
         let reason = if game == Game::Wuwa {
-            "layout_conflict"
+            "incompatible_dxgi"
         } else {
             "external_activation"
         };
