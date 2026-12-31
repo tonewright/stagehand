@@ -208,9 +208,9 @@ fn copied_slots_refuse_unowned_files_and_restore_fresh_install() {
             Case::new(game, &lab, &lab.join("mixed/zzz"), version)
                 .refuse_install(version, "incompatible_dxgi");
         }
-        // The historical WuWa clean layout contains an incompatible DXGI module.
+        // The historical WuWa clean layout holds the stub in the runtime's place.
         let reason = if game == Game::Wuwa {
-            "incompatible_dxgi"
+            "foreign_occupant"
         } else {
             "external_activation"
         };

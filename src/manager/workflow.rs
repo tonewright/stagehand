@@ -239,7 +239,7 @@ impl Registry {
                     return Err(Error::Stale);
                 }
                 let bin = binaries(loc)?;
-                let occupied = occupied(&bin)?;
+                let occupied = occupied(loc.game, &bin)?;
                 Ok(json!({"state":if occupied {"occupied"}else{"unregistered"},"directory":bin}))
             }
             Ok(Some((install, record, status))) => {
@@ -378,7 +378,7 @@ impl Registry {
         let (registration, _guard) = self.registration(&target)?;
         let bin = binaries(loc)?;
         let files = effects::bounds(&bin, &release)?;
-        let occupied = occupied(&bin)?;
+        let occupied = occupied(loc.game, &bin)?;
         let ready = !occupied && !effects::blocked(&files);
         Ok(Draft {
             ready,

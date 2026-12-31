@@ -44,8 +44,10 @@ pub(crate) fn binaries(location: &Location) -> Result<PathBuf> {
     Ok(client.parent().ok_or(Error::Record)?.to_owned())
 }
 
-pub(crate) fn occupied(bin: &Path) -> Result<bool> {
-    for file in ["d3d12.dll", "dxgi.dll"] {
+// Another tool's DXGI module stands beside the Standalone runtime unless the client refuses one.
+pub(crate) fn occupied(game: Game, bin: &Path) -> Result<bool> {
+    let dxgi = game.refuses_dxgi().then_some("dxgi.dll");
+    for file in ["d3d12.dll"].into_iter().chain(dxgi) {
         match bin.join(file).symlink_metadata() {
             Ok(_) => return Ok(true),
             Err(e) if e.kind() == io::ErrorKind::NotFound => (),
