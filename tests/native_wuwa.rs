@@ -593,10 +593,10 @@ fn signed_fresh_standalone_borrows_support() {
         products.review_runtime(&suite, &lab.store, &all.revision, &lab.current),
         Err(stagehand::products::Error::Stale)
     ));
-    fs::write(lab.bin.join("dxgi.dll"), b"foreign").unwrap();
+    fs::write(lab.bin.join("d3d11.dll"), b"foreign").unwrap();
     let blocked = runtime_review(&plan.revision).unwrap();
     assert!(native::checkpoint(&blocked).is_err());
-    fs::remove_file(lab.bin.join("dxgi.dll")).unwrap();
+    fs::remove_file(lab.bin.join("d3d11.dll")).unwrap();
     let request: Operation = serde_json::from_value(serde_json::json!({
         "action":"install", "release": VERSION
     }))

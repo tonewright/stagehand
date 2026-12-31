@@ -52,7 +52,10 @@ impl Registry {
         if matches!(self.authority, Authority::Native { .. })
             && (selection.placement != Placement::GameLocal
                 || !selection.game.supports_standalone(selection.placement)
-                || super::occupied(&super::binaries(&Location::from(selection))?)?)
+                || super::occupied(
+                    selection.game,
+                    &super::binaries(&Location::from(selection))?,
+                )?)
         {
             return Err(Error::Blocked);
         }

@@ -450,7 +450,8 @@ or unresolved [prior state](ONE-WAY-IN.md#unsupported-state).
    An [enrolled build](#development-evidence) requires a separate explicit
    selection. Both require Standalone and an empty runtime slot.
    Report the blocked step for an unowned `d3d12.dll`, including `external_activation` for a
-   hash match and `foreign_occupant` for other bytes. Report incompatible DXGI and startup files too. Leave the files alone.
+   hash match and `foreign_occupant` for other bytes. Report a `dxgi.dll` too where the game
+   refuses one, as ZZZ does. On WuWa it stays and loads beside the runtime. Leave the files alone.
    Never adopt, delete or run legacy cleanup. A later clean slot needs a
    fresh review.
 2. Keep the receipt layout on Ensure. Check references, physical identity,

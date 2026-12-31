@@ -269,10 +269,23 @@ fn provider_reopens_across_hosts() {
         );
         assert_eq!(fs::read(&occupied).unwrap(), b"unowned");
         fs::remove_file(occupied).unwrap();
+        // Another tool's DXGI module stops a registration only where the client refuses one.
+        let tool = bin.join("dxgi.dll");
+        fs::write(&tool, "ReShade").unwrap();
+        if game.refuses_dxgi() {
+            assert!(
+                Bindings::open_user()
+                    .unwrap()
+                    .register(target.clone(), &plan.revision)
+                    .is_err()
+            );
+            fs::remove_file(&tool).unwrap();
+        }
         let binding = Bindings::open_user()
             .unwrap()
             .register(target.clone(), &plan.revision)
             .unwrap();
+        assert_eq!(tool.exists(), !game.refuses_dxgi());
         let (registered, status) = Bindings::open_user()
             .unwrap()
             .registration_status(&target, &Snapshot::capture())
